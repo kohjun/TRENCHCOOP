@@ -22,6 +22,7 @@ var _base := _from.duplicate()
 var _levels := PackedFloat32Array([1.,0.,0.,0.,0.,0.,0.,0.,0.])
 var _danger := 0.
 var _tension := 0.
+var _accent := 0.
 var _progress := 0.
 var _key_time := 0.
 var _duck := 0.
@@ -80,6 +81,7 @@ func enter(scene: String) -> void:
 		_from[4] = _levels[4]
 	_fade_seconds = .24 if scene == "jury" else (.52 if _scene == "jury" else 1.)
 	_scene = scene
+	_accent = 0.
 	_fade = 0.
 	_progress = 0.
 	_key_time = 0.
@@ -89,6 +91,13 @@ func enter(scene: String) -> void:
 
 func suspicion(value: float) -> void:
 	_danger = clampf(value * .01,0.,1.)
+
+
+func encounter(strength: float) -> void:
+	# Momentary reactions are independent of the shared suspicion meter.
+	# Never accept these events while a robot is deciding the verdict.
+	if _scene in ["sneak","till","escape","depot","orbit"]:
+		_accent = maxf(_accent,clampf(strength,0.,1.))
 
 
 func judge(fraction: float) -> void:
@@ -151,7 +160,9 @@ func tick(delta: float, dialogue_db: float, talking: bool) -> void:
 			_base[i] = sqrt(lerpf(_from[i]*_from[i],end*end,t))
 	# Smooth the 10 Hz network meter. Both danger parts release gradually.
 	var in_play := _scene in ["sneak","till","escape","depot","orbit"]
-	var target := _danger if in_play else 0.
+	# The syncopation peaks on impact, then resolves over two beats at 100 BPM.
+	var target := maxf(_danger,_accent) if in_play else 0.
+	_accent = move_toward(_accent,0.,delta/1.2)
 	_tension = move_toward(_tension,target,delta*(4. if _scene=="jury" else (1.65 if _tension < target else .84)))
 	var pulse := smoothstep(.10,.68,_tension)*.94
 	var chase := smoothstep(.51,.97,_tension)*.87

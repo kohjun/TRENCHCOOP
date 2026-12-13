@@ -59,6 +59,12 @@ var _fov_kick: float = 0.0
 var dev_force_stance: int = 0
 var dev_force_move: Vector2 = Vector2.ZERO
 var _shake_amount: float = 0.0
+var _hit_hold := 0.
+var _rebound_time := 0.
+var _impact_weight := 0.
+var _recoil := Vector2.ZERO
+var _impact_side := 0.
+const REBOUND := .24
 
 # Networked role input buffers (on Host)
 var _net_legs_move: Vector2 = Vector2.ZERO
@@ -176,6 +182,7 @@ func set_style(index: int) -> void:
 func set_reduce_motion(enabled: bool) -> void:
 	reduce_motion = enabled
 	if enabled:
+		_clear_impact()
 		_shake_amount = 0.0
 		_fov_kick = 0.0
 		_yaw_lag = 0.0
@@ -505,6 +512,45 @@ func end_counter_shot() -> void:
 		_review_cam = null
 
 
+func _clear_impact() -> void:
+	_hit_hold = 0.
+	_rebound_time = 0.
+	_impact_weight = 0.
+	_recoil = Vector2.ZERO
+
+
+# Pause just the animated pose, never an input frame, a physics sweep or a peer.
+# A spill during a wall hit replaces the impulse instead of adding extra stalls.
+func impact(strength: float, side := 0.) -> void:
+	if reduce_motion or not active or _review_cam or strength <= _impact_weight:
+		return
+	_impact_weight = clampf(strength,0.,1.)
+	_impact_side = clampf(side,-1.,1.)
+	_hit_hold = .05 if strength >= .7 else 1./60.
+	_rebound_time = REBOUND
+	_recoil = Vector2.ZERO
+	_shake_amount = maxf(_shake_amount,.049*_impact_weight)
+	punch_fov(-2.8*_impact_weight)
+
+
+func _present_pose(delta: float) -> void:
+	if _hit_hold > .00001:
+		_hit_hold = maxf(0.,_hit_hold-delta)
+		return
+	_time += delta
+	if _rebound_time > 0.:
+		_rebound_time = maxf(0.,_rebound_time-delta)
+		var t := 1. - _rebound_time/REBOUND
+		var spring := sin(t*TAU) * (1.-t) * (1.-t)
+		_recoil = Vector2(.069,.055*_impact_side) * spring * _impact_weight
+		_impact_weight *= exp(-delta*3.)
+		if _rebound_time <= 0.:
+			_clear_impact()
+	_animate_rig(delta)
+	_fov_kick = lerpf(_fov_kick, 0.0, minf(1.0, delta * 9.0))
+	_shake_amount = maxf(0.0, _shake_amount - delta * 0.42)
+
+
 func punch_fov(delta_fov: float) -> void:
 	if reduce_motion:
 		return
@@ -567,6 +613,7 @@ func get_grab_world_position() -> Vector3:
 
 func reset_rig(spawn_pos: Vector3) -> void:
 	end_counter_shot()
+	_clear_impact()
 	brace = 0
 	at_register = false
 	global_position = spawn_pos
@@ -639,10 +686,7 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	if not active:
 		return
-	_time += delta
 	_bump_cd = maxf(0.0, _bump_cd - delta)
-	_fov_kick = lerpf(_fov_kick, 0.0, minf(1.0, delta * 9.0))
-	_shake_amount = maxf(0.0, _shake_amount - delta * 0.42)
 
 	var local_move := Vector2.ZERO
 	var local_side := 0
@@ -725,7 +769,7 @@ func _physics_process(delta: float) -> void:
 			_rpc_send_head_yaw.rpc_id(1, round_id, head_yaw_offset)
 		_client_side_cues()
 
-	_animate_rig(delta)
+	_present_pose(delta)
 
 
 func _client_side_cues() -> void:
@@ -872,8 +916,8 @@ func _animate_rig(delta: float) -> void:
 	_prev_yaw = rotation.y
 	_yaw_lag = lerpf(_yaw_lag, clampf(yaw_vel, -3.0, 3.0) * motion, minf(1.0, delta * 8.0))
 
-	var shake_x: float = sin(_time * 68.0) * _shake_amount
-	var shake_y: float = cos(_time * 54.0) * _shake_amount
+	var shake_x: float = sin(_time * 68.0) * _shake_amount + _recoil.y * 2.
+	var shake_y: float = cos(_time * 54.0) * _shake_amount - _recoil.x * 2.
 
 	# smoothed lens state
 	_lens_tension = lerpf(_lens_tension, 1.0 if _staff_watching else 0.0, minf(1.0, delta * (5.0 if _staff_watching else 2.2)))
@@ -900,7 +944,7 @@ func _animate_rig(delta: float) -> void:
 	_outside.Captain.rotation = Vector3(-head_pitch*.53,_head_pivot.rotation.y*.6,sway_roll)
 	_outside.Wave.rotation.z = .09 + sin(_time*4.)*.14*motion - arm_reach*.25
 	_outside.Carry.rotation.x = arm_reach*.35
-	_outside.Coat.scale.y = 1.0 + (height_offset + bob)*.47
+	_outside.Coat.scale.y = 1.0 + (height_offset + bob)*.47 - _recoil.x
 	var aim := 0.
 	if _scan_target_valid and absf(head_yaw_offset) < .66:
 		var eye_to := _scan_target + Vector3.UP*.15 - cam_head.global_position
@@ -1156,7 +1200,7 @@ func _rpc_arms_place(id: int) -> void:
 @rpc("authority", "call_remote", "unreliable")
 func _rpc_bump(id: int, pos: Vector3) -> void:
 	if active and id == round_id:
-		trigger_shake(0.045)
+		impact(.92,to_local(pos).x*2.)
 		bump_vibration.emit(pos)
 		SoundFX.play_wobble()
 

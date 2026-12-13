@@ -222,8 +222,7 @@ func _connect_npcs() -> void:
 func _on_npc_became_alert(npc: Node3D) -> void:
 	if not playing or match_ended:
 		return
-	rig.trigger_shake(0.03)
-	rig.punch_fov(-2.0)
+	rig.impact(.56,signf(rig.to_local(npc.global_position).x))
 	VfxManager.ring_pop(self, npc.global_position + Vector3(0.0, 2.4, 0.0), Color(1.0, 0.4, 0.3), 0.9, 0.35)
 
 
@@ -362,6 +361,7 @@ func _rpc_begin_match(p_seed: int, level: int, stage: int, total: float, layout:
 func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	journey.reset()
 	SoundFX.reset_effects()
+	VfxManager.clear_transients()
 	hud.inspection.clear()
 	match_seed = p_seed
 	reviewing = false
@@ -479,6 +479,7 @@ func _stop_round(keep_checkpoint := false) -> void:
 	mission.reset(0,0)
 	training = false
 	SoundFX.reset_effects()
+	VfxManager.clear_transients()
 	hud.inspection.clear()
 	rig.end_counter_shot()
 	reviewing = false
@@ -1116,7 +1117,7 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 	item.place_at(item.home_pos, item.home_tier, false)
 	if action == ItemAction.SPILL:
 		drops += 1
-		rig.trigger_shake(.032)
+		rig.impact(1.,signf(_sway))
 		rig.flash_lens(Color("#ff795a"),.2)
 		SoundFX.play_spill()
 		if not training:

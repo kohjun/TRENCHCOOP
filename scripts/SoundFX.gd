@@ -45,11 +45,14 @@ var _sfx_pool: Array[AudioStreamPlayer] = []
 var _pool_cursor: int = 0
 var _fx_rng := RandomNumberGenerator.new()
 var _clip_due := {}
+var _counts := {}
 
 # Procedural synth fallback + procedural sneaky bassline BGM fallback
 var _synth_player: AudioStreamPlayer
 var _playback: AudioStreamGeneratorPlayback
 var _voices: Array[Dictionary] = []
+var _frames := PackedVector2Array()
+var _mono := PackedFloat32Array()
 
 const SNEAKY_BASS_NOTES := [
 	130.81, 0.0, 155.56, 164.81, 196.00, 0.0, 185.00, 164.81,
@@ -110,6 +113,7 @@ func _setup_players() -> void:
 	add_child(blip)
 	add_child(score)
 	add_child(foley)
+	foley.triggered.connect(_foley_event)
 
 	for _i in range(8):
 		var p := AudioStreamPlayer.new()
@@ -120,7 +124,8 @@ func _setup_players() -> void:
 	_synth_player = AudioStreamPlayer.new()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = MIX_RATE
-	gen.buffer_length = 0.12
+	# Keep the ring below the 2,048-frame boundary for prompt contact sounds.
+	gen.buffer_length = .073
 	_synth_player.stream = gen
 	_synth_player.volume_db = -7.0
 	add_child(_synth_player)
@@ -210,7 +215,9 @@ func set_dialogue(active: bool, typing := false) -> void:
 
 
 func speak_letter(speaker: String, character: String) -> void:
-	blip.reveal(speaker, character, _speaking and not _silent and not muted and fx_gain > 0. and master_gain > 0.)
+	var cue := _request("blip")
+	if blip.reveal(speaker,character,_speaking and _audible()) and blip.playing:
+		_started(cue)
 
 
 func _update_music(delta: float) -> void:
@@ -240,6 +247,7 @@ func reset_effects() -> void:
 	# Do not carry delayed sonar notes or gameplay warnings into another run.
 	_voices.clear()
 	_clip_due.clear()
+	_focus_time = -1000
 	foley.clear()
 	for player in _sfx_pool:
 		player.stop()
@@ -287,13 +295,57 @@ func _mix() -> void:
 		p.volume_db = -80.0 if muted or fx_gain <= 0 else float(p.get_meta("gain", -4.5)) + linear_to_db(fx_gain)
 
 
+# Counts are bounded by the fixed set of event names. Each accepted layer
+# increments layers, but only the first turns a request into a played event.
+func event_stats() -> Dictionary:
+	var result := _counts.duplicate(true)
+	for row in result.values():
+		row.erase("last")
+	return result
+
+
+func clear_event_stats() -> void:
+	_counts.clear()
+
+
+func _audible() -> bool:
+	return not (_silent or muted) and fx_gain > 0. and master_gain > 0.
+
+
+func _request(key: String) -> Dictionary:
+	if not _counts.has(key):
+		_counts[key] = {"requested":0,"played":0,"layers":0,"muted":0,"suppressed":0,"last":0}
+	var cue: Dictionary = _counts[key]
+	cue.requested += 1
+	if _audible():
+		cue.suppressed += 1
+	else:
+		cue.muted += 1
+	return cue
+
+
+func _started(cue: Dictionary) -> void:
+	if cue.last != cue.requested:
+		cue.last = cue.requested
+		cue.played += 1
+		cue.suppressed -= 1
+	cue.layers += 1
+
+
+func _foley_event(event: String, started: bool) -> void:
+	var cue := _request("foley:"+event)
+	if started:
+		_started(cue)
+
+
 func play_click() -> void:
-	_add_voice(480, 770, 0.068, "sine", 0.27)
-	_add_voice(855, 1240, 0.09, "triangle", 0.15, 0.04)
+	var cue := _request("click")
+	_add_voice(cue,480, 770, 0.068, "sine", 0.27)
+	_add_voice(cue,855, 1240, 0.09, "triangle", 0.15, 0.04)
 
 
-func _play_clip(key: String, vol_db: float = -4.5, pitch_min: float = 0.96, pitch_max: float = 1.04) -> bool:
-	if muted or _silent or fx_gain <= 0. or master_gain <= 0.:
+func _play_clip(cue: Dictionary, key: String, vol_db: float = -4.5, pitch_min: float = 0.96, pitch_max: float = 1.04) -> bool:
+	if not _audible():
 		return true
 	if not _mp3_clips.has(key):
 		return false
@@ -311,6 +363,17 @@ func _play_clip(key: String, vol_db: float = -4.5, pitch_min: float = 0.96, pitc
 	p.volume_db = vol_db + linear_to_db(fx_gain)
 	p.pitch_scale = _fx_rng.randf_range(pitch_min,pitch_max)
 	p.play()
+	if p.playing:
+		_started(cue)
+		# Match the sample cooldown so a second contact cannot stack tails.
+		if key == "wobble" and score.scene_name() != "lobby":
+			_add_voice(cue,147.,53.,.12,"sine",.20)
+			_add_voice(cue,410.,234.,.06,"noise",.052,.018)
+		elif key == "alert":
+			_add_voice(cue,174.,97.,.21,"sine",.16)
+			_add_voice(cue,174.,97.,.13,"sine",.085,.24)
+		elif key == "spill":
+			_add_voice(cue,207.,64.,.16,"triangle",.12,.19)
 	return true
 
 
@@ -322,62 +385,68 @@ func _process(delta: float) -> void:
 	if frames_available <= 0:
 		return
 
-	for _i in range(frames_available):
-		var sample: float = 0.0
-		var v_idx := _voices.size() - 1
-		while v_idx >= 0:
-			var v: Dictionary = _voices[v_idx]
-			if v["delay"] > 0.0:
-				v["delay"] -= 1.0 / MIX_RATE
-				v_idx -= 1
-				continue
-
-			var t: float = v["t"]
-			var dur: float = v["dur"]
-			if t >= dur:
-				_voices.remove_at(v_idx)
-				v_idx -= 1
-				continue
-
-			var p: float = t / dur
-			var freq: float = lerpf(v["f0"], v["f1"], p)
-			v["phase"] = fmod(v["phase"] + freq / MIX_RATE, 1.0)
-			var ph: float = v["phase"]
-			var raw: float = 0.0
-			match v["wave"]:
-				"sine":
-					raw = sin(ph * TAU)
-				"square":
-					raw = 1.0 if ph < 0.5 else -1.0
-				"triangle":
-					raw = 1.0 - 4.0 * absf(ph - 0.5)
-				"noise":
-					raw = _fx_rng.randf_range(-1.0, 1.0)
-				_:
-					raw = sin(ph * TAU)
-
-			var env: float = minf(1.0, t / 0.008) * (1.0 - p)
-			sample += raw * env * v["amp"]
-			v["t"] = t + 1.0 / MIX_RATE
-			v_idx -= 1
-
-		sample = clampf(sample, -0.85, 0.85)
-		_playback.push_frame(Vector2(sample, sample))
+	# Mix each oscillator in one block, then submit one stereo buffer.
+	# Unused voices cost no per-sample work during quiet scenes.
+	_frames.resize(frames_available)
+	if _voices.is_empty():
+		_frames.fill(Vector2.ZERO)
+	else:
+		_mono.resize(frames_available)
+		_mono.fill(0.)
+		for i in range(_voices.size()-1,-1,-1):
+			if _render_voice(_voices[i],frames_available):
+				_voices.remove_at(i)
+		for i in frames_available:
+			var sample := clampf(_mono[i],-.85,.85)
+			_frames[i] = Vector2(sample,sample)
+	_playback.push_buffer(_frames)
 
 
-func _add_voice(f0: float, f1: float, dur: float, wave: String = "triangle", amp: float = 0.22, delay: float = 0.0) -> void:
-	if muted or _silent or fx_gain <= 0. or master_gain <= 0.:
+func _render_voice(voice: Dictionary, frames: int) -> bool:
+	var start := mini(roundi(voice.delay * MIX_RATE), frames)
+	voice.delay -= start / MIX_RATE
+	if start == frames:
+		return false
+	var frame: int = voice.frame
+	var duration := ceili(voice.dur * MIX_RATE)
+	var end := mini(frames,start + duration - frame)
+	var phase: float = voice.phase
+	var a: float = voice.f0
+	var b: float = voice.f1
+	var amplitude: float = voice.amp
+	var wave: String = voice.wave
+	for i in range(start,end):
+		var p := float(frame) / duration
+		phase = fmod(phase + lerpf(a,b,p)/MIX_RATE,1.)
+		var raw := 0.
+		match wave:
+			"square": raw = 1. if phase < .5 else -1.
+			"triangle": raw = 1. - 4. * absf(phase - .5)
+			"noise": raw = _fx_rng.randf_range(-1.,1.)
+			_: raw = sin(phase * TAU)
+		var env := minf(1.,frame/(MIX_RATE*.008)) * (1.-p)
+		_mono[i] += raw * env * amplitude
+		frame += 1
+	voice.frame = frame
+	voice.phase = phase
+	return frame >= duration
+
+
+func _add_voice(cue: Dictionary, f0: float, f1: float, dur: float, wave: String = "triangle", amp: float = 0.22, delay: float = 0.0) -> void:
+	if not _audible():
 		return
+	if _playback:
+		_started(cue)
 	if _voices.size() > 18:
 		_voices.pop_front()
 	_voices.append({
 		"f0": f0,
 		"f1": f1,
-		"dur": maxf(0.02, dur),
+		"dur": maxf(.02,dur),
 		"wave": wave,
 		"amp": amp,
 		"delay": delay,
-		"t": 0.0,
+		"frame": 0,
 		"phase": 0.0,
 	})
 
@@ -386,46 +455,52 @@ var _focus_time := -1000
 
 
 func play_focus() -> void:
+	var cue := _request("focus")
 	var now := Time.get_ticks_msec()
 	if now - _focus_time < 220:
 		return
 	_focus_time = now
-	_add_voice(518.,617.,.063,"sine",.14)
-	_add_voice(1234.,1046.,.042,"sine",.052,.016)
+	_add_voice(cue,518.,617.,.063,"sine",.14)
+	_add_voice(cue,1234.,1046.,.042,"sine",.052,.016)
 
 
 func play_call(role: int) -> void:
+	var cue := _request("call")
 	var note: float = [830.61,622.25,415.30][role]
-	_add_voice(note*.75,note,.072,"sine",.24)
-	_add_voice(note,note*1.335,.135,"triangle",.20,.073)
+	_add_voice(cue,note*.75,note,.072,"sine",.24)
+	_add_voice(cue,note,note*1.335,.135,"triangle",.20,.073)
 
 
 func play_unsteady() -> void:
-	_add_voice(485.,290.,.17,"triangle",.20)
-	_add_voice(490.,262.,.20,"triangle",.19,.19)
+	var cue := _request("unsteady")
+	_add_voice(cue,485.,290.,.17,"triangle",.20)
+	_add_voice(cue,490.,262.,.20,"triangle",.19,.19)
 
 
 func play_spill() -> void:
-	if _play_clip("spill",-9.,.97,1.03):
+	var cue := _request("spill")
+	if _play_clip(cue,"spill",-9.,.97,1.03):
 		return
-	_add_voice(910.,130.,.26,"sine",.35)
-	_add_voice(290.,55.,.15,"triangle",.41,.23)
-	_add_voice(400.,100.,.13,"noise",.12,.23)
+	_add_voice(cue,910.,130.,.26,"sine",.35)
+	_add_voice(cue,290.,55.,.15,"triangle",.41,.23)
+	_add_voice(cue,400.,100.,.13,"noise",.12,.23)
 
 
 func play_stomp(slots: Array) -> void:
+	var cue := _request("stomp")
 	if not slots.is_empty() and fx_gain > 0. and not muted:
 		score.listen_for_clue(1.7)
-	_add_voice(172.,42.,.23,"sine",.42)
-	_add_voice(440.,68.,.06,"noise",.11)
-	_add_voice(510.,300.,.32,"sine",.12,.12)
-	_add_voice(510.,300.,.35,"sine",.06,.36)
+	_add_voice(cue,172.,42.,.23,"sine",.42)
+	_add_voice(cue,440.,68.,.06,"noise",.11)
+	_add_voice(cue,510.,300.,.32,"sine",.12,.12)
+	_add_voice(cue,510.,300.,.35,"sine",.06,.36)
 	for beat in slots.size():
 		for tick in range(int(slots[beat]) + 1):
-			_add_voice(880.+beat*220.,790.+beat*220.,.085,"triangle",.26,.34+beat*.7+tick*.15)
+			_add_voice(cue,880.+beat*220.,790.+beat*220.,.085,"triangle",.26,.34+beat*.7+tick*.15)
 
 
 func play_pattern(pattern: int) -> void:
+	var cue := _request("pattern")
 	# Read the plate's three bars from left to right. Rhythm and pitch
 	# both separate a long chime from a short tap.
 	if pattern < 0 or pattern >= 6:
@@ -436,137 +511,175 @@ func play_pattern(pattern: int) -> void:
 		var long_beat := ((pattern + 1) & (4 >> i)) != 0
 		var note := 587.33 if long_beat else 880.
 		var length := .215 if long_beat else .075
-		_add_voice(note, note, length, "sine", .38, .28 * i)
-		_add_voice(note * 2., note * 2.02, .045, "triangle", .1, .28 * i)
+		_add_voice(cue,note, note, length, "sine", .38, .28 * i)
+		_add_voice(cue,note * 2., note * 2.02, .045, "triangle", .1, .28 * i)
 
 
 func play_skid() -> void:
-	_add_voice(1300., 660., .16, "noise", .13)
-	_add_voice(740., 1450., .13, "sine", .19)
-	_add_voice(1280., 530., .19, "triangle", .18, .105)
+	var cue := _request("skid")
+	score.encounter(.68)
+	# Stage-specific shoe contact below the existing whistle.
+	match score.scene_name():
+		"depot":
+			_add_voice(cue,310.,71.,.155,"sine",.18)
+			_add_voice(cue,2218.,2360.,.12,"sine",.052,.049)
+		"orbit":
+			_add_voice(cue,84.,52.,.32,"sine",.24)
+			_add_voice(cue,334.,668.,.16,"triangle",.11,.12)
+	_add_voice(cue,1300., 660., .16, "noise", .13)
+	_add_voice(cue,740., 1450., .13, "sine", .19)
+	_add_voice(cue,1280., 530., .19, "triangle", .18, .105)
 
 
 func play_cart() -> void:
+	var cue := _request("cart")
 	# Two pairs of wheels roll across the seam, followed by a loose caster.
 	for t: float in [0., .072, .31, .379]:
-		_add_voice(196., 82., .078, "triangle", .29, t)
-		_add_voice(720., 560., .049, "noise", .11, t)
-	_add_voice(1046., 772., .14, "sine", .16, .385)
+		_add_voice(cue,196., 82., .078, "triangle", .29, t)
+		_add_voice(cue,720., 560., .049, "noise", .11, t)
+	_add_voice(cue,1046., 772., .14, "sine", .16, .385)
 
 
 func play_stamp(mask: int) -> void:
+	var cue := _request("stamp")
 	var base := 392. if mask == 1 else 523.25
-	_add_voice(base, base*1.1, .13, "triangle", .25)
+	_add_voice(cue,base, base*1.1, .13, "triangle", .25)
 	if mask == 5:
-		_add_voice(784.,784.,.24,"sine",.24,.07)
+		_add_voice(cue,784.,784.,.24,"sine",.24,.07)
 
 
 func play_countdown(left: int) -> void:
-	_add_voice(880. if left <= 5 else 660.,520.,.12,"sine",.24)
+	var cue := _request("countdown")
+	_add_voice(cue,880. if left <= 5 else 660.,520.,.12,"sine",.24)
 
 
 func play_step(heavy := false) -> void:
-	foley.play("step",int(heavy))
+	var cue := _request("step")
+	if foley.play("step",int(heavy)):
+		_started(cue)
 
 
 func play_wobble() -> void:
-	if _play_clip("wobble", -10., 0.94, 1.08):
+	var cue := _request("wobble")
+	score.encounter(.48)
+	if _play_clip(cue,"wobble", -10., 0.94, 1.08):
 		return
-	_add_voice(260.0, 175.0, 0.14, "sine", 0.16)
-	_add_voice(175.0, 310.0, 0.12, "sine", 0.12, 0.08)
+	_add_voice(cue,260.0, 175.0, 0.14, "sine", 0.16)
+	_add_voice(cue,175.0, 310.0, 0.12, "sine", 0.12, 0.08)
 
 
 func play_slip() -> void:
-	if _play_clip("slip", -12., 0.95, 1.06):
+	var cue := _request("slip")
+	if _play_clip(cue,"slip", -12., 0.95, 1.06):
 		return
-	_add_voice(520.0, 1180.0, 0.11, "sine", 0.22)
-	_add_voice(1180.0, 180.0, 0.16, "triangle", 0.20, 0.09)
+	_add_voice(cue,520.0, 1180.0, 0.11, "sine", 0.22)
+	_add_voice(cue,1180.0, 180.0, 0.16, "triangle", 0.20, 0.09)
 
 
 func play_denied() -> void:
-	foley.play("locked")
+	var cue := _request("denied")
+	if foley.play("locked"):
+		_started(cue)
 
 
 func play_suspicion_alert() -> void:
-	if _play_clip("alert", -12.5, 0.98, 1.04):
+	var cue := _request("suspicion_alert")
+	score.encounter(.79)
+	if _play_clip(cue,"alert", -12.5, 0.98, 1.04):
 		return
-	_add_voice(680.0, 980.0, 0.09, "square", 0.15, 0.0)
-	_add_voice(980.0, 1240.0, 0.14, "square", 0.14, 0.09)
+	_add_voice(cue,680.0, 980.0, 0.09, "square", 0.15, 0.0)
+	_add_voice(cue,980.0, 1240.0, 0.14, "square", 0.14, 0.09)
 
 
 func play_verdict(accepted: bool) -> void:
-	foley.play("approve" if accepted else "reject")
+	var cue := _request("verdict")
+	if foley.play("approve" if accepted else "reject"):
+		_started(cue)
 
 
 func play_review_tick(step: int) -> void:
+	var cue := _request("review_tick")
 	# One neutral pulse pattern for all orders. Only the verdict has a cadence.
 	var note := 178.0 + step * 12.0
-	_add_voice(note,note * .74,.15,"triangle",.24)
-	_add_voice(note * 2.,note * 2.07,.085,"sine",.15,.035)
+	_add_voice(cue,note,note * .74,.15,"triangle",.24)
+	_add_voice(cue,note * 2.,note * 2.07,.085,"sine",.15,.035)
 
 
 func play_control(cold: bool, index: int) -> void:
+	var cue := _request("control")
 	var tone := (162. if cold else 362.) * pow(2.,index/12.)
-	_add_voice(tone*.93,tone,.11,"triangle",.22)
-	_add_voice(tone*2.,tone*2.,.07,"sine",.14,.04)
+	_add_voice(cue,tone*.93,tone,.11,"triangle",.22)
+	_add_voice(cue,tone*2.,tone*2.,.07,"sine",.14,.04)
 
 
 func play_valve(cold: bool) -> void:
+	var cue := _request("valve")
+	# A latch click sits in front of the slower air or force-field envelope.
+	_add_voice(cue,630.,184.,.037,"triangle",.12)
 	if cold:
-		_add_voice(385.,89.,.42,"triangle",.19)
-		foley.play("rustle")
+		_add_voice(cue,385.,89.,.42,"triangle",.19)
+		if foley.play("rustle"):
+			_started(cue)
 	else:
-		_add_voice(240.,960.,.36,"sine",.20)
-		_add_voice(482.,690.,.56,"triangle",.14,.12)
+		_add_voice(cue,240.,960.,.36,"sine",.20)
+		_add_voice(cue,482.,690.,.56,"triangle",.14,.12)
 
 
 func play_dispatch(launch: bool) -> void:
+	var cue := _request("dispatch")
 	if launch:
-		_add_voice(85.,630.,.72,"triangle",.21)
-		_add_voice(184.,1120.,.58,"sine",.11,.14)
+		_add_voice(cue,85.,630.,.72,"triangle",.21)
+		_add_voice(cue,184.,1120.,.58,"sine",.11,.14)
 	else:
-		foley.play("belt")
-		_add_voice(172.,82.,.30,"triangle",.21)
-	_add_voice(523.25,523.25,.18,"sine",.20,.39)
-	_add_voice(784.,784.,.32,"sine",.19,.54)
+		if foley.play("belt"):
+			_started(cue)
+		_add_voice(cue,172.,82.,.30,"triangle",.21)
+	_add_voice(cue,523.25,523.25,.18,"sine",.20,.39)
+	_add_voice(cue,784.,784.,.32,"sine",.19,.54)
 
 
 func play_scan() -> void:
-	if not _play_clip("scan", -10., 1.0, 1.0):
-		play_ping()
+	var cue := _request("scan")
+	if not _play_clip(cue,"scan", -10., 1.0, 1.0):
+		_add_voice(cue,880.,880.,.06,"sine",.18)
+		_add_voice(cue,1318.5,1318.5,.10,"sine",.18,.06)
 
 
 func play_ping() -> void:
-	if _play_clip("ping", -4.5, 0.98, 1.03):
+	var cue := _request("ping")
+	if _play_clip(cue,"ping", -4.5, 0.98, 1.03):
 		return
-	_add_voice(880.0, 880.0, 0.06, "sine", 0.18, 0.0)
-	_add_voice(1318.5, 1318.5, 0.10, "sine", 0.18, 0.06)
+	_add_voice(cue,880.0, 880.0, 0.06, "sine", 0.18, 0.0)
+	_add_voice(cue,1318.5, 1318.5, 0.10, "sine", 0.18, 0.06)
 
 
 func play_collapse() -> void:
-	if _play_clip("collapse", -6.5 if _speaking else -2.5, 0.96, 1.04):
+	var cue := _request("collapse")
+	if _play_clip(cue,"collapse", -6.5 if _speaking else -2.5, 0.96, 1.04):
 		return
-	_add_voice(420.0, 95.0, 0.32, "square", 0.18, 0.0)
-	_add_voice(220.0, 60.0, 0.28, "noise", 0.16, 0.04)
+	_add_voice(cue,420.0, 95.0, 0.32, "square", 0.18, 0.0)
+	_add_voice(cue,220.0, 60.0, 0.28, "noise", 0.16, 0.04)
 
 
 func play_victory() -> void:
-	if _play_clip("victory", -11. if _speaking else -2.0, 1.0, 1.0):
+	var cue := _request("victory")
+	if _play_clip(cue,"victory", -11. if _speaking else -2.0, 1.0, 1.0):
 		return
 	var notes: Array = [523.25, 659.25, 783.99, 1046.5, 1318.51]
 	for i in range(notes.size()):
-		_add_voice(notes[i], notes[i], 0.22 if i == 4 else 0.10, "triangle", 0.22, i * 0.09)
+		_add_voice(cue,notes[i], notes[i], 0.22 if i == 4 else 0.10, "triangle", 0.22, i * 0.09)
 
 
 func play_overlord_decree() -> void:
+	var cue := _request("overlord_decree")
 	# Leave the first line clear of the existing 1.6-second vocal sting.
 	if _speaking:
-		_add_voice(658.,659.,.068,"sine",.1)
-		_add_voice(985.,988.,.084,"sine",.075,.045)
+		_add_voice(cue,658.,659.,.068,"sine",.1)
+		_add_voice(cue,985.,988.,.084,"sine",.075,.045)
 		return
-	if _play_clip("overlord", -11., 0.98, 1.02):
+	if _play_clip(cue,"overlord", -11., 0.98, 1.02):
 		return
-	_add_voice(220.0, 330.0, 0.14, "square", 0.16, 0.0)
-	_add_voice(330.0, 260.0, 0.14, "triangle", 0.18, 0.12)
-	_add_voice(440.0, 587.33, 0.22, "triangle", 0.20, 0.24)
+	_add_voice(cue,220.0, 330.0, 0.14, "square", 0.16, 0.0)
+	_add_voice(cue,330.0, 260.0, 0.14, "triangle", 0.18, 0.12)
+	_add_voice(cue,440.0, 587.33, 0.22, "triangle", 0.20, 0.24)
 

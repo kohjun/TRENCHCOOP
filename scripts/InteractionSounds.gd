@@ -1,5 +1,7 @@
 extends Node
 
+signal triggered(event: String, started: bool)
+
 ## Short dry one-shots. Only public actions select the sound, never an item's
 ## identity, weight, hidden order or pending scanner decision.
 const RATE := 24000
@@ -60,12 +62,13 @@ func clear() -> void:
 	_due.clear()
 
 
-func play(event: String, variant := 0) -> void:
-	if not _enabled or _gain <= 0. or not VARIANTS.has(event):
-		return
+func play(event: String, variant := 0) -> bool:
+	if not VARIANTS.has(event):
+		return false
 	var now := Time.get_ticks_msec()
-	if now < int(_due.get(event,0)):
-		return
+	if not _enabled or _gain <= 0. or now < int(_due.get(event,0)):
+		triggered.emit(event,false)
+		return false
 	_due[event] = now + int(INTERVAL_MS.get(event,38))
 	var slot := _players[0]
 	for player in _players:
@@ -79,6 +82,9 @@ func play(event: String, variant := 0) -> void:
 	var change := .085 if event=="step" else .035
 	slot.pitch_scale = 1. if event in EXACT else _rng.randf_range(1.-change,1.+change)
 	slot.play()
+	var started := slot.playing
+	triggered.emit(event,started)
+	return started
 
 
 func _clip(event: String, v: int) -> AudioStreamWAV:

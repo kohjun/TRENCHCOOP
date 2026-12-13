@@ -232,7 +232,11 @@ func _feedback(event: String, reason: String) -> void:
 				SoundFX.play_denied()
 			else:
 				SoundFX.play_skid()
-				game.rig.trigger_shake(.04)
+				game.rig.impact(.84)
+				var tint := Color("9ff3ff") if cold else Color("ff9955")
+				var contact: Vector3 = game.rig.global_position - game.rig.global_basis.z * .86
+				VfxManager.ring_pop(game,contact + Vector3.UP*.2,tint,1.15,.32,1,false)
+				VfxManager.spawn_comic_burst(game,contact+Vector3.UP,tint,12)
 			game.hud.show_speech(reason,1.8)
 			game.rig.flash_lens(Color("fe7144"),.23)
 		"advance","finish":

@@ -1,9 +1,9 @@
 extends Node
 
-## Stylised comic VFX toolkit (GPUParticles3D billboards + tweened meshes, zero external sprites).
+## Stylised comic VFX toolkit (GPUParticles3D billboards + pooled meshes, zero external sprites).
 ## Sprites are generated procedurally by MeshKit.sprite_tex(): star, spark, flake, puff, ring, drop...
 ##
-## Layers: 1 = world (HEAD + TORSO), 2 = LEGS sonar void, 4 = TORSO-only tactile sense.
+## Layers: 1 = world, 2 = masked world sonar, 4 = TORSO-only tactile sense.
 
 const MeshKit = preload("res://scripts/MeshKit.gd")
 
@@ -13,9 +13,11 @@ var _confetti_ramp: GradientTexture1D
 var _shrink_curve: CurveTexture
 var _grow_curve: CurveTexture
 var _mat_cache: Dictionary = {}
+var _ring_mesh := QuadMesh.new()
 
 
 func _ready() -> void:
+	_ring_mesh.size = Vector2.ONE
 	_fade_ramp = _ramp([0.0, 0.18, 0.75, 1.0], [Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0)])
 	_pop_ramp = _ramp([0.0, 0.7, 1.0], [Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
 	_confetti_ramp = _ramp(
@@ -44,7 +46,7 @@ func _curve(points: Array) -> CurveTexture:
 	return t
 
 
-func _sprite_quad(sprite: String, size: float, additive: bool = false) -> QuadMesh:
+func _sprite_quad(sprite: String, size: float, additive: bool = false, quad: QuadMesh = null) -> QuadMesh:
 	var key: String = "%s|%s" % [sprite, additive]
 	var m: StandardMaterial3D
 	if _mat_cache.has(key):
@@ -67,9 +69,11 @@ func _sprite_quad(sprite: String, size: float, additive: bool = false) -> QuadMe
 		if additive:
 			m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		_mat_cache[key] = m
-	var q := QuadMesh.new()
-	q.size = Vector2(size, size)
-	q.material = m
+	var q := quad if quad else QuadMesh.new()
+	if q.size != Vector2(size, size):
+		q.size = Vector2(size, size)
+	if q.material != m:
+		q.material = m
 	return q
 
 
@@ -85,14 +89,126 @@ func _emitter(parent: Node, world_pos: Vector3, layer: int, local: bool = false)
 	return p
 
 
-func _autofree(node: Node, after: float) -> void:
-	# A round restart can remove the whole mart before an effect expires.
-	# A bound method disconnects automatically when its receiver is freed.
-	get_tree().create_timer(after, false).timeout.connect(node.queue_free)
+# A slot keeps its node and private, mutable material across rounds. The
+# autoload owns all the nodes. A short-lived source can disappear first.
+class Effect:
+	var node: GeometryInstance3D
+	var source: Node
+	var elapsed: float
+	var duration: float
+	var diameter: float
+	var color: Color
 
 
-func _process_mat(spread: float, v_min: float, v_max: float, grav: Vector3, scale_min: float, scale_max: float, col: Color) -> ParticleProcessMaterial:
-	var pm := ParticleProcessMaterial.new()
+class EffectPool:
+	var active: Array[Effect] = []
+	var idle: Array[Effect] = []
+	var capacity: int
+	var requested := 0
+	var reused := 0
+	var dropped := 0
+	var peak := 0
+
+	func _init(limit: int) -> void:
+		capacity = limit
+
+	func take(parent: Node, duration: float) -> Effect:
+		requested += 1
+		var slot: Effect
+		if not idle.is_empty():
+			slot = idle.pop_back()
+			reused += 1
+		elif active.size() >= capacity:
+			# Retire the oldest tail for the latest gameplay cue.
+			slot = active.pop_front()
+			reused += 1
+			dropped += 1
+		else:
+			slot = Effect.new()
+		slot.source = parent
+		slot.elapsed = 0.
+		slot.duration = duration
+		active.append(slot)
+		peak = maxi(peak,active.size())
+		return slot
+
+	func retire(index: int) -> void:
+		var slot := active[index]
+		active.remove_at(index)
+		slot.source = null
+		slot.node.hide()
+		if slot.node is GPUParticles3D:
+			(slot.node as GPUParticles3D).emitting = false
+		idle.append(slot)
+
+	func tick(delta: float) -> void:
+		for i in range(active.size()-1, -1, -1):
+			var slot := active[i]
+			slot.elapsed += delta
+			if slot.elapsed >= slot.duration or not is_instance_valid(slot.source) or not slot.source.is_inside_tree():
+				retire(i)
+			elif slot.node is MeshInstance3D:
+				# Cubic ease-out expansion and quadratic ease-in fade.
+				var t := slot.elapsed / slot.duration
+				var remaining := 1. - t
+				slot.node.scale = Vector3.ONE * lerpf(slot.diameter, .15, remaining * remaining * remaining)
+				var tint := slot.color
+				tint.a *= 1. - t * t
+				(slot.node.material_override as StandardMaterial3D).albedo_color = tint
+
+	func stats() -> Dictionary:
+		return {"requested":requested, "created":active.size()+idle.size(), "reused":reused,
+				"dropped":dropped, "active":active.size(), "peak":peak, "capacity":capacity}
+
+
+var _bursts := EffectPool.new(64)
+var _rings := EffectPool.new(32)
+var _peak := 0
+
+
+func _process(delta: float) -> void:
+	_bursts.tick(delta)
+	_rings.tick(delta)
+	if _bursts.active.is_empty() and _rings.active.is_empty():
+		set_process(false)
+
+
+func clear_transients() -> void:
+	for pool in [_bursts, _rings]:
+		while not pool.active.is_empty():
+			pool.retire(pool.active.size()-1)
+	set_process(false)
+
+
+func pool_stats() -> Dictionary:
+	var stats := {"bursts":_bursts.stats(), "rings":_rings.stats(), "peak":_peak}
+	for key in ["requested", "created", "reused", "dropped", "active", "capacity"]:
+		stats[key] = stats.bursts[key] + stats.rings[key]
+	return stats
+
+
+func _activate(slot: Effect, pos: Vector3, layer: int) -> void:
+	slot.node.layers = layer
+	slot.node.global_position = pos
+	slot.node.show()
+	_peak = maxi(_peak, _bursts.active.size() + _rings.active.size())
+	set_process(true)
+
+
+func _burst_slot(parent: Node, pos: Vector3, layer: int, duration: float) -> GPUParticles3D:
+	var slot := _bursts.take(parent, duration)
+	if not slot.node:
+		var emitter := _emitter(self, pos, layer)
+		emitter.one_shot = true
+		emitter.process_material = ParticleProcessMaterial.new()
+		emitter.draw_pass_1 = QuadMesh.new()
+		slot.node = emitter
+	_activate(slot, pos, layer)
+	return slot.node as GPUParticles3D
+
+
+func _process_mat(spread: float, v_min: float, v_max: float, grav: Vector3, scale_min: float, scale_max: float, col: Color, reuse: ParticleProcessMaterial = null) -> ParticleProcessMaterial:
+	var pm := reuse if reuse else ParticleProcessMaterial.new()
 	pm.direction = Vector3(0.0, 1.0, 0.0)
 	pm.spread = spread
 	pm.initial_velocity_min = v_min
@@ -101,7 +217,7 @@ func _process_mat(spread: float, v_min: float, v_max: float, grav: Vector3, scal
 	pm.scale_min = scale_min
 	pm.scale_max = scale_max
 	pm.color = col
-	pm.color_ramp = _fade_ramp
+	pm.color_ramp = _pop_ramp if reuse else _fade_ramp
 	pm.angle_min = 0.0
 	pm.angle_max = 360.0
 	return pm
@@ -231,12 +347,16 @@ void fragment() {
 # ---------------------------------------------------------------- bursts
 
 func burst(parent: Node, world_pos: Vector3, col: Color, count: int, sprite: String = "star", size: float = 0.16, speed: float = 3.0, layer: int = 1, life: float = 0.7, gravity: float = -5.5, additive: bool = false) -> GPUParticles3D:
-	var p: GPUParticles3D = _emitter(parent, world_pos, layer)
-	p.amount = count
+	# 95% explosiveness delays the last particle by up to 5% of its
+	# lifetime, plus one particle simulation tick at 30 Hz.
+	var p := _burst_slot(parent, world_pos, layer, life * 1.05 + 1./30.)
+	if p.amount != count:
+		p.amount = count
 	p.lifetime = life
-	p.one_shot = true
 	p.explosiveness = 0.95
-	var pm: ParticleProcessMaterial = _process_mat(180.0, speed * 0.45, speed, Vector3(0.0, gravity, 0.0), 0.55, 1.35, col)
+	var pm: ParticleProcessMaterial = _process_mat(180.0, speed * 0.45, speed, Vector3(0.0, gravity, 0.0), 0.55, 1.35, col, p.process_material)
+	pm.color_initial_ramp = null
+	pm.turbulence_enabled = false
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	pm.emission_sphere_radius = 0.08
 	pm.damping_min = 1.6
@@ -244,43 +364,36 @@ func burst(parent: Node, world_pos: Vector3, col: Color, count: int, sprite: Str
 	pm.angular_velocity_min = -320.0
 	pm.angular_velocity_max = 320.0
 	pm.scale_curve = _shrink_curve
-	pm.color_ramp = _pop_ramp
-	p.process_material = pm
-	p.draw_pass_1 = _sprite_quad(sprite, size, additive)
-	p.emitting = true
-	_autofree(p, life + 0.5)
+	_sprite_quad(sprite, size, additive, p.draw_pass_1)
+	p.restart()
 	return p
 
 
-## Flat comic shock ring that expands and fades. `up` = ring normal.
+## Flat comic shock ring that expands and fades.
 func ring_pop(parent: Node, world_pos: Vector3, col: Color, radius: float = 0.9, dur: float = 0.38, layer: int = 1, facing_camera: bool = true) -> void:
-	var mi := MeshInstance3D.new()
-	var q := QuadMesh.new()
-	q.size = Vector2(1.0, 1.0)
-	mi.mesh = q
-	mi.layers = layer
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	m.albedo_texture = MeshKit.sprite_tex("ring", 128)
+	var slot := _rings.take(parent, dur)
+	if not slot.node:
+		var ring := MeshInstance3D.new()
+		ring.mesh = _ring_mesh
+		ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var paint := StandardMaterial3D.new()
+		paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		paint.albedo_texture = MeshKit.sprite_tex("ring", 128)
+		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+		paint.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		paint.billboard_keep_scale = true
+		ring.material_override = paint
+		add_child(ring)
+		slot.node = ring
+	_activate(slot, world_pos, layer)
+	slot.diameter = radius * 2.
+	slot.color = col
+	var m := slot.node.material_override as StandardMaterial3D
 	m.albedo_color = col
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	if facing_camera:
-		m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-		m.billboard_keep_scale = true
-	mi.material_override = m
-	parent.add_child(mi)
-	mi.global_position = world_pos
-	if not facing_camera:
-		mi.rotation_degrees.x = -90.0
-	mi.scale = Vector3.ONE * 0.15
-	var tw: Tween = mi.create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(mi, "scale", Vector3.ONE * radius * 2.0, dur).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(m, "albedo_color:a", 0.0, dur).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.chain().tween_callback(mi.queue_free)
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED if facing_camera else BaseMaterial3D.BILLBOARD_DISABLED
+	slot.node.rotation.x = 0. if facing_camera else -PI/2.
+	slot.node.scale = Vector3.ONE * .15
 
 
 func spawn_comic_burst(parent: Node3D, world_pos: Vector3, col: Color, count: int = 22) -> void:
@@ -322,12 +435,12 @@ func spawn_scan_flash(parent: Node3D, world_pos: Vector3) -> void:
 
 func spawn_checkout_celebration(parent: Node3D, world_pos: Vector3) -> void:
 	# confetti fountain
-	var p: GPUParticles3D = _emitter(parent, world_pos + Vector3(0.0, 0.2, 0.0), 1)
+	var p: GPUParticles3D = _burst_slot(parent, world_pos + Vector3(0.0, 0.2, 0.0), 1, 3.2)
 	p.amount = 140
 	p.lifetime = 2.4
-	p.one_shot = true
 	p.explosiveness = 0.86
-	var pm: ParticleProcessMaterial = _process_mat(42.0, 3.4, 7.4, Vector3(0.0, -6.4, 0.0), 0.7, 1.5, Color.WHITE)
+	var pm: ParticleProcessMaterial = _process_mat(42.0, 3.4, 7.4, Vector3(0.0, -6.4, 0.0), 0.7, 1.5, Color.WHITE, p.process_material)
+	pm.scale_curve = null
 	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	pm.emission_sphere_radius = 0.22
 	pm.damping_min = 1.0
@@ -335,15 +448,12 @@ func spawn_checkout_celebration(parent: Node3D, world_pos: Vector3) -> void:
 	pm.angular_velocity_min = -540.0
 	pm.angular_velocity_max = 540.0
 	pm.color_initial_ramp = _confetti_ramp
-	pm.color_ramp = _pop_ramp
 	pm.turbulence_enabled = true
 	pm.turbulence_noise_strength = 1.2
 	pm.turbulence_influence_min = 0.05
 	pm.turbulence_influence_max = 0.20
-	p.process_material = pm
-	p.draw_pass_1 = _sprite_quad("rect", 0.12)
-	p.emitting = true
-	_autofree(p, 3.2)
+	_sprite_quad("rect", 0.12, false, p.draw_pass_1)
+	p.restart()
 
 	var stars: GPUParticles3D = burst(parent, world_pos + Vector3(0.0, 0.3, 0.0), Color(1.0, 0.88, 0.30), 26, "star", 0.24, 5.2, 1, 1.3, -4.0)
 	(stars.process_material as ParticleProcessMaterial).spread = 70.0
@@ -352,7 +462,7 @@ func spawn_checkout_celebration(parent: Node3D, world_pos: Vector3) -> void:
 	ring_pop(parent, world_pos + Vector3(0.0, 0.05, 0.0), Color(1.0, 0.85, 0.4), 1.8, 0.6, 1, false)
 
 
-# ---------------------------------------------------------------- LEGS sonar void (layer 2)
+# -------------------------------------------------------- masked world sonar
 
 func spawn_sonar_sparks(parent: Node3D, world_pos: Vector3, col: Color, count: int = 10, upward: float = 1.6) -> void:
 	var p: GPUParticles3D = burst(parent, world_pos, col, count, "spark", 0.07, upward, 2, 0.7, 0.6, true)
