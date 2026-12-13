@@ -4,6 +4,9 @@ extends Node
 const FONT_PATH := "res://assets/fonts/Jua-Regular.ttf"
 const English = preload("res://scripts/English.gd")
 const LANGUAGES := ["en","ko"]
+# A comment keeps old ConfigFile readers working. It also distinguishes a
+# valid empty profile from a torn write that happens to parse as an empty CFG.
+const STAMP := "; trio-v1 sha256 "
 var language := "en"
 var file := ConfigFile.new()
 var save_path := "user://trio.cfg"
@@ -25,8 +28,7 @@ func _ready() -> void:
 				save_path = "user://locale-qa.cfg"
 	if not temporary or save_path.ends_with("-qa.cfg"):
 		temporary = false
-		if file.load(save_path) != OK:
-			file.clear()
+		_load_profile()
 		if OS.get_cmdline_args().has("--resolution") == false and setting("fullscreen", false):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
@@ -61,25 +63,97 @@ func set_language(code: String, persist := true) -> void:
 
 func setting(key: String, fallback: Variant) -> Variant:
 	var value: Variant = file.get_value("options", key, fallback)
-	return value if typeof(value) == typeof(fallback) else fallback
+	if typeof(value) != typeof(fallback) or (value is float and not is_finite(value)):
+		return fallback
+	return value
 
 
 func set_option(key: String, value: Variant) -> void:
+	if value is float and not is_finite(value):
+		return
 	file.set_value("options", key, value)
 	save()
+
+
+func _read_profile(path: String, source_hash := "") -> ConfigFile:
+	if not FileAccess.file_exists(path):
+		return null
+	var reader := FileAccess.open(path,FileAccess.READ)
+	if reader == null:
+		return null
+	var body := reader.get_as_text()
+	reader.close()
+	if body.begins_with(STAMP):
+		var split := body.find("\n")
+		if split < 0:
+			return null
+		var expected := body.substr(STAMP.length(),split-STAMP.length())
+		body = body.substr(split+1)
+		if body.sha256_text() != expected or (source_hash != "" and source_hash != expected):
+			return null
+	elif source_hash != "" or not body.strip_edges().begins_with("["):
+		return null
+	var candidate := ConfigFile.new()
+	return candidate if candidate.parse(body) == OK else null
+
+
+func _load_profile() -> void:
+	save_error = false
+	var path := ProjectSettings.globalize_path(save_path)
+	var current := _read_profile(path)
+	if current != null:
+		file = current
+		return
+	# Only a previously committed generation can replace a damaged save.
+	var previous := _read_profile(path+".bak")
+	if previous != null:
+		file = previous
+		save_error = not _replace(path,file)
+	else:
+		file = ConfigFile.new()
+		save_error = FileAccess.file_exists(path) or FileAccess.file_exists(path+".bak")
+
+
+func _replace(path: String, source: ConfigFile) -> bool:
+	var pending := path+".tmp"
+	if DirAccess.dir_exists_absolute(path) or DirAccess.dir_exists_absolute(pending):
+		return false
+	var body := source.encode_to_text()
+	var digest := body.sha256_text()
+	var writer := FileAccess.open(pending,FileAccess.WRITE)
+	if writer == null:
+		return false
+	writer.store_string(STAMP+digest+"\n"+body)
+	writer.close()
+	# Compare the actual serialized bytes before parsing. Re-encoding a
+	# parsed float may round the last decimal differently.
+	if _read_profile(pending,digest) == null:
+		return false
+	return DirAccess.rename_absolute(pending,path) == OK
 
 
 func save() -> void:
 	if temporary:
 		return
-	save_error = file.save(save_path) != OK
-	if save_error:
-		push_warning(tr("기록을 저장할 수 없습니다. ") + save_path)
+	var path := ProjectSettings.globalize_path(save_path)
+	var current := _read_profile(path)
+	# Never rotate a corrupt primary over a valid backup. Both generations
+	# stay beside this profile, even when QA switches save paths mid-session.
+	if current != null and not _replace(path+".bak",current):
+		save_error = true
+		return
+	save_error = not _replace(path,file)
+	if save_error and current != null and not FileAccess.file_exists(path):
+		DirAccess.copy_absolute(path+".bak",path)
+
+
+func _time(section: String, key: String) -> float:
+	var value: Variant = file.get_value(section,key,0.)
+	return value if value is float and is_finite(value) and value > 0. else 0.
 
 
 func best(target: String, solo: bool) -> float:
-	var value: Variant = file.get_value("solo" if solo else "team", target, 0.0)
-	return value if value is float and is_finite(value) and value > 0 else 0.0
+	return _time("solo" if solo else "team",target)
 
 
 func wins() -> int:
@@ -88,6 +162,8 @@ func wins() -> int:
 
 
 func record(target: String, elapsed: float, solo: bool, wrong: int) -> bool:
+	if elapsed <= 0. or not is_finite(elapsed) or target.is_empty() or wrong < 0:
+		return false
 	var prev := best(target, solo)
 	var pb := prev == 0 or elapsed < prev
 	if pb:
@@ -100,28 +176,43 @@ func record(target: String, elapsed: float, solo: bool, wrong: int) -> bool:
 	return pb
 
 
-func record_field(stage: int, elapsed: float, solo: bool) -> bool:
+func field_best(stage: int, solo: bool) -> float:
+	return _time("dispatch",("solo" if solo else "team")+str(stage))
+
+
+func record_field(stage: int, elapsed: float, solo: bool, total := 0.) -> bool:
+	if stage not in [2,3] or elapsed <= 0. or not is_finite(elapsed):
+		return false
+	if not is_finite(total) or (total != 0. and total < elapsed):
+		return false
 	# Station records do not unlock a grocery card or replace the last gift.
 	var key := ("solo" if solo else "team") + str(stage)
-	var prior: Variant = file.get_value("dispatch",key,0.)
-	var best_time: bool = not prior is float or prior <= 0. or elapsed < prior
+	var prior := field_best(stage,solo)
+	var best_time := prior == 0. or elapsed < prior
 	if best_time:
 		file.set_value("dispatch",key,elapsed)
+	if stage == 3:
+		_update_run(total,solo)
 	file.set_value("career","wins",wins()+1)
 	save()
 	return best_time
 
 
 func run_best(solo: bool) -> float:
-	var value: Variant = file.get_value("run", "solo" if solo else "team", 0.0)
-	return value if value is float and is_finite(value) and value > 0. else 0.
+	return _time("run","solo" if solo else "team")
+
+
+func _update_run(total: float, solo: bool) -> bool:
+	var prev := run_best(solo)
+	if not is_finite(total) or total <= 0. or (prev > 0. and prev <= total):
+		return false
+	file.set_value("run","solo" if solo else "team",total)
+	return true
 
 
 func record_run(total: float, solo: bool) -> bool:
-	var prev := run_best(solo)
-	if total <= 0. or (prev > 0. and prev <= total):
+	if not _update_run(total,solo):
 		return false
-	file.set_value("run","solo" if solo else "team",total)
 	save()
 	return true
 

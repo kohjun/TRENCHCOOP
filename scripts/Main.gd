@@ -290,7 +290,9 @@ func _start_match() -> void:
 	if not NetworkManager.match_active:
 		return
 	var level := difficulty if NetworkManager.is_solo else NetworkManager.difficulty
-	_level_floor = level if level in [0,1,2] else 0
+	# A regroup resumes the existing campaign. A new entry chooses its floor.
+	if not _after_preparation.is_valid():
+		_level_floor = level if level in [0,1,2] else 0
 	if NetworkManager.entry == NetworkManager.Entry.DEPART:
 		lobby.hide_lobby()
 		journey.start_walk()
@@ -315,8 +317,6 @@ func _start_run() -> void:
 		return
 	if _retry_in_preparation(_start_run):
 		return
-	if not walking:
-		_level_floor = 0
 	# The checkpoint fixes the store order, crane settings and flight route.
 	_orders.clear()
 	for i in 3:
@@ -481,6 +481,8 @@ func _stop_round(keep_checkpoint := false) -> void:
 	_review_left = 0.
 	_caught_left = 0.
 	if not keep_checkpoint:
+		_level_floor = 0
+		_orders.clear()
 		_after_preparation = Callable()
 		if run_stage:
 			difficulty = 3
@@ -1280,14 +1282,19 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 		VfxManager.spawn_checkout_celebration(self, rig.global_position + Vector3.UP * 1.5)
 	# A checkpoint can replay this exact order. Don't hand out its SKU on defeat.
 	var tname: String = str(target_spec.get("name", "마왕 공물")) if victory else "미발견"
-	round_finished.emit(victory, elapsed_sec, tname)
 	if run_stage:
 		run_time += elapsed_sec
 		if victory:
 			run_clears = run_stage
-			if run_clears == 3:
-				GameProfile.record_run(run_time,NetworkManager.is_solo)
-	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, relay.errors, reason, difficulty,run_stage,run_time,drops)
+	# Record once per accepted round, even if the result UI is rebuilt.
+	var personal_best := false
+	if victory:
+		if mission.active:
+			personal_best = GameProfile.record_field(run_stage,elapsed_sec,NetworkManager.is_solo,run_time if run_stage == 3 else 0.)
+		else:
+			personal_best = GameProfile.record(tname,elapsed_sec,NetworkManager.is_solo,wrong_count+relay.errors+drops)
+	round_finished.emit(victory, elapsed_sec, tname)
+	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, relay.errors, reason, difficulty,run_stage,run_time,drops,personal_best)
 	SoundFX.score.enter("win" if victory else "loss")
 	if victory:
 		SoundFX.play_victory()

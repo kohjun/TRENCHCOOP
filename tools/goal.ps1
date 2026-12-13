@@ -9,7 +9,7 @@ $ErrorActionPreference="Stop"
 Set-Location (Split-Path -Parent $PSScriptRoot)
 Get-Content GOAL_TRACKER.md -Encoding utf8 | Select-Object -First 7
 $headless=@{typecheck="TypeCheck";profile="ProfileFlow";walk="FieldWalk";edge="FieldEdge";
-    score="ScoreCheck";foley="FoleyCheck";orders="MartOrders";feet="FootworkFlow";collision="CollisionCheck";curve="CurveFlow"}
+    score="ScoreCheck";foley="FoleyCheck";orders="MartOrders";feet="FootworkFlow";collision="CollisionCheck";curve="CurveFlow";patrol="PatrolFlow"}
 $graphical=@{visuals="VisualAudit";effects="ImpactCheck";audio="AudioMatrix";stress="StressFlow";
     smoke="UIFlow";restart="UIFlow";practice="PracticeFlow";options="PcFlow"}
 $multiplayer=@("run","coop","rooms","voice","prep")

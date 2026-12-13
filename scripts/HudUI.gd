@@ -583,7 +583,7 @@ func show_speech(message: String, duration := 3.2) -> void:
 	UI.pop(_toast)
 
 
-func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wrong_count := 0, fixes_count := 0, errors := 0, reason := "", difficulty := 0, stage := 0, total := 0., drops := 0) -> void:
+func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wrong_count := 0, fixes_count := 0, errors := 0, reason := "", difficulty := 0, stage := 0, total := 0., drops := 0, personal_best := false) -> void:
 	if _result.visible:
 		return
 	inspection.clear()
@@ -653,8 +653,7 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 	elif not reason.is_empty():
 		note = "다음엔 출발 전에 단서와 이동 순서를 맞춰 보세요."
 	if victory:
-		var pb := GameProfile.record_field(stage,elapsed_sec,NetworkManager.is_solo) if field else GameProfile.record(target_name,elapsed_sec,NetworkManager.is_solo,wrong_count+errors+drops)
-		note = tr("최고 기록 갱신!   ") if pb else ""
+		note = tr("최고 기록 갱신!   ") if personal_best else ""
 		if wrong_count+errors+drops == 0 and not field:
 			note += tr("완벽한 쇼핑")
 		if stage == 3:

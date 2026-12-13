@@ -466,10 +466,15 @@ func _observe(action: String, state: Dictionary) -> void:
 			_check(not GameProfile.record_run(state.time + 1., solo), "slower completion cannot replace best time")
 			var reopened := ConfigFile.new()
 			_check(reopened.load(GameProfile.save_path) == OK, "reload isolated profile")
-			GameProfile.file = reopened
-			_check(GameProfile.wins() == 3, "one saved victory for each stage")
+			GameProfile._load_profile()
+			_check(not GameProfile.save_error and GameProfile.wins() == 3, "one saved victory for each stage")
+			for stage in [2,3]:
+				_check(GameProfile.field_best(stage,solo)>0., "field record committed")
+				_check(GameProfile.field_best(stage,not solo)==0., "separate field records")
+			_check(absf(main.elapsed_sec-GameProfile.field_best(3,solo))<.02,"docking clock persisted")
 			_check(absf(GameProfile.run_best(solo) - state.time) < .02, "saved completion time")
 			_check(GameProfile.run_best(not solo) == 0.0, "solo and team records separate")
-			print("RECORD PASS")
+			print("RECORD PASS wins=",GameProfile.wins()," depot=",GameProfile.field_best(2,solo),
+				" orbit=",GameProfile.field_best(3,solo)," total=",GameProfile.run_best(solo))
 	if not solo:
 		_ack.rpc_id(1, [])
