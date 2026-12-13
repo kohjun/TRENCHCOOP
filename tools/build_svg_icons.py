@@ -21,35 +21,36 @@ ICONS: dict[str, str] = {
     # --- Roles ---
     "role_head": wrap(f"""
   <circle cx="32" cy="36" r="22" fill="#FFF4D6" stroke="{INK}" stroke-width="3.5"/>
-  <ellipse cx="32" cy="40" rx="15" ry="13" fill="#63D471" stroke="{INK}" stroke-width="3.2"/>
-  <ellipse cx="26" cy="38" rx="3.2" ry="4.2" fill="{INK}"/>
-  <ellipse cx="38" cy="38" rx="3.2" ry="4.2" fill="{INK}"/>
-  <circle cx="25" cy="36.6" r="1.2" fill="#FFFFFF"/>
-  <circle cx="37" cy="36.6" r="1.2" fill="#FFFFFF"/>
-  <path d="M18 46 Q25 41 32 45 Q39 41 46 46 Q41 51 32 48 Q23 51 18 46 Z" fill="#4A3222" stroke="{INK}" stroke-width="2.4" stroke-linejoin="round"/>
-  <path d="M12 27 L52 27 L49 31 L15 31 Z" fill="#3B485C" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
-  <path d="M19 27 L23 13 L41 13 L45 27 Z" fill="#4B5B73" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
-  <rect x="20.5" y="22.5" width="23" height="4.5" fill="#F4A62A" stroke="{INK}" stroke-width="2"/>
+  <path d="M15 33C15 15 49 15 49 33Q49 46 35 53Q32 55 29 53Q15 46 15 33Z" fill="#73EDB5" stroke="{INK}" stroke-width="2.8"/>
+  <path d="M20 33Q29 32 30 43Q21 44 20 33M44 33Q35 32 34 43Q43 44 44 33" fill="#171026"/>
+  <circle cx="24" cy="36" r="1.6" fill="#FFFFFF"/>
+  <circle cx="38" cy="36" r="1.6" fill="#FFFFFF"/>
+  <path d="M29 46Q32 49 35 46M22 26L11 12M42 26L53 12" stroke="{INK}" stroke-width="2.5" stroke-linecap="round" fill="none"/>
+  <circle cx="10" cy="11" r="4.5" fill="#FFDC47" stroke="{INK}" stroke-width="2.5"/>
+  <circle cx="54" cy="11" r="4.5" fill="#FFDC47" stroke="{INK}" stroke-width="2.5"/>
+  <path d="M12 27 L52 27 L49 31 L15 31 Z" fill="#A9442C" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M19 27 L23 13 L41 13 L45 27 Z" fill="#DF803A" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="20.5" y="22.5" width="23" height="4.5" fill="#6C2C33" stroke="{INK}" stroke-width="2"/>
 """),
     "role_torso": wrap(f"""
-  <rect x="14" y="10" width="36" height="44" rx="10" fill="#E3B978" stroke="{INK}" stroke-width="3.5"/>
-  <path d="M22 10 L32 24 L42 10" fill="#C49453" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="14" y="10" width="36" height="44" rx="10" fill="#DF803A" stroke="{INK}" stroke-width="3.5"/>
+  <path d="M22 10 L32 24 L42 10" fill="#FFBB60" stroke="{INK}" stroke-width="3" stroke-linejoin="round"/>
   <line x1="32" y1="24" x2="32" y2="54" stroke="{INK}" stroke-width="3"/>
   <circle cx="26" cy="31" r="2.8" fill="#4A3222"/>
   <circle cx="26" cy="42" r="2.8" fill="#4A3222"/>
-  <circle cx="11" cy="35" r="7.5" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <circle cx="53" cy="35" r="7.5" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <circle cx="7" cy="29" r="3" fill="#8BF08E" stroke="{INK}" stroke-width="2.2"/>
-  <circle cx="57" cy="29" r="3" fill="#8BF08E" stroke="{INK}" stroke-width="2.2"/>
+  <circle cx="11" cy="35" r="7.5" fill="#FF99BD" stroke="{INK}" stroke-width="3"/>
+  <circle cx="53" cy="35" r="7.5" fill="#FF99BD" stroke="{INK}" stroke-width="3"/>
+  <circle cx="7" cy="29" r="3" fill="#FFD0D9" stroke="{INK}" stroke-width="2.2"/>
+  <circle cx="57" cy="29" r="3" fill="#FFD0D9" stroke="{INK}" stroke-width="2.2"/>
 """),
     "role_legs": wrap(f"""
   <ellipse cx="32" cy="51" rx="25" ry="8" fill="none" stroke="#36C5F0" stroke-width="3.2"/>
   <ellipse cx="32" cy="51" rx="16" ry="4.5" fill="none" stroke="#9B72FF" stroke-width="2.6"/>
-  <path d="M14 10 L50 10 L54 34 L10 34 Z" fill="#D5A664" stroke="{INK}" stroke-width="3.4" stroke-linejoin="round"/>
-  <rect x="17" y="34" width="11" height="14" rx="4" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <rect x="36" y="34" width="11" height="14" rx="4" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <ellipse cx="21" cy="49" rx="8" ry="4.5" fill="#49B85B" stroke="{INK}" stroke-width="2.8"/>
-  <ellipse cx="43" cy="49" rx="8" ry="4.5" fill="#49B85B" stroke="{INK}" stroke-width="2.8"/>
+  <path d="M14 10 L50 10 L54 34 L10 34 Z" fill="#DF803A" stroke="{INK}" stroke-width="3.4" stroke-linejoin="round"/>
+  <rect x="17" y="34" width="11" height="14" rx="4" fill="#82ADFF" stroke="{INK}" stroke-width="3"/>
+  <rect x="36" y="34" width="11" height="14" rx="4" fill="#82ADFF" stroke="{INK}" stroke-width="3"/>
+  <ellipse cx="21" cy="49" rx="8" ry="4.5" fill="#E33E49" stroke="{INK}" stroke-width="2.8"/>
+  <ellipse cx="43" cy="49" rx="8" ry="4.5" fill="#E33E49" stroke="{INK}" stroke-width="2.8"/>
 """),
     # --- Overlord & Mission Flow ---
     "crown_overlord": wrap(f"""
@@ -188,13 +189,13 @@ ICONS: dict[str, str] = {
   <path d="M12 54 L46 16" stroke="{INK}" stroke-width="3" stroke-linecap="round"/>
 """),
     "hand_grab": wrap(f"""
-  <rect x="20" y="30" width="24" height="22" rx="9" fill="#63D471" stroke="{INK}" stroke-width="3.4"/>
-  <rect x="16" y="14" width="8" height="22" rx="4" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <rect x="28" y="10" width="8" height="24" rx="4" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <rect x="40" y="15" width="8" height="21" rx="4" fill="#63D471" stroke="{INK}" stroke-width="3"/>
-  <circle cx="20" cy="15" r="3" fill="#B5FFA8"/>
-  <circle cx="32" cy="11" r="3" fill="#B5FFA8"/>
-  <circle cx="44" cy="16" r="3" fill="#B5FFA8"/>
+  <rect x="20" y="30" width="24" height="22" rx="9" fill="#FF99BD" stroke="{INK}" stroke-width="3.4"/>
+  <rect x="16" y="14" width="8" height="22" rx="4" fill="#FF99BD" stroke="{INK}" stroke-width="3"/>
+  <rect x="28" y="10" width="8" height="24" rx="4" fill="#FF99BD" stroke="{INK}" stroke-width="3"/>
+  <rect x="40" y="15" width="8" height="21" rx="4" fill="#FF99BD" stroke="{INK}" stroke-width="3"/>
+  <circle cx="20" cy="15" r="3" fill="#FFD0D9"/>
+  <circle cx="32" cy="11" r="3" fill="#FFD0D9"/>
+  <circle cx="44" cy="16" r="3" fill="#FFD0D9"/>
 """),
     # --- LEGS Height & Floor Vibration Sonar ---
     "height_high": wrap(f"""

@@ -1,17 +1,28 @@
 shader_type spatial;
 
-// Animated rubber supermarket checkout conveyor belt with moving tread slats!
+// Rubber checkout conveyor: world-space tread slats that really travel toward the scanner (+Z),
+// with mustard safety edges and a soft sheen.
 
 uniform float scroll_speed = 0.55;
-uniform vec3 belt_base : source_color = vec3(0.16, 0.18, 0.22);
-uniform vec3 tread_col : source_color = vec3(0.24, 0.27, 0.33);
+uniform vec3 belt_base : source_color = vec3(0.17, 0.18, 0.23);
+uniform vec3 tread_col : source_color = vec3(0.27, 0.29, 0.36);
+uniform float center_x = 7.15;
+uniform float half_width = 0.45;
+
+varying vec3 wpos;
+
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
 
 void fragment() {
-	float v = fract(UV.y * 14.0 - TIME * scroll_speed);
-	float slat = smoothstep(0.0, 0.14, v) * (1.0 - smoothstep(0.74, 0.88, v));
-	float side_stripe = step(0.90, abs(UV.x * 2.0 - 1.0));
-	vec3 col = mix(belt_base, tread_col, slat * 0.55);
-	col = mix(col, vec3(0.96, 0.76, 0.22), side_stripe * 0.65);
+	float v = fract(wpos.z * 5.5 - TIME * scroll_speed * 1.9);
+	float slat = smoothstep(0.0, 0.10, v) * (1.0 - smoothstep(0.52, 0.62, v));
+	float side = abs(wpos.x - center_x) / half_width;
+	float stripe = smoothstep(0.84, 0.87, side);
+	vec3 col = mix(belt_base, tread_col, slat);
+	col = mix(col, vec3(0.97, 0.76, 0.22), stripe * 0.9);
 	ALBEDO = col;
-	ROUGHNESS = 0.62;
+	ROUGHNESS = mix(0.75, 0.5, slat);
+	SPECULAR = 0.3;
 }

@@ -3,12 +3,25 @@ extends Node
 ## Runtime Asset, Shader & GLB Loader for Totally Earthling!
 ## - Loads PNG, JPG, SVG (2x scale), GLSL .gdshader, and sculpted Blender .glb models directly from bytes!
 ## - ZERO Godot Editor `--import` required after `git pull`.
-## - Upgrades materials to our warm sunlit PEAK/BOMBANANA cel shader (`shaders/toon_cel.gdshader`)
-##   and attaches screen-space Depth+Normal Sobel ink outline post-processing to cameras.
+## - Uses separate cel palettes for the cast and environment, with camera-specific ink.
 
 var _tex_cache: Dictionary = {}
 var _shader_cache: Dictionary = {}
 var _glb_cache: Dictionary = {}
+
+const MeshKitScript = preload("res://scripts/MeshKit.gd")
+
+
+func _exit_tree() -> void:
+	# static mesh/texture caches must be released before the RenderingServer shuts down
+	MeshKitScript._cache.clear()
+	for k in _glb_cache.keys():
+		var proto: Node = _glb_cache[k]
+		if is_instance_valid(proto):
+			proto.free()
+	_glb_cache.clear()
+	_tex_cache.clear()
+	_shader_cache.clear()
 
 
 func get_texture(res_path: String) -> Texture2D:
@@ -25,10 +38,9 @@ func get_texture(res_path: String) -> Texture2D:
 			elif res_path.ends_with(".jpg") or res_path.ends_with(".jpeg"):
 				err = img.load_jpg_from_buffer(bytes)
 			elif res_path.ends_with(".svg"):
-				err = img.load_svg_from_buffer(bytes, 2.0)
+				err = img.load_svg_from_buffer(bytes, 4.0)
 			if err == OK and not img.is_empty():
-				if not res_path.ends_with(".svg"):
-					img.generate_mipmaps()
+				img.generate_mipmaps()
 				var tex := ImageTexture.create_from_image(img)
 				_tex_cache[res_path] = tex
 				return tex
@@ -68,6 +80,10 @@ func instantiate_glb(res_path: String) -> Node3D:
 			return proto.duplicate() as Node3D
 
 	if not FileAccess.file_exists(res_path):
+		if ResourceLoader.exists(res_path):
+			var packed := load(res_path) as PackedScene
+			if packed:
+				return packed.instantiate() as Node3D
 		return null
 
 	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
@@ -98,39 +114,86 @@ func make_toon_mat(
 	tex_path: String = "",
 	uv_scale: Vector3 = Vector3.ONE
 ) -> Material:
-	# Uses warm sunlit 2-band PEAK/BOMBANANA cel shader (screen-space Sobel handles crisp outlines!)
-	var cel_sh: Shader = get_shader("res://shaders/toon_cel.gdshader")
-	if cel_sh != null:
-		var sm := ShaderMaterial.new()
-		sm.shader = cel_sh
-		sm.set_shader_parameter("albedo_color", color)
-		sm.set_shader_parameter("roughness_val", roughness)
-		sm.set_shader_parameter("uv_scale", Vector2(uv_scale.x, uv_scale.y))
-		sm.set_shader_parameter("rim_strength", 0.36 if roughness < 0.6 else 0.16)
-		if emission_strength > 0.0:
-			sm.set_shader_parameter("emission_col", color)
-			sm.set_shader_parameter("emission_str", emission_strength)
-		if tex_path != "":
-			var tex: Texture2D = get_texture(tex_path)
-			if tex != null:
-				sm.set_shader_parameter("albedo_tex", tex)
-				sm.set_shader_parameter("use_tex", 1.0)
-		return sm
-
-	var m := StandardMaterial3D.new()
-	m.albedo_color = color
-	m.roughness = roughness
-	m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
-	m.specular_mode = BaseMaterial3D.SPECULAR_TOON
-	if tex_path != "":
-		var tex: Texture2D = get_texture(tex_path)
-		if tex != null:
-			m.albedo_texture = tex
-			m.uv1_scale = uv_scale
+	var opts: Dictionary = {}
 	if emission_strength > 0.0:
-		m.emission_enabled = true
-		m.emission = color
-		m.emission_energy_multiplier = emission_strength
+		opts["emit"] = emission_strength
+	if tex_path != "":
+		opts["tex"] = tex_path
+		opts["uv"] = Vector2(uv_scale.x, uv_scale.y)
+	return toon(color, roughness, opts)
+
+
+## Main material factory. opts: tex, uv(Vector2), triplanar(bool), emit(float), emit_col(Color),
+## vcol(bool), band([lo, hi, Color]), grad([strength, height]), sway(float), shadow(float), rim(float)
+func toon(color: Color, roughness: float = 0.5, opts: Dictionary = {}) -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = get_shader("res://shaders/toon_cel.gdshader")
+	sm.set_shader_parameter("albedo_color", color)
+	sm.set_shader_parameter("roughness_val", roughness)
+	sm.set_shader_parameter("rim_strength", float(opts.get("rim", 0.26 if roughness < 0.6 else 0.12)))
+	if opts.has("shadow"):
+		sm.set_shader_parameter("shadow_strength", float(opts["shadow"]))
+	if opts.has("emit"):
+		sm.set_shader_parameter("emission_col", opts.get("emit_col", color))
+		sm.set_shader_parameter("emission_str", float(opts["emit"]))
+	if opts.has("tex"):
+		var tex: Texture2D = get_texture(str(opts["tex"]))
+		if tex != null:
+			sm.set_shader_parameter("albedo_tex", tex)
+			sm.set_shader_parameter("use_tex", 1.0)
+			sm.set_shader_parameter("uv_scale", opts.get("uv", Vector2.ONE))
+			if bool(opts.get("triplanar", false)):
+				sm.set_shader_parameter("triplanar", 1.0)
+	if bool(opts.get("vcol", false)):
+		sm.set_shader_parameter("use_vcol", 1.0)
+	if opts.has("band"):
+		var bd: Array = opts["band"]
+		sm.set_shader_parameter("band_lo", float(bd[0]))
+		sm.set_shader_parameter("band_hi", float(bd[1]))
+		if bd.size() > 2:
+			sm.set_shader_parameter("band_color", bd[2])
+	if opts.has("grad"):
+		var gd: Array = opts["grad"]
+		sm.set_shader_parameter("grad_strength", float(gd[0]))
+		sm.set_shader_parameter("grad_height", float(gd[1]))
+	if opts.has("sway"):
+		sm.set_shader_parameter("sway", float(opts["sway"]))
+		if not opts.has("grad"):
+			sm.set_shader_parameter("grad_height", 1.0)
+	return sm
+
+
+func glass(color: Color, alpha: float = 0.22, rough: float = 0.05) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(color.r, color.g, color.b, alpha)
+	m.roughness = rough
+	m.metallic_specular = 0.6
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	m.emission_enabled = true
+	m.emission = color
+	m.emission_energy_multiplier = 0.10
+	return m
+
+
+func glow(color: Color, energy: float = 1.6, alpha: float = 1.0) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.albedo_color = Color(color.r * energy, color.g * energy, color.b * energy, alpha)
+	if alpha < 0.999:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
+func icon_mat(tex_path: String, unshaded: bool = true, alpha_cut: bool = true) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = get_texture(tex_path)
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED if unshaded else BaseMaterial3D.SHADING_MODE_PER_PIXEL
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if alpha_cut else BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.alpha_scissor_threshold = 0.4
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	return m
 
 
@@ -157,8 +220,41 @@ func stylize_glb_tree(node: Node, layer_mask: int = 1, tint_override: Color = Co
 		stylize_glb_tree(child, layer_mask, tint_override, tex_path, uv_scale)
 
 
-func attach_outline_postprocess(cam: Camera3D) -> MeshInstance3D:
-	var sh: Shader = get_shader("res://shaders/stylized_outline.gdshader")
+func cartoon_paint(color: Color, vertex_colors := false) -> ShaderMaterial:
+	var paint := ShaderMaterial.new()
+	paint.shader = get_shader("res://shaders/cartoon_paint.gdshader")
+	paint.set_shader_parameter("pigment", color)
+	paint.set_shader_parameter("use_vertex", vertex_colors)
+	return paint
+
+
+func _cast_finish(source: BaseMaterial3D) -> ShaderMaterial:
+	var paint := ShaderMaterial.new()
+	paint.shader = get_shader("res://shaders/alien_finish.gdshader")
+	paint.set_shader_parameter("pigment",source.albedo_color)
+	paint.set_shader_parameter("color_map",source.albedo_texture)
+	paint.set_shader_parameter("material_map",source.roughness_texture)
+	paint.set_shader_parameter("finish",Vector2(source.roughness,source.metallic))
+	paint.set_shader_parameter("bump",source.normal_texture)
+	paint.set_shader_parameter("relief",source.normal_scale*.66 if source.normal_enabled else 0.)
+	return paint
+
+
+func cartoon_cast(root: Node3D) -> void:
+	var palette := {}
+	for child in root.find_children("*", "MeshInstance3D", true, false):
+		var part := child as MeshInstance3D
+		for i in part.mesh.get_surface_count():
+			var original := part.mesh.surface_get_material(i) as BaseMaterial3D
+			if original == null:
+				continue
+			if not palette.has(original):
+				palette[original] = _cast_finish(original) if original.roughness_texture != null else cartoon_paint(original.albedo_color)
+			part.set_surface_override_material(i, palette[original])
+
+
+func attach_outline_postprocess(cam: Camera3D, layer: int, portrait := false) -> MeshInstance3D:
+	var sh: Shader = get_shader("res://shaders/portrait_ink.gdshader" if portrait else "res://shaders/stylized_outline.gdshader")
 	if sh == null:
 		return null
 	var quad_inst := MeshInstance3D.new()
@@ -166,13 +262,16 @@ func attach_outline_postprocess(cam: Camera3D) -> MeshInstance3D:
 	qm.size = Vector2(2.0, 2.0)
 	quad_inst.mesh = qm
 	quad_inst.extra_cull_margin = 16384.0
-	quad_inst.layers = 1
+	# Camera3D.current does not change child visibility. Only its own lens
+	# should draw, even when head and torso look in opposite directions.
+	quad_inst.layers = layer
 	quad_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
-	sm.render_priority = -10
+	sm.render_priority = -100
 	quad_inst.material_override = sm
 	cam.add_child(quad_inst)
+	cam.set_meta("lens", sm)
 	return quad_inst
 
 

@@ -1,0 +1,253 @@
+extends Control
+
+const UI = preload("res://scripts/Sticker.gd")
+const Field = preload("res://scripts/FieldMission.gd")
+const DARK := Color("211940f5")
+var mission: Field
+var seat := 0
+
+func refresh(m: Field, role: int) -> void:
+	mission = m
+	seat = role
+	queue_redraw()
+
+
+func _text(center: Vector2, message: String, px := 22, ink := UI.PAPER) -> void:
+	var font := GameProfile.font
+	var t := font.get_string_size(message,HORIZONTAL_ALIGNMENT_LEFT,-1,px)
+	draw_string(font,center+Vector2(-t.x*.5,(font.get_ascent(px)-font.get_descent(px))*.5),message,HORIZONTAL_ALIGNMENT_LEFT,-1,px,ink)
+
+
+func _plate(center: Vector2, width: float, height: float, color := DARK) -> void:
+	var panel := UI.box(color,mini(19,int(height/2.)),3,0,3)
+	draw_style_box(panel,Rect2(center-Vector2(width,height)*.5,Vector2(width,height)))
+
+
+const GLYPHS := ["seal_0","seal_1","seal_2","seal_planet","crown_overlord","feel_cold","foot_echo","seal_heart"]
+
+
+func _icon(p: Vector2, key: String, w: float) -> void:
+	var tex := VisualAssets.get_texture("res://assets/icons/"+key+".svg")
+	draw_texture_rect(tex,Rect2(p-Vector2.ONE*w*.5,Vector2.ONE*w),false)
+
+
+func _disc(p: Vector2, r: float, fill: Color) -> void:
+	draw_circle(p,r+2.,UI.INK,true,-1.,true)
+	draw_circle(p,r,fill,true,-1.,true)
+
+
+func _draw() -> void:
+	var m := mission
+	if not m or not m.active:
+		return
+	var x := size.x*.5
+	var gold := UI.YELLOW if m.cold else Color("ff9bdf")
+	var left: float = maxf(0.,m.game.Relay.SECONDS[m.game.difficulty]-m.game.elapsed_sec)
+	_plate(Vector2(x,43),398,51)
+	_text(Vector2(x-158,43),"%d/3" % m.game.run_stage,21,gold)
+	_text(Vector2(x-7,43),tr(m.station()),23)
+	_text(Vector2(x+148,43),GameProfile.clock(ceilf(left)),22,UI.CORAL if left < 30. else UI.MINT)
+	for i in 3:
+		var p := Vector2(x+(i-1)*36,69)
+		if i<2:
+			draw_line(p,p+Vector2(36,0),UI.INK,6.)
+		_disc(p,7.,UI.MINT if i<m.step else (gold if i==m.step else UI.SOFT))
+	if m.step == 3 or m.game.input_blocked:
+		return
+	if m.inside():
+		var order := [2,1,0] if m.cold else [1,0,2]
+		for i in 3:
+			var p := Vector2(x+(i-1)*52,112.)
+			_disc(p,20.,UI.MINT if i<m.phase else (UI.COLORS[order[i]] if i==m.phase else UI.PAPER))
+			_icon(p,"check_done" if i<m.phase else UI.ROLES[order[i]],29.)
+		if m.cold:
+			_hydraulics()
+		else:
+			_receiver()
+	else:
+		_route()
+	_systems()
+	if m.game.hud._speech_left > 0. or m.game.lobby.chat_visible():
+		return
+	var hint := _hint()
+	var role := m.operator_role() if m.inside() else seat
+	var width := GameProfile.font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+82.
+	var y := size.y-43.
+	_plate(Vector2(x,y),width,50)
+	_disc(Vector2(x-width*.5+29,y),17.,UI.COLORS[role])
+	_icon(Vector2(x-width*.5+29,y),UI.ROLES[role],25.)
+	_text(Vector2(x+18,y),hint)
+
+
+func _systems() -> void:
+	var m := mission
+	var x := size.x-105.
+	if m.cold and m.step>0:
+		_plate(Vector2(x,43),169,46)
+		_icon(Vector2(x-57,43),"feel_warm",29.)
+		draw_line(Vector2(x-34,44),Vector2(x+62,44),UI.SOFT,12.)
+		draw_line(Vector2(x-34,44),Vector2(x-34+96.*m.heat,44),UI.CORAL if m.heat>.68 else UI.SKY,12.)
+	if seat == 1 or m.shield>0. or (NetworkManager.is_solo and m.cold and m.heat>.62):
+		var p := Vector2(x,96. if m.cold and m.step>0 else 43.)
+		var key := "냉각" if m.cold else "보호막"
+		var cooldown := m.shield if m.shield>0. else m.charge
+		_plate(p,169,43,UI.MINT if m.shield>0. else DARK)
+		_text(p,("G   "+tr(key)) if cooldown<=0. else (tr(key)+"   %.1f" % cooldown),20,UI.INK if m.shield>0. else UI.MINT)
+	if NetworkManager.is_solo:
+		for i in 3:
+			var p := Vector2(129+i*68,49)
+			_plate(p,63,38,UI.COLORS[i] if seat==i else UI.PAPER)
+			_text(p-Vector2(14,0),str(i+1),18,UI.INK)
+			_icon(p+Vector2(10,0),UI.ROLES[i],26.)
+
+
+func _route() -> void:
+	var m := mission
+	var rig = m.game.rig
+	var delta: Vector3 = rig.to_local(m.waypoint())
+	var vec := Vector2(delta.x,delta.z)
+	var c := Vector2(size.x*.5,117.)
+	_plate(c,142,49)
+	_text(c+Vector2(19,0),"%.1f m"%vec.length(),22,UI.MINT)
+	var arrow := PackedVector2Array()
+	for v in [Vector2(0,-16),Vector2(13,12),Vector2(0,7),Vector2(-13,12)]:
+		arrow.append(c+Vector2(-43,0)+v.rotated(vec.angle()+PI*.5))
+	draw_colored_polygon(arrow,UI.YELLOW)
+	if seat==2:
+		_sonar(vec)
+	var zone := m.hazard(rig.position,2.8)
+	if zone.is_empty():
+		return
+	var safe: bool = zone != "press" and (rig.height_stance == "low" or (m.shield>0. and zone != "ice"))
+	var hot: bool = m.danger(zone) and not safe
+	var closing: bool = m.closing(zone) and not safe
+	var p := Vector2(size.x*.5,179.)
+	var warning: String = {"vapor":"냉기 분출","ice":"미끄럼","press":"압축기","jets":"추진기"}[zone]
+	var action := "통과"
+	if hot or closing:
+		action = "정지" if zone=="press" else ("C 고정" if zone=="jets" else "C 낮추기")
+	_plate(p,255.,46.,UI.CORAL if hot else (UI.YELLOW if closing else UI.MINT))
+	_text(p,tr(warning)+"   ·   "+tr(action),20,UI.INK)
+
+
+func _sonar(vec: Vector2) -> void:
+	var rig = mission.game.rig
+	var c := size*.5
+	var unit := 17.
+	var radius := 164.
+	_disc(c,radius+5.,Color("131729ef"))
+	for i in 4:
+		draw_arc(c,(i+1)*radius/4.,0,TAU,96,Color("384369"),2.,true)
+	var pos: Vector3 = rig.position
+	var origin := Vector2(pos.x,pos.z)
+	for wall: Vector4 in mission.game.mart.hall.get_bounds():
+		var half := Vector2(wall.z,wall.w)
+		var v := Vector2(wall.x,wall.y)-origin
+		if v.distance_to(v.clamp(-half,half))*unit > radius:
+			continue
+		var prev := ((v-half)*unit).rotated(rig.rotation.y)
+		for corner in [Vector2(1,-1),Vector2(1,1),Vector2(-1,1),Vector2(-1,-1)]:
+			var end: Vector2 = ((v+corner*half)*unit).rotated(rig.rotation.y)
+			var dir := prev.direction_to(end)
+			var proj := -prev.dot(dir)
+			var d := (prev+proj*dir).length()
+			if d<radius:
+				var chord := sqrt(radius*radius-d*d)
+				var a := maxf(0.,proj-chord)
+				var b := minf(prev.distance_to(end),proj+chord)
+				if b>a:
+					draw_line(c+prev+a*dir,c+prev+b*dir,Color("7fb0fc"),4.,true)
+			prev = end
+	var dst := c+(vec*unit).limit_length(144.)
+	draw_dashed_line(c,dst,Color("78ddcf"),2.5,9.)
+	_disc(dst,12.,UI.YELLOW)
+	draw_colored_polygon(PackedVector2Array([c+Vector2(0,-17),c+Vector2(12,14),c+Vector2(0,9),c+Vector2(-12,14)]),UI.PAPER)
+
+
+func _hydraulics() -> void:
+	var m := mission
+	var p := Vector2(size.x*.5,183)
+	var value := m.clue(seat)
+	if m.source_role() == seat and value >= 0:
+		var labels := ["높이","배관","압력"]
+		var clue := tr(m.HEIGHTS[value]) if seat == 0 else str(value+1)
+		_plate(p,250,60,UI.PAPER)
+		_text(p-Vector2(48,0),tr(labels[seat]),22,UI.SOFT)
+		_text(p+Vector2(37,0),clue,27,UI.INK)
+		_icon(p+Vector2(96,0),UI.ROLES[m.operator_role()],31.)
+	if m.operator_role() != seat:
+		return
+	p = size*.5
+	var count := 5 if seat==1 else 3
+	var selected := m.pressure if seat == 1 else m.setting
+	if seat==2:
+		selected = ["low","mid","high"].find(m.game.rig.height_stance)
+	_plate(p,count*73.+28.,94.)
+	for i in count:
+		var pt := p+Vector2((i-(count-1)*.5)*73.,0.)
+		var chosen := selected == i
+		_disc(pt,30. if chosen else 25.,UI.YELLOW if chosen else UI.PAPER)
+		if seat==2:
+			_icon(pt,["height_low","height_mid","height_high"][i],38.)
+		else:
+			_text(pt,str(i+1),27,UI.INK)
+
+
+func _receiver() -> void:
+	var m := mission
+	var p := size*.5
+	if seat == 0 and m.phase==0 and m.clue(0)>=0:
+		var q := Vector2(p.x,195)
+		_plate(q,248,78,UI.PAPER)
+		_icon(q-Vector2(80,0),GLYPHS[m.clue(0)],51.)
+		_text(q+Vector2(5,0),tr(m.STARS[m.clue(0)]),24,UI.INK)
+		_icon(q+Vector2(88,0),UI.ROLES[1],35.)
+	if seat != m.operator_role():
+		return
+	_disc(p,156.,DARK)
+	draw_arc(p,139.,0,TAU,100,Color("4f517f"),5.,true)
+	if seat == 1:
+		if m.symbols.is_empty():
+			return
+		for i in 8:
+			var q := p+Vector2.UP.rotated(i*TAU/8.)*116.
+			_disc(q,32. if i==m.setting else 28.,UI.YELLOW if i==m.setting else UI.PAPER)
+			_icon(q,GLYPHS[m.symbols[i]],46.)
+		_text(p,tr(m.STARS[m.symbols[m.setting]]),24,UI.MINT)
+		return
+	for i in 32:
+		var dir := Vector2.UP.rotated(TAU*i/32.)
+		draw_line(p+dir*(107 if i%4 else 94),p+dir*120,UI.PAPER,2.,true)
+	var angle := m.center(seat)*TAU-PI*.5
+	draw_arc(p,128.,angle-m.aperture()*TAU,angle+m.aperture()*TAU,42,UI.MINT,21.,true)
+	var cursor := p+Vector2.UP.rotated(m.cursor(seat)*TAU)*128.
+	draw_line(p,cursor,Color("ffd44077"),4.,true)
+	_disc(cursor,13.,UI.YELLOW)
+	_disc(p,42.,UI.MINT if m.in_window(seat) else UI.PAPER)
+	_text(p,"F" if seat==2 else "R",42,UI.INK)
+
+
+func _hint() -> String:
+	var m := mission
+	if not m.inside():
+		if seat==2:
+			return tr("W S 이동    A D 회전    Q E 옆걸음    C 고정")
+		if seat==1:
+			return tr("G로 화물 냉각   ·   분출 전 사용" if m.cold else "G로 3초간 분사 보호막 켜기")
+		return tr("다리에게 다음 회전과 장애물을 알려요")
+	if m.operator_role()!=seat:
+		if NetworkManager.is_solo:
+			var next := m.operator_role()
+			if m.source_role() >= 0 and seat != m.source_role() and m.game.hud._ping_left <= 0.:
+				next = m.source_role()
+			return tr(["1  머리로 전환","2  몸통으로 전환","3  다리로 전환"][next])
+		if m.source_role() == seat:
+			if m.cold:
+				return tr(["Z로 다리에게 높이 전달","Z로 머리에게 배관 번호 전달","Z로 몸통에게 압력 전달"][seat])
+			return tr("Z로 몸통에게 별을 알려요")
+		if m.cold:
+			return tr(["배관 연결 대기","압력 조절 대기","승강기 제동 대기"][m.operator_role()])
+		return tr(["머리의 신호 대기","몸통이 별을 찾고 있어요","다리의 추진 신호 대기"][m.operator_role()])
+	if m.cold:
+		return tr(["Q E 배관 선택   R 가동","J L 압력 조절   F 잠그기","C 아래   기본 가운데   Space 위   F 제동"][seat])
+	return tr(["초록 구간에서 R로 신호 포착","J L로 별 선택   F 조준","초록 구간에서 F로 추진"][seat])

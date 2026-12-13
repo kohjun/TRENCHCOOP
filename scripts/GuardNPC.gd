@@ -1,12 +1,13 @@
 extends Node3D
 
-## Adorable PEAK/BOMBANANA Sculpted GLB Mart Staff & Checkout Clerk NPCs!
-## - Loads sculpted beveled mart_staff.glb / mart_clerk.glb with warm cel shading
-## - Playful hop-waddle walk cycle & squash-and-stretch animation (zero stiff robot pills!)
-## - Emits dynamic red floor footstep vibrations for LEGS's GPU acoustic sonar floor
-## - Clean minimal comic '?' / '!' pop indicators + GPUParticles3D alert sparks (ZERO walls of floating text!)
+## Friendly mart staff & checkout clerk.
+## - Sculpted GLB bodies with a hop-waddle walk, curious lean and a startled hop when they notice something off
+## - Soft gradient sight fan on the floor (warms from honey to coral as they get suspicious)
+## - Comic eye badge + '?' / '!' pop above the head — no floating walls of text
+## - Emits footstep vibrations (position, facing, left/right) for LEGS' sonar footprints
 
-signal footstep_vibration(world_pos: Vector3, is_clerk: bool)
+signal footstep_vibration(world_pos: Vector3, is_clerk: bool, yaw: float, side: float)
+signal became_alert(npc: Node3D)
 
 @export var npc_name: String = "마트 직원"
 @export var is_clerk: bool = false
@@ -15,23 +16,38 @@ signal footstep_vibration(world_pos: Vector3, is_clerk: bool)
 @export var view_half_angle_deg: float = 44.0
 
 var waypoints: Array[Vector3] = []
+var sight_blockers: Array[AABB] = []
+var is_looking: bool = false
+var alert_level: float = 0.0
+
 var _wp_idx: int = 0
 var _wait_timer: float = 0.0
 var _time: float = 0.0
 var _step_pulse_timer: float = 0.0
+var _step_side: float = 1.0
 var _spark_cd: float = 0.0
+var _was_alert: bool = false
+var _hop: float = 0.0
+var _badge_pop: float = 0.0
 
 var _visual: Node3D
-var _cone: MeshInstance3D
-var _cone_mat: StandardMaterial3D
+var _fan_mat: ShaderMaterial
+var _badge: MeshInstance3D
 var _status_label: Label3D
-var _alert_level: float = 0.0
 var _is_walking: bool = false
+var _stride: float = 0.0
+var _parts: Dictionary = {}
+var _variant: String
+var _review_reach := 0.0
+var _review_reject := 0.0
+var _serving := false
 
 
-func setup(p_name: String, p_is_clerk: bool, p_waypoints: Array, _p_shirt_color: Color) -> void:
+func setup(p_name: String, p_is_clerk: bool, p_waypoints: Array, variant: String) -> void:
 	npc_name = p_name
 	is_clerk = p_is_clerk
+	set_process(is_clerk)
+	_variant = variant
 	waypoints.clear()
 	for wp in p_waypoints:
 		waypoints.append(wp as Vector3)
@@ -40,17 +56,34 @@ func setup(p_name: String, p_is_clerk: bool, p_waypoints: Array, _p_shirt_color:
 	_build_visual()
 
 
+func patrol_snapshot() -> PackedFloat32Array:
+	return PackedFloat32Array([position.x, position.z, rotation.y, alert_level, float(_wp_idx), _wait_timer])
+
+
+func apply_patrol_snapshot(values: PackedFloat32Array) -> void:
+	if values.size() != 6:
+		return
+	var pos := Vector3(values[0], position.y, values[1])
+	# Preserve local interpolation between snapshots, snap outright after a large drift.
+	var blend: float = 1.0 if position.distance_squared_to(pos) > 0.36 else 0.45
+	position = position.lerp(pos, blend)
+	rotation.y = lerp_angle(rotation.y, values[2], blend)
+	alert_level = values[3]
+	_wp_idx = int(values[4])
+	_wait_timer = values[5]
+
+
 func _build_visual() -> void:
 	_visual = Node3D.new()
 	add_child(_visual)
 
-	var glb_path: String = "res://assets/models/mart_clerk.glb" if is_clerk else "res://assets/models/mart_staff.glb"
+	var glb_path: String = "res://assets/models/crew_%s.glb" % _variant
 	var model: Node3D = VisualAssets.instantiate_glb(glb_path)
 	if model != null:
 		_visual.add_child(model)
-		VisualAssets.stylize_glb_tree(model, 1)
+		VisualAssets.cartoon_cast(model)
+		_bind_crew(model)
 	else:
-		# Fallback stylized bean silhouette
 		var body := MeshInstance3D.new()
 		var cap := CapsuleMesh.new()
 		cap.radius = 0.34
@@ -61,58 +94,191 @@ func _build_visual() -> void:
 		body.material_override = VisualAssets.make_toon_mat(Color(0.24, 0.78, 0.62), 0.45)
 		_visual.add_child(body)
 
-	# Soft translucent floor sight cone (Layer 1 ONLY — HEAD reads staff patrol directions at a glance!)
 	if not is_clerk:
-		_cone = MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.14
-		cm.bottom_radius = 2.45
-		cm.height = 5.0
-		_cone.mesh = cm
-		_cone.rotation_degrees = Vector3(90.0, 0.0, 0.0)
-		_cone.position = Vector3(0.0, 0.05, -2.75)
-		_cone.layers = 1
-		_cone_mat = StandardMaterial3D.new()
-		_cone_mat.albedo_color = Color(1.0, 0.88, 0.32, 0.14)
-		_cone_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_cone_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_cone.material_override = _cone_mat
-		add_child(_cone)
+		_build_sight_fan()
+	var pad := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(1.51, 1.1)
+	pad.mesh = plane
+	pad.position.y = 0.036
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var shadow := StandardMaterial3D.new()
+	shadow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow.albedo_texture = VisualAssets.MeshKitScript.sprite_tex("soft")
+	shadow.albedo_color = Color(0.18, 0.09, 0.31, 0.56)
+	pad.material_override = shadow
+	add_child(pad)
 
-	# Ultra-clean comic pop indicator ('?' / '!') ONLY when actively alerted!
+	# eye badge that pops when they are looking straight at the coat
+	_badge = MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.52, 0.52)
+	_badge.mesh = qm
+	var bm: StandardMaterial3D = VisualAssets.icon_mat("res://assets/icons/alert_eye.svg")
+	bm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	bm.billboard_keep_scale = true
+	bm.render_priority = 5
+	_badge.material_override = bm
+	_badge.position = Vector3(0.0, 2.42, 0.0)
+	_badge.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_badge.visible = false
+	add_child(_badge)
+
 	_status_label = Label3D.new()
 	_status_label.text = ""
-	_status_label.font_size = 76
-	_status_label.pixel_size = 0.009
+	_status_label.font_size = 84
+	_status_label.pixel_size = 0.0042 if is_clerk else 0.008
 	_status_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_status_label.outline_size = 16
+	_status_label.outline_size = 20
 	_status_label.outline_modulate = Color(0.16, 0.13, 0.11)
-	_status_label.position = Vector3(0.0, 2.38, 0.0)
+	_status_label.position = Vector3(0.42, 2.52, 0.0)
 	_status_label.layers = 1
 	add_child(_status_label)
 
 
-func set_clerk_prompt_bubble(text: String) -> void:
-	# Keep clerk bubble super concise & iconic (only short cue like "결제!" / "OK!")
-	if is_clerk and _status_label != null:
-		_status_label.text = text
-		_status_label.modulate = Color(1.0, 0.92, 0.36)
+func _bind_crew(model: Node3D) -> void:
+	# Each part's origin in mart_crew.blend is the joint used here.
+	for key in ["Head", "Eyes", "Brows", "Smile", "Gasp", "LegLeft", "LegRight", "ArmLeft", "ArmRight"]:
+		var joint := model.find_child("*_" + key, true, false) as Node3D
+		if joint == null:
+			push_warning("Missing crew mesh %s" % key)
+			_parts.clear()
+			return
+		_parts[key] = joint
+	_parts.Gasp.visible = false
+
+
+func _animate_crew(delta: float) -> void:
+	if _parts.is_empty():
+		return
+	_stride = lerpf(_stride, sin(_time * 7.4) * 0.52 if _is_walking else 0.0, minf(1.0, delta * 19.0))
+	var phase: float = 1.4 if _variant == "citrus" else (0.25 if is_clerk else 2.7)
+	var blink: float = smoothstep(0.0, 0.09, absf(fmod(_time + phase, 3.65) - 1.0))
+	var surprise: float = maxf(alert_level, _hop)
+	_parts.Gasp.visible = surprise > 0.24
+	_parts.Smile.visible = not _parts.Gasp.visible
+	_parts.Eyes.scale.y = maxf(0.07, blink) * (1.0 + surprise * 0.22)
+	_parts.Brows.position.y = (1.794 - 1.325) + surprise * 0.043
+	_parts.Brows.rotation.z = sin(_time * 3.8) * alert_level * 0.16
+	_parts.Head.rotation.z = -0.12 * alert_level + sin(_time * 2.0) * 0.035
+	_parts.Head.rotation.y = (0.12 if is_clerk else 0.22) * sin(_time * 1.7) * (1.0 - alert_level)
+	_parts.LegLeft.rotation.x = _stride
+	_parts.LegRight.rotation.x = -_stride
+	_parts.ArmLeft.rotation.x = -_stride * 0.72 + _hop * 1.9
+	_parts.ArmRight.rotation.x = _stride * 0.72 + _hop * 1.9
+	_parts.ArmLeft.rotation.z = -surprise * 0.49
+	_parts.ArmRight.rotation.z = surprise * 0.49
+	if is_clerk:
+		var shake := sin((1.0 - _review_reject) * TAU * 2.5) * _review_reject
+		_parts.Head.rotation.y += 0.25 * _review_reach + 0.29 * shake
+		_parts.Head.rotation.x = -0.14 * _review_reach + _review_reject * 0.09
+		_parts.Brows.rotation.z += 0.12 * _review_reject
+		_parts.ArmLeft.rotation.x += _review_reach * (1.84 + 0.06 * sin(_time * 6.0))
+		_parts.ArmLeft.rotation.z += _review_reach * 0.59
+		_parts.ArmRight.rotation.x += _review_reach * 1.50
+		_parts.ArmRight.rotation.z -= _review_reach * 0.29
+		if _review_reject > 0.20:
+			_parts.Smile.visible = false
+			_parts.Gasp.visible = true
+
+
+func _build_sight_fan() -> void:
+	var radius: float = view_distance
+	var half: float = deg_to_rad(view_half_angle_deg)
+	var segs: int = 20
+	var verts := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	verts.append(Vector3.ZERO)
+	uvs.append(Vector2(0.5, 0.0))
+	for i in range(segs + 1):
+		var a: float = lerpf(-half, half, float(i) / float(segs))
+		verts.append(Vector3(sin(a) * radius, 0.0, -cos(a) * radius))
+		uvs.append(Vector2(float(i) / float(segs), 1.0))
+	for i in range(segs):
+		idx.append_array(PackedInt32Array([0, i + 1, i + 2]))
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+
+	var sh := Shader.new()
+	sh.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, shadows_disabled;
+uniform vec3 col : source_color = vec3(1.0, 0.86, 0.36);
+uniform float alert = 0.0;
+varying vec2 xz;
+varying vec2 origin;
+void vertex() {
+	xz = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xz;
+	origin = MODEL_MATRIX[3].xz;
+}
+bool crosses_shelf(vec2 center_xz) {
+	vec2 dir = xz - origin;
+	vec2 inv = mix(vec2(-1.0), vec2(1.0), step(vec2(0.0), dir)) / max(abs(dir), vec2(0.0001));
+	vec2 a = (center_xz - vec2(0.78, 2.75) - origin) * inv;
+	vec2 b = (center_xz + vec2(0.78, 2.75) - origin) * inv;
+	vec2 lo = min(a, b);
+	vec2 hi = max(a, b);
+	return max(0.0, max(lo.x, lo.y)) < min(1.0, min(hi.x, hi.y));
+}
+void fragment() {
+	if (crosses_shelf(vec2(-5.8,-4.1)) || crosses_shelf(vec2(0.0,-4.1)) || crosses_shelf(vec2(5.8,-4.1))) {
+		discard;
+	}
+	float r = clamp(UV.y, 0.0, 1.0);
+	float side = 1.0 - smoothstep(0.30, 0.5, abs(UV.x - 0.5));
+	float body = pow(1.0 - r, 1.3) * (0.16 + 0.20 * alert);
+	float scan = (1.0 - smoothstep(0.01, 0.06, abs(fract(r * 3.0 - TIME * (0.35 + alert)) - 0.5))) * (1.0 - r) * 0.12;
+	float rim = (1.0 - smoothstep(0.0, 0.022, abs(r - 0.98))) * 0.14;
+	ALBEDO = col;
+	ALPHA = (body + scan + rim) * mix(0.55, 1.0, side) * smoothstep(0.0, 0.05, r);
+}"""
+	_fan_mat = ShaderMaterial.new()
+	_fan_mat.shader = sh
+	var fan := MeshInstance3D.new()
+	fan.mesh = mesh
+	fan.position = Vector3(0.0, 0.05, 0.0)
+	fan.layers = 1
+	fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fan.material_override = _fan_mat
+	add_child(fan)
+
+
+func set_review_pose(reach: float, reject: float, serving: bool) -> void:
+	_review_reach = reach
+	_review_reject = reject
+	_serving = serving
+
+
+func _process(delta: float) -> void:
+	# Only the clerk is processed here. Inspection remains animated even if
+	# the host suspends patrol/suspicion evaluation while awaiting a verdict.
+	if not is_clerk:
+		return
+	_time += delta
+	_hop = maxf(0.0, _hop - delta * 2.6)
+	_animate(delta)
 
 
 func evaluate_player(player_pos: Vector3, face_weirdness: float, suspicious_hands: bool, delta: float) -> Dictionary:
-	_time += delta
+	if not is_clerk:
+		_time += delta
 	_spark_cd = maxf(0.0, _spark_cd - delta)
 	_update_patrol(delta)
-	_animate_bouncy_walk()
 
-	# Emit periodic floor footstep vibration ripples for LEGS's GPU sonar floor!
 	_step_pulse_timer -= delta
 	if _is_walking and _step_pulse_timer <= 0.0:
-		_step_pulse_timer = 0.58
-		footstep_vibration.emit(global_position, false)
+		_step_pulse_timer = 0.42
+		_step_side = -_step_side
+		footstep_vibration.emit(global_position, false, rotation.y, _step_side)
 	elif is_clerk and _step_pulse_timer <= 0.0:
-		_step_pulse_timer = 1.65
-		footstep_vibration.emit(global_position, true)
+		_step_pulse_timer = 1.9
+		footstep_vibration.emit(global_position, true, rotation.y, 0.0)
 
 	var to_player: Vector3 = player_pos - global_position
 	to_player.y = 0.0
@@ -129,6 +295,12 @@ func evaluate_player(player_pos: Vector3, face_weirdness: float, suspicious_hand
 		var cos_ang: float = forward.dot(dir)
 		if cos_ang > cos(deg_to_rad(view_half_angle_deg)) or dist < 2.6:
 			in_sight = true
+			var eye := global_position + Vector3.UP * 1.68
+			for obstacle in sight_blockers:
+				if obstacle.intersects_segment(eye, eye + to_player) != null:
+					in_sight = false
+					break
+	is_looking = in_sight
 
 	var suspicion_rate: float = 0.0
 	if in_sight:
@@ -138,27 +310,41 @@ func evaluate_player(player_pos: Vector3, face_weirdness: float, suspicious_hand
 			suspicion_rate += 9.5
 
 	if suspicion_rate > 0.5:
-		_alert_level = minf(1.0, _alert_level + delta * 1.55)
+		alert_level = minf(1.0, alert_level + delta * 1.55)
 		if not is_clerk:
 			var target_yaw: float = atan2(-to_player.x, -to_player.z)
 			rotation.y = lerp_angle(rotation.y, target_yaw, minf(1.0, delta * 3.6))
-		if _alert_level > 0.60 and _spark_cd <= 0.0 and get_parent() != null:
+		if alert_level > 0.60 and _spark_cd <= 0.0 and get_parent() != null:
 			_spark_cd = 1.45
 			VfxManager.spawn_alert_sparks(get_parent() as Node3D, global_position + Vector3(0.0, 2.25, 0.0))
 	else:
-		_alert_level = maxf(0.0, _alert_level - delta * 1.15)
+		alert_level = maxf(0.0, alert_level - delta * 1.15)
 
-	_update_visual_feedback(suspicion_rate > 0.5)
+	var now_alert: bool = alert_level > 0.62
+	if now_alert and not _was_alert:
+		if not _serving:
+			_hop = 1.0
+		became_alert.emit(self)
+	_was_alert = now_alert
+
+	if not is_clerk:
+		_hop = maxf(0.0, _hop - delta * 2.6)
+		_animate(delta)
+	_update_visual_feedback(in_sight, suspicion_rate > 0.5, delta)
 	return {
 		"suspicion_rate": suspicion_rate,
 		"looking_at_player": in_sight,
 		"dist": dist,
+		"alert": alert_level,
 	}
 
 
 func _update_patrol(delta: float) -> void:
 	_is_walking = false
 	if is_clerk or waypoints.size() < 2:
+		return
+	# freeze and stare while suspicious
+	if alert_level > 0.25:
 		return
 
 	if _wait_timer > 0.0:
@@ -180,36 +366,77 @@ func _update_patrol(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, desired_yaw, minf(1.0, delta * 5.2))
 
 
-func _animate_bouncy_walk() -> void:
+func _animate(delta: float) -> void:
 	if _visual == null:
 		return
+	var hop_y: float = sin((1.0 - _hop) * PI) * 0.34 * _hop
+	var target_scale := Vector3.ONE
+	var target_y: float = 0.0
+	var target_roll: float = 0.0
+	var target_lean: float = 0.0
+	_animate_crew(delta)
 	if _is_walking:
-		# Cute PEAK / BOMBANANA squash-and-stretch bouncy waddle!
-		var step: float = absf(sin(_time * 8.4))
-		var tilt: float = sin(_time * 8.4) * 0.095
-		_visual.position.y = step * 0.09
-		_visual.rotation.z = tilt
-		_visual.scale = Vector3(1.0 - step * 0.04, 1.0 + step * 0.06, 1.0 - step * 0.04)
+		var step: float = absf(sin(_time * 7.4))
+		target_y = step * 0.09
+		target_roll = sin(_time * 7.4) * 0.085
+		target_scale = Vector3(1.0 - step * 0.04, 1.0 + step * 0.06, 1.0 - step * 0.04)
 	else:
-		var breathe: float = sin(_time * 2.8) * 0.022
-		_visual.position.y = 0.0
-		_visual.rotation.z = 0.0
-		_visual.scale = Vector3(1.0 - breathe * 0.5, 1.0 + breathe, 1.0 - breathe * 0.5)
+		var breathe: float = sin(_time * 2.6) * 0.02
+		target_scale = Vector3(1.0 - breathe * 0.5, 1.0 + breathe, 1.0 - breathe * 0.5)
+		if is_clerk:
+			target_roll = sin(_time * 1.3) * 0.025
+	# curious lean toward whatever looks off
+	target_lean = -alert_level * 0.20
+	if is_clerk:
+		target_lean = lerpf(target_lean, -0.14, _review_reach)
+		_visual.position.z = -0.07 * _review_reach + 0.06 * _review_reject
+		_visual.rotation.y = 0.075 * _review_reach
+	if _hop > 0.0:
+		target_scale = Vector3(1.0 - _hop * 0.10, 1.0 + _hop * 0.16, 1.0 - _hop * 0.10)
+	var k: float = minf(1.0, delta * 14.0)
+	_visual.position.y = lerpf(_visual.position.y, target_y + hop_y, k)
+	_visual.rotation.z = lerpf(_visual.rotation.z, target_roll, k)
+	_visual.rotation.x = lerpf(_visual.rotation.x, target_lean, minf(1.0, delta * 6.0))
+	_visual.scale = _visual.scale.lerp(target_scale, k)
 
 
-func _update_visual_feedback(is_spotting: bool) -> void:
-	if _cone_mat != null:
-		_cone_mat.albedo_color = Color(0.98, 0.30, 0.24, 0.30) if is_spotting else Color(1.0, 0.88, 0.32, 0.13)
+func _update_visual_feedback(looking: bool, is_spotting: bool, delta: float) -> void:
+	if _fan_mat != null:
+		var col: Color = Color(1.0, 0.86, 0.36).lerp(Color(1.0, 0.34, 0.26), clampf(alert_level * 1.4, 0.0, 1.0))
+		_fan_mat.set_shader_parameter("col", col)
+		_fan_mat.set_shader_parameter("alert", alert_level)
+
+	# At arm's length the usual 3D billboard would cover most of the screen.
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var dist: float = global_position.distance_to(cam.global_position) if cam != null else 8.0
+	var scale_limit: float = clampf((dist - 1.85) / 2.5, 0.0, 1.0)
+	if _badge != null:
+		var want: float = 1.0 if (looking or is_spotting) and not is_clerk else 0.0
+		_badge_pop = lerpf(_badge_pop, want, minf(1.0, delta * 10.0))
+		var s: float = _badge_pop * (1.0 + sin(_time * 9.0) * 0.08 * alert_level + alert_level * 0.35)
+		_badge.visible = s * scale_limit > 0.02
+		_badge.scale = Vector3.ONE * maxf(0.01, s * scale_limit)
+		_badge.position.y = 2.42 + hop_offset()
 
 	if _status_label == null or is_clerk:
 		return
-	if _alert_level > 0.65:
-		_status_label.text = "!!"
-		_status_label.modulate = Color(1.0, 0.30, 0.24)
-		_status_label.position.y = 2.40 + sin(_time * 24.0) * 0.05
-	elif _alert_level > 0.20:
+	_status_label.visible = scale_limit > 0.08
+	_status_label.scale = Vector3.ONE * maxf(0.01, scale_limit)
+	if alert_level > 0.65:
+		_status_label.text = "!"
+		_status_label.modulate = Color(1.0, 0.32, 0.26)
+		_status_label.position.y = 2.56 + sin(_time * 24.0) * 0.04 + hop_offset()
+	elif alert_level > 0.20:
 		_status_label.text = "?"
-		_status_label.modulate = Color(1.0, 0.88, 0.24)
-		_status_label.position.y = 2.38
+		_status_label.modulate = Color(1.0, 0.86, 0.26)
+		_status_label.position.y = 2.52 + hop_offset()
 	else:
 		_status_label.text = ""
+
+
+func hop_offset() -> float:
+	return sin((1.0 - _hop) * PI) * 0.34 * _hop
+
+
+func celebrate() -> void:
+	_hop = 1.0

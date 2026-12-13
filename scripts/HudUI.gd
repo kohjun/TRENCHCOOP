@@ -1,920 +1,896 @@
 extends CanvasLayer
 
-## Ultra-Clean, Breathable PEAK & BOMBANANA! Tactile Sticker HUD!
-## - 80%+ Open 3D Viewport (compact SVG badge strips — ZERO walls of prose!)
-## - Organic curved fabric Coat Button-Gap Peephole Shader (`shaders/coat_peephole.gdshader`) for TORSO [2]
-## - Animated Comic Alien Face-Fix Bar with spring pulse & warm red screen-edge suspicion pulse for HEAD [1]
-## - Ultra-clean minimal sonar color-dot strip for LEGS [3] so the full-floor GPU Acoustic Sonar shines!
-## - Smooth Tween pop-ins for Overlord Broadcast & Toast notifications
-
 signal restart_requested
+signal run_requested
+signal continue_requested
+signal regroup_requested
+signal team_input(code: int)
 signal lobby_requested
 signal face_fix_clicked(glitch_kind: String)
 
-const COL_PAPER := Color(0.985, 0.955, 0.892, 0.95)
-const COL_PAPER_SOFT := Color(0.952, 0.912, 0.830, 0.96)
-const COL_INK := Color(0.165, 0.129, 0.106, 1.0)
-const COL_INK_SOFT := Color(0.36, 0.30, 0.25, 1.0)
-const COL_MUSTARD := Color(0.96, 0.74, 0.18, 1.0)
-const COL_CORAL := Color(0.92, 0.32, 0.26, 1.0)
-const COL_MINT := Color(0.16, 0.72, 0.52, 1.0)
-const COL_SKY := Color(0.20, 0.64, 0.96, 1.0)
-const COL_OVERLORD := Color(0.48, 0.28, 0.90, 1.0)
+const UI = preload("res://scripts/Sticker.gd")
+const Relay = preload("res://scripts/CrewRelay.gd")
+const Style = preload("res://scripts/CoatStyle.gd")
+const Feedback = preload("res://scripts/ActionFeedback.gd")
+const Dialogue = preload("res://scripts/StoryDialogue.gd")
+var story: Dialogue
+const Review = preload("res://scripts/RobotReview.gd")
+var review: Review
+const SonarDial = preload("res://scripts/SonarDial.gd")
+const Mart = preload("res://scripts/MartBuilder.gd")
+const PLUM := Color("#271934f5")
 
-var _root: Control
-var _head_layer: Control
-var _arms_layer: Control
-var _legs_layer: Control
-var _danger_flash: ColorRect
+var _layer: Control
+var _peep: ColorRect
+var _peep_mat: ShaderMaterial
+var _mirror: PanelContainer
+var _reflection: Camera3D
+var _headset: PanelContainer
+var _role: PanelContainer
+var _clues: HBoxContainer
+var _tool: VBoxContainer
+var _meter: ProgressBar
+var _danger: HBoxContainer
+var _repairs: HBoxContainer
+var _face: Array[Button] = []
+var _scan: HBoxContainer
+var _hide_hands: PanelContainer
+var _tool_title: Label
+var _staff: HBoxContainer
+var _distance: Label
+var _progress: PanelContainer
+var _clock: Label
+var _stage: Label
+var _step: TextureRect
+var _guide: PanelContainer
+var _guide_row: HBoxContainer
+var _guide_mode := ""
+var _toast: PanelContainer
+var _speech: Label
+var _eye: TextureRect
+var _result: Control
+var _time := 0.0
+var _speech_left := 0.0
 
-var _solo_bar: PanelContainer
-var _solo_strip: Label
-var _overlord_banner: PanelContainer
-var _overlord_banner_title: Label
-var _overlord_banner_body: Label
-var _overlord_banner_timer: float = 0.0
-
-var _speech_panel: PanelContainer
-var _speech_label: Label
-var _speech_timer: float = 0.0
-var _prompt_label: Label
-
-# HEAD compact widgets
-var _head_color_icon: TextureRect
-var _head_color_lbl: Label
-var _head_shape_icon: TextureRect
-var _head_shape_lbl: Label
-var _head_size_icon: TextureRect
-var _head_size_lbl: Label
-var _head_step_dots: Array = []
-var _head_susp_lbl: Label
-var _head_susp_bar: ProgressBar
-var _head_btn_mustache: Button
-var _head_btn_eyes: Button
-var _head_btn_mouth: Button
-
-# TORSO compact widgets
-var _arms_temp_icon: TextureRect
-var _arms_temp_lbl: Label
-var _arms_tex_icon: TextureRect
-var _arms_tex_lbl: Label
-var _arms_weight_icon: TextureRect
-var _arms_weight_lbl: Label
-var _arms_step_dots: Array = []
-var _arms_scan_title: Label
-var _arms_scan_pills: HBoxContainer
-var _arms_scan_temp_icon: TextureRect
-var _arms_scan_temp_lbl: Label
-var _arms_scan_tex_icon: TextureRect
-var _arms_scan_tex_lbl: Label
-var _arms_scan_weight_icon: TextureRect
-var _arms_scan_weight_lbl: Label
-var _arms_held_lbl: Label
-
-# LEGS compact widgets
-var _legs_height_icon: TextureRect
-var _legs_height_lbl: Label
-var _legs_zone_icon: TextureRect
-var _legs_zone_lbl: Label
-var _legs_step_dots: Array = []
-var _legs_stance_icon: TextureRect
-var _legs_stance_lbl: Label
-var _legs_sonar_alert_lbl: Label
-
-# End modal
-var _end_panel: CenterContainer
-var _end_title: Label
-var _end_desc: Label
-
-var _ui_time: float = 0.0
+var _current := -1
+var _last_scan := ""
+var _watch := 0
+var _target := ""
+var _crosshair: Panel
+var _task: PanelContainer
+var _task_row: VBoxContainer
+var _task_key := ""
+var _bearing_label: Label
+var _needle: Control
+var _dial: SonarDial
+var _height_bars: Array[PanelContainer] = []
+var _previous_tier := ""
+var _ping_left := 0.
+var _callout: PanelContainer
+var _caller: TextureRect
+var _message: Label
+var _feedback: Feedback
+const PackInspection = preload("res://scripts/PackInspection.gd")
+var inspection := PackInspection.new()
+var _listed: Array = []
+var _right: PanelContainer
+var _poses: HBoxContainer
+var _phase := -1
+var _field := preload("res://scripts/FieldPanel.gd").new()
 
 
 func _ready() -> void:
-	_build_ui()
+	layer = 3
+	_layer = _full(self)
+	_layer.theme = GameProfile.ui_theme
+	_peep = ColorRect.new()
+	_layer.add_child(_peep)
+	_peep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_peep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_peep_mat = ShaderMaterial.new()
+	_peep_mat.shader = VisualAssets.get_shader("res://shaders/coat_peephole.gdshader")
+	_peep_mat.set_shader_parameter("fabric_tex",VisualAssets.get_texture("res://assets/textures/trenchcoat_lining.png"))
+	_peep.material = _peep_mat
+	if DisplayServer.get_name() != "headless":
+		_build_mirror()
+	_feedback = Feedback.new()
+	_layer.add_child(_feedback)
+	# Render the held mesh below the timer, live clues and suspicion tools.
+	_layer.add_child(inspection)
+	inspection.visibility_changed.connect(func(): _feedback.visible = not inspection.visible)
+	_callout = _card(_layer,UI.SKY,9)
+	_pin(_callout,0,.5,22,0)
+	var talk := UI.row(_callout,9)
+	_caller = UI.image(talk,"role_head",37)
+	_message = UI.label(talk,"",19,UI.INK)
+	_callout.hide()
+	_dial = SonarDial.new()
+	_layer.add_child(_dial)
+	_dial.setup(Mart.SONAR_OBSTACLES,_use_action.bind(-3))
+	_pin(_dial,1.,.5,-29,16)
+	_dial.hide()
+	_headset = _card(_layer,PLUM,0)
+	_headset.add_theme_stylebox_override("panel",StyleBoxEmpty.new())
+	_pin(_headset,0,0,19,17)
+	var col := UI.row(_headset,7)
+	_role = _card(col,UI.YELLOW,3)
+	_role.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_clues = UI.row(col,5)
+	_clues.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+
+	# A container keeps the right edge pinned when role panels change width.
+	var tray := UI.row(_layer)
+	tray.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+	tray.offset_top = 18
+	tray.offset_right = -19
+	tray.alignment = BoxContainer.ALIGNMENT_END
+	tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right = _card(tray,UI.PAPER,6)
+	_right.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	_tool = UI.column(_right,3)
+	_progress = _card(_layer,PLUM,8)
+	_progress.add_theme_stylebox_override("panel",UI.box(PLUM,22,2,8,2))
+	_pin(_progress,.5,0,0,18)
+	var bar := UI.row(_progress,10)
+	_step = UI.image(bar,"mission_checkout",31)
+	_stage = UI.label(bar,"",19,UI.MINT,true)
+	_clock = UI.label(bar,"",22,UI.YELLOW,true)
+	_clock.custom_minimum_size.x = 64
+
+	_crosshair = Panel.new()
+	_layer.add_child(_crosshair)
+	_crosshair.add_theme_stylebox_override("panel",UI.box(UI.PAPER,7,2,0))
+	_crosshair.custom_minimum_size = Vector2(12,12)
+	_pin(_crosshair,.5,.5,0,0)
+
+	_eye = UI.image(_layer,"alert_eye",69)
+	_eye.pivot_offset = Vector2(34.5,34.5)
+	_eye.hide()
+
+	_task = _card(_layer,UI.PAPER,10)
+	_pin(_task,.5,0,0,84)
+	_task_row = UI.column(_task,6)
+	_task.hide()
+
+	var bottom := UI.column(_layer,5)
+	bottom.alignment = BoxContainer.ALIGNMENT_CENTER
+	_pin(bottom,.5,1,0,-14)
+	_toast = _card(bottom,UI.YELLOW,8)
+	_toast.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_speech = UI.label(_toast,"",20,UI.INK,true)
+	_toast.hide()
+	_guide = _card(bottom,PLUM,6)
+	_guide.add_theme_stylebox_override("panel",UI.box(PLUM,20,2,6,2))
+	_guide.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_guide_row = UI.row(_guide,12)
+	_guide.hide()
+	_layer.add_child(_field)
+	_field.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_field.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_field.hide()
+	review = Review.new()
+	_layer.add_child(review)
+	_result = _full(self)
+	_result.theme = GameProfile.ui_theme
+	_result.hide()
+	story = Dialogue.new()
+	add_child(story)
 	visible = false
 
 
-func _card_style(bg: Color = COL_PAPER, border: Color = COL_INK, radius: int = 12, pad_h: int = 10, pad_v: int = 8, bw: int = 3) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(bw)
-	sb.set_corner_radius_all(radius)
-	sb.shadow_color = Color(0.165, 0.129, 0.106, 0.36)
-	sb.shadow_size = 2
-	sb.shadow_offset = Vector2(3, 3)
-	sb.content_margin_left = pad_h
-	sb.content_margin_right = pad_h
-	sb.content_margin_top = pad_v
-	sb.content_margin_bottom = pad_v
-	return sb
+func _full(parent: Node) -> Control:
+	var c := Control.new()
+	parent.add_child(c)
+	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return c
 
 
-func _pill_style(bg: Color, border: Color = COL_INK) -> StyleBoxFlat:
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = bg
-	sb.border_color = border
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(9)
-	sb.content_margin_left = 7
-	sb.content_margin_right = 7
-	sb.content_margin_top = 4
-	sb.content_margin_bottom = 4
-	return sb
+func _pin(node: Control, x: float, y: float, dx: float, dy: float) -> void:
+	node.anchor_left = x
+	node.anchor_right = x
+	node.anchor_top = y
+	node.anchor_bottom = y
+	node.offset_left = dx
+	node.offset_right = dx
+	node.offset_top = dy
+	node.offset_bottom = dy
+	node.grow_horizontal = Control.GROW_DIRECTION_BOTH if x == .5 else (Control.GROW_DIRECTION_BEGIN if x == 1 else Control.GROW_DIRECTION_END)
+	node.grow_vertical = Control.GROW_DIRECTION_BOTH if y == .5 else (Control.GROW_DIRECTION_BEGIN if y == 1 else Control.GROW_DIRECTION_END)
+	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func _style_button(btn: Button, bg: Color, text_col: Color = COL_INK) -> void:
-	var n := _card_style(bg, COL_INK, 10, 8, 5, 2)
-	var h := _card_style(bg.lightened(0.08), COL_INK, 10, 8, 5, 2)
-	var p := _card_style(bg.darkened(0.08), COL_INK, 10, 8, 5, 2)
-	p.shadow_offset = Vector2(1, 1)
-	btn.add_theme_stylebox_override("normal", n)
-	btn.add_theme_stylebox_override("hover", h)
-	btn.add_theme_stylebox_override("pressed", p)
-	btn.add_theme_color_override("font_color", text_col)
-	btn.add_theme_color_override("font_hover_color", text_col)
-	btn.add_theme_color_override("font_pressed_color", text_col)
+func _card(parent: Node, fill: Color, pad: int) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel",UI.box(fill,17,3,pad,3))
+	parent.add_child(p)
+	return p
 
 
-func _make_icon(icon_path: String, sz: int = 24) -> TextureRect:
-	var tr := TextureRect.new()
-	var tex: Texture2D = VisualAssets.get_texture(icon_path)
-	if tex != null:
-		tr.texture = tex
-	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	tr.custom_minimum_size = Vector2(sz, sz)
-	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	return tr
+func _badge(line: HBoxContainer, key: String, width := 44) -> void:
+	var base := _card(line,UI.PAPER,3)
+	base.add_theme_stylebox_override("panel",UI.box(UI.PAPER,14,3,4,3))
+	UI.image(base,key,width)
 
 
-func _set_icon(tr: TextureRect, icon_path: String) -> void:
-	if tr == null:
+func _feel(line: HBoxContainer, spec: Dictionary) -> void:
+	for k in ["temp_key","texture_key","weight_key"]:
+		_badge(line,"feel_"+str(spec[k]),40)
+
+
+func _rhythm(row: HBoxContainer, pattern: int) -> void:
+	for beat in 3:
+		var long_beat := ((pattern+1) & (4 >> beat)) != 0
+		var bar := Panel.new()
+		bar.custom_minimum_size = Vector2(34 if long_beat else 15,15)
+		bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		bar.add_theme_stylebox_override("panel",UI.box(UI.SKY,10,3,0,2))
+		row.add_child(bar)
+
+
+func _build_mirror() -> void:
+	# The last check before walking out. This viewport shares the actual
+	# character in the shop world. It can never draw the shop or its items.
+	_mirror = _card(_layer,UI.INK,6)
+	_pin(_mirror,0.,0.,21,111)
+	var mirror := PanelContainer.new()
+	mirror.add_theme_stylebox_override("panel",UI.box(Color("79c4d9"),14,0,3))
+	_mirror.add_child(mirror)
+	var surface := TextureRect.new()
+	surface.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	surface.custom_minimum_size = Vector2(156,201)
+	mirror.add_child(surface)
+	var view := SubViewport.new()
+	view.size = Vector2i(312,402)
+	view.transparent_bg = true
+	view.msaa_3d = Viewport.MSAA_4X
+	view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
+	surface.add_child(view)
+	surface.texture = view.get_texture()
+	_reflection = Camera3D.new()
+	_reflection.projection = Camera3D.PROJECTION_ORTHOGONAL
+	_reflection.size = 2.92
+	_reflection.cull_mask = get_parent().rig.EXTERIOR_LAYER
+	view.add_child(_reflection)
+	_mirror.hide()
+
+
+func _set_role(role: int, target: Dictionary) -> void:
+	_current = role
+	_target = target.name
+	_last_scan = ""
+	UI.clear(_role)
+	UI.clear(_tool)
+	UI.clear(_clues)
+	_listed = []
+	_face.clear()
+	_role.add_theme_stylebox_override("panel",UI.box(UI.COLORS[role],36,3,4,3))
+	UI.image(_role,UI.PORTRAITS[role],55)
+	_right.add_theme_stylebox_override("panel",StyleBoxEmpty.new() if role != 2 else UI.box(UI.PAPER,19,3,7,3))
+	_peep.visible = role != 0
+	_crosshair.visible = role == 1
+	var is_legs := role == 2
+	_dial.visible = is_legs
+	_height_bars.clear()
+	_previous_tier = ""
+	for prop in ["open_x","open_y","roundness","buttons","darkness"]:
+		var leg_values := {"open_x":1.01,"open_y":1.02,"roundness":2.7,"buttons":0.0,"darkness":.72}
+		_peep_mat.set_shader_parameter(prop,leg_values[prop] if is_legs else null)
+	_peep_mat.set_shader_parameter("heat",0.0)
+	_peep_mat.set_shader_parameter("frost",0.0)
+	_right.show()
+	var outfit := Style.selected() if NetworkManager.is_solo else NetworkManager.coat_style
+	_peep_mat.set_shader_parameter("custom_dye",outfit > 0)
+	_peep_mat.set_shader_parameter("coat",Style.CLOTH[outfit])
+	_peep_mat.set_shader_parameter("trim",Style.ACCENT[outfit])
+	_peep_mat.set_shader_parameter("hem",Style.HEM[outfit])
+	if get_parent().mission.active:
+		_progress.hide()
+		_task.hide()
+		_guide.hide()
+		_clues.hide()
+		_right.hide()
+		_dial.hide()
+		_crosshair.hide()
+		_feedback.hide()
+		_headset.reset_size()
 		return
-	var tex: Texture2D = VisualAssets.get_texture(icon_path)
-	if tex != null:
-		tr.texture = tex
-
-
-func _build_compact_header(parent: VBoxContainer, role_icon: String, badge_col: Color, title_text: String) -> void:
-	var hdr := PanelContainer.new()
-	hdr.add_theme_stylebox_override("panel", _pill_style(badge_col, COL_INK))
-	parent.add_child(hdr)
-
-	var hrow := HBoxContainer.new()
-	hrow.add_theme_constant_override("separation", 6)
-	hdr.add_child(hrow)
-	hrow.add_child(_make_icon(role_icon, 24))
-
-	var lbl := Label.new()
-	lbl.text = title_text
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 12)
-	lbl.add_theme_color_override("font_color", COL_INK if badge_col != COL_OVERLORD else Color.WHITE)
-	hrow.add_child(lbl)
-
-	hrow.add_child(_make_icon("res://assets/ui/overlord_portrait.png", 26))
-
-
-func _build_mini_step_bar(parent: VBoxContainer) -> Array:
-	# Ultra-compact 1-row icon progress strip (Item -> Checkout -> Exit) replacing verbose lists!
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 6)
-	parent.add_child(row)
-
-	var icons := [
-		"res://assets/icons/mission_item.svg",
-		"res://assets/icons/mission_checkout.svg",
-		"res://assets/icons/mission_exit.svg",
-	]
-	var checks: Array = []
-	for i in range(3):
-		var slot := HBoxContainer.new()
-		slot.add_theme_constant_override("separation", 3)
-		var chk: TextureRect = _make_icon("res://assets/icons/check_todo.svg", 16)
-		slot.add_child(chk)
-		slot.add_child(_make_icon(icons[i], 18))
-		row.add_child(slot)
-		checks.append(chk)
-		if i < 2:
-			var arrow := Label.new()
-			arrow.text = ">"
-			arrow.add_theme_font_size_override("font_size", 11)
-			arrow.add_theme_color_override("font_color", COL_INK_SOFT)
-			row.add_child(arrow)
-	return checks
-
-
-func _make_mini_pill(icon_path: String, text_str: String, bg: Color) -> Dictionary:
-	var box := PanelContainer.new()
-	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	box.add_theme_stylebox_override("panel", _pill_style(bg, COL_INK))
-
-	var v := VBoxContainer.new()
-	v.alignment = BoxContainer.ALIGNMENT_CENTER
-	v.add_theme_constant_override("separation", 2)
-	box.add_child(v)
-
-	var cc := CenterContainer.new()
-	v.add_child(cc)
-	var icon := _make_icon(icon_path, 26)
-	cc.add_child(icon)
-
-	var lbl := Label.new()
-	lbl.text = text_str
-	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	lbl.add_theme_font_size_override("font_size", 11)
-	lbl.add_theme_color_override("font_color", COL_INK)
-	v.add_child(lbl)
-
-	return {"panel": box, "icon": icon, "lbl": lbl}
-
-
-func _build_ui() -> void:
-	_root = Control.new()
-	_root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_root)
-
-	# Subtle warm red screen-edge suspicion pulse
-	_danger_flash = ColorRect.new()
-	_danger_flash.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_danger_flash.color = Color(0.95, 0.20, 0.16, 0.0)
-	_danger_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_danger_flash)
-
-	_build_head_layer()
-	_build_arms_layer()
-	_build_legs_layer()
-	_build_shared_overlays()
-	_build_end_modal()
-
-
-func _build_head_layer() -> void:
-	_head_layer = Control.new()
-	_head_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_head_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_head_layer)
-
-	# Compact Top-Left Appearance Clue Card (250px wide -> 80%+ open viewport!)
-	var lp := PanelContainer.new()
-	lp.position = Vector2(14, 34)
-	lp.custom_minimum_size = Vector2(252, 0)
-	lp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_head_layer.add_child(lp)
-
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
-	lp.add_child(lv)
-
-	_build_compact_header(lv, "res://assets/icons/role_head.svg", COL_MUSTARD, "머리 · 외형 지령")
-
-	var crow := HBoxContainer.new()
-	crow.add_theme_constant_override("separation", 4)
-	lv.add_child(crow)
-
-	var p1: Dictionary = _make_mini_pill("res://assets/icons/color_badge.svg", "파란색", COL_PAPER_SOFT)
-	_head_color_icon = p1["icon"]
-	_head_color_lbl = p1["lbl"]
-	crow.add_child(p1["panel"])
-
-	var p2: Dictionary = _make_mini_pill("res://assets/icons/shape_carton.svg", "팩", COL_PAPER_SOFT)
-	_head_shape_icon = p2["icon"]
-	_head_shape_lbl = p2["lbl"]
-	crow.add_child(p2["panel"])
-
-	var p3: Dictionary = _make_mini_pill("res://assets/icons/size_large.svg", "큼", COL_PAPER_SOFT)
-	_head_size_icon = p3["icon"]
-	_head_size_lbl = p3["lbl"]
-	crow.add_child(p3["panel"])
-
-	_head_step_dots = _build_mini_step_bar(lv)
-
-	# Compact Top-Right Suspicion + 3 Animated Facial-Fix Buttons (Q / E / F)
-	var rp := PanelContainer.new()
-	rp.anchor_left = 1.0
-	rp.anchor_right = 1.0
-	rp.offset_left = -268
-	rp.offset_top = 34
-	rp.offset_right = -14
-	rp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_head_layer.add_child(rp)
-
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 6)
-	rp.add_child(rv)
-
-	var srow := HBoxContainer.new()
-	srow.add_theme_constant_override("separation", 6)
-	rv.add_child(srow)
-	srow.add_child(_make_icon("res://assets/icons/alert_eye.svg", 20))
-	_head_susp_lbl = Label.new()
-	_head_susp_lbl.text = "의심 0%"
-	_head_susp_lbl.add_theme_font_size_override("font_size", 13)
-	_head_susp_lbl.add_theme_color_override("font_color", COL_INK)
-	srow.add_child(_head_susp_lbl)
-
-	_head_susp_bar = ProgressBar.new()
-	_head_susp_bar.min_value = 0
-	_head_susp_bar.max_value = 100
-	_head_susp_bar.show_percentage = false
-	_head_susp_bar.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_head_susp_bar.custom_minimum_size = Vector2(110, 14)
-	var bg_sb := StyleBoxFlat.new()
-	bg_sb.bg_color = Color(0.86, 0.81, 0.72)
-	bg_sb.border_color = COL_INK
-	bg_sb.set_border_width_all(2)
-	bg_sb.set_corner_radius_all(7)
-	var fill_sb := StyleBoxFlat.new()
-	fill_sb.bg_color = COL_CORAL
-	fill_sb.set_corner_radius_all(5)
-	_head_susp_bar.add_theme_stylebox_override("background", bg_sb)
-	_head_susp_bar.add_theme_stylebox_override("fill", fill_sb)
-	srow.add_child(_head_susp_bar)
-
-	var frow := HBoxContainer.new()
-	frow.add_theme_constant_override("separation", 5)
-	rv.add_child(frow)
-	_head_btn_mustache = _make_face_button("res://assets/icons/face_mustache.svg", "Q", "mustache")
-	_head_btn_eyes = _make_face_button("res://assets/icons/face_eyes.svg", "E", "eyes")
-	_head_btn_mouth = _make_face_button("res://assets/icons/face_mouth.svg", "F", "mouth")
-	frow.add_child(_head_btn_mustache)
-	frow.add_child(_head_btn_eyes)
-	frow.add_child(_head_btn_mouth)
-
-
-func _make_face_button(icon_path: String, key_str: String, glitch_kind: String) -> Button:
-	var b := Button.new()
-	b.text = key_str
-	b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	b.custom_minimum_size = Vector2(0, 42)
-	b.expand_icon = true
-	var tex: Texture2D = VisualAssets.get_texture(icon_path)
-	if tex != null:
-		b.icon = tex
-	b.add_theme_font_size_override("font_size", 13)
-	_style_button(b, COL_PAPER_SOFT, COL_INK)
-	var kind_copy: String = glitch_kind
-	b.pressed.connect(func(): face_fix_clicked.emit(kind_copy))
-	return b
-
-
-func _build_arms_layer() -> void:
-	_arms_layer = Control.new()
-	_arms_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_arms_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_arms_layer)
-
-	# Organic Curved Trenchcoat Button-Gap Peephole Shader (replaces ugly rigid UI boxes!)
-	var peep := ColorRect.new()
-	peep.set_anchors_preset(Control.PRESET_FULL_RECT)
-	peep.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var psh: Shader = VisualAssets.get_shader("res://shaders/coat_peephole.gdshader")
-	if psh != null:
-		var sm := ShaderMaterial.new()
-		sm.shader = psh
-		var fab: Texture2D = VisualAssets.get_texture("res://assets/textures/trenchcoat_lining.png")
-		if fab != null:
-			sm.set_shader_parameter("fabric_tex", fab)
-		peep.material = sm
-	else:
-		peep.color = Color(0, 0, 0, 0)
-	_arms_layer.add_child(peep)
-
-	# Compact Top-Left Tactile Clue Card
-	var lp := PanelContainer.new()
-	lp.position = Vector2(14, 34)
-	lp.custom_minimum_size = Vector2(252, 0)
-	lp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_arms_layer.add_child(lp)
-
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
-	lp.add_child(lv)
-
-	_build_compact_header(lv, "res://assets/icons/role_torso.svg", COL_MINT, "몸통 · 촉감 지령")
-
-	var crow := HBoxContainer.new()
-	crow.add_theme_constant_override("separation", 4)
-	lv.add_child(crow)
-
-	var p1: Dictionary = _make_mini_pill("res://assets/icons/feel_cold.svg", "차가움", COL_PAPER_SOFT)
-	_arms_temp_icon = p1["icon"]
-	_arms_temp_lbl = p1["lbl"]
-	crow.add_child(p1["panel"])
-
-	var p2: Dictionary = _make_mini_pill("res://assets/icons/feel_stiff.svg", "빳빳함", COL_PAPER_SOFT)
-	_arms_tex_icon = p2["icon"]
-	_arms_tex_lbl = p2["lbl"]
-	crow.add_child(p2["panel"])
-
-	var p3: Dictionary = _make_mini_pill("res://assets/icons/feel_heavy.svg", "묵직함", COL_PAPER_SOFT)
-	_arms_weight_icon = p3["icon"]
-	_arms_weight_lbl = p3["lbl"]
-	crow.add_child(p3["panel"])
-
-	_arms_step_dots = _build_mini_step_bar(lv)
-
-	# Compact Top-Right Live Tactile Scanner
-	var rp := PanelContainer.new()
-	rp.anchor_left = 1.0
-	rp.anchor_right = 1.0
-	rp.offset_left = -268
-	rp.offset_top = 34
-	rp.offset_right = -14
-	rp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_arms_layer.add_child(rp)
-
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 5)
-	rp.add_child(rv)
-
-	var hrow := HBoxContainer.new()
-	hrow.add_theme_constant_override("separation", 6)
-	rv.add_child(hrow)
-	hrow.add_child(_make_icon("res://assets/icons/hand_grab.svg", 22))
-	_arms_scan_title = Label.new()
-	_arms_scan_title.text = "물건에 손 대기"
-	_arms_scan_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_arms_scan_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_arms_scan_title.add_theme_font_size_override("font_size", 12)
-	_arms_scan_title.add_theme_color_override("font_color", COL_INK)
-	hrow.add_child(_arms_scan_title)
-
-	_arms_scan_pills = HBoxContainer.new()
-	_arms_scan_pills.add_theme_constant_override("separation", 4)
-	_arms_scan_pills.visible = false
-	rv.add_child(_arms_scan_pills)
-
-	var s1: Dictionary = _make_mini_pill("res://assets/icons/feel_cold.svg", "온도", Color(0.92, 0.98, 1.0))
-	_arms_scan_temp_icon = s1["icon"]
-	_arms_scan_temp_lbl = s1["lbl"]
-	_arms_scan_pills.add_child(s1["panel"])
-
-	var s2: Dictionary = _make_mini_pill("res://assets/icons/feel_stiff.svg", "질감", Color(0.92, 0.98, 1.0))
-	_arms_scan_tex_icon = s2["icon"]
-	_arms_scan_tex_lbl = s2["lbl"]
-	_arms_scan_pills.add_child(s2["panel"])
-
-	var s3: Dictionary = _make_mini_pill("res://assets/icons/feel_heavy.svg", "무게", Color(0.92, 0.98, 1.0))
-	_arms_scan_weight_icon = s3["icon"]
-	_arms_scan_weight_lbl = s3["lbl"]
-	_arms_scan_pills.add_child(s3["panel"])
-
-	_arms_held_lbl = Label.new()
-	_arms_held_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_arms_held_lbl.add_theme_font_size_override("font_size", 11)
-	_arms_held_lbl.add_theme_color_override("font_color", COL_OVERLORD)
-	rv.add_child(_arms_held_lbl)
-
-
-func _build_legs_layer() -> void:
-	_legs_layer = Control.new()
-	_legs_layer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_legs_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(_legs_layer)
-
-	# Compact Top-Left Height & Vibration Zone Clue Card (90% of screen open for GPU Acoustic Sonar!)
-	var lp := PanelContainer.new()
-	lp.position = Vector2(14, 34)
-	lp.custom_minimum_size = Vector2(248, 0)
-	lp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_legs_layer.add_child(lp)
-
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
-	lp.add_child(lv)
-
-	_build_compact_header(lv, "res://assets/icons/role_legs.svg", COL_SKY, "다리 · 구역/높이")
-
-	var crow := HBoxContainer.new()
-	crow.add_theme_constant_override("separation", 5)
-	lv.add_child(crow)
-
-	var h_pill: Dictionary = _make_mini_pill("res://assets/icons/height_high.svg", "높은 칸", COL_PAPER_SOFT)
-	_legs_height_icon = h_pill["icon"]
-	_legs_height_lbl = h_pill["lbl"]
-	crow.add_child(h_pill["panel"])
-
-	var z_pill: Dictionary = _make_mini_pill("res://assets/icons/sonar_wave.svg", "파랑 구역", COL_PAPER_SOFT)
-	_legs_zone_icon = z_pill["icon"]
-	_legs_zone_lbl = z_pill["lbl"]
-	crow.add_child(z_pill["panel"])
-
-	_legs_step_dots = _build_mini_step_bar(lv)
-
-	# Compact Top-Right Stance & Color-Key Mini Card
-	var rp := PanelContainer.new()
-	rp.anchor_left = 1.0
-	rp.anchor_right = 1.0
-	rp.offset_left = -256
-	rp.offset_top = 34
-	rp.offset_right = -14
-	rp.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK))
-	_legs_layer.add_child(rp)
-
-	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 5)
-	rp.add_child(rv)
-
-	var srow := HBoxContainer.new()
-	srow.add_theme_constant_override("separation", 6)
-	rv.add_child(srow)
-	_legs_stance_icon = _make_icon("res://assets/icons/height_mid.svg", 22)
-	srow.add_child(_legs_stance_icon)
-	_legs_stance_lbl = Label.new()
-	_legs_stance_lbl.text = "보통 키"
-	_legs_stance_lbl.add_theme_font_size_override("font_size", 12)
-	_legs_stance_lbl.add_theme_color_override("font_color", COL_INK)
-	srow.add_child(_legs_stance_lbl)
-
-	_legs_sonar_alert_lbl = Label.new()
-	_legs_sonar_alert_lbl.text = "진동: 안전"
-	_legs_sonar_alert_lbl.add_theme_font_size_override("font_size", 11)
-	_legs_sonar_alert_lbl.add_theme_color_override("font_color", COL_MINT.darkened(0.2))
-	rv.add_child(_legs_sonar_alert_lbl)
-
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 6)
-	grid.add_theme_constant_override("v_separation", 3)
-	rv.add_child(grid)
-	for li in [
-		{"col": Color(0.20, 0.76, 1.0), "txt": "냉장고"},
-		{"col": Color(0.18, 0.94, 0.76), "txt": "중앙"},
-		{"col": Color(0.76, 0.42, 1.0), "txt": "음료"},
-		{"col": Color(1.0, 0.84, 0.22), "txt": "계산대"},
-		{"col": Color(0.24, 1.0, 0.56), "txt": "출구"},
-		{"col": Color(1.0, 0.28, 0.24), "txt": "직원"},
-	]:
-		var ir := HBoxContainer.new()
-		ir.add_theme_constant_override("separation", 4)
-		var dot := ColorRect.new()
-		dot.color = li["col"]
-		dot.custom_minimum_size = Vector2(9, 9)
-		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		ir.add_child(dot)
-		var ll := Label.new()
-		ll.text = str(li["txt"])
-		ll.add_theme_font_size_override("font_size", 10)
-		ll.add_theme_color_override("font_color", COL_INK)
-		ir.add_child(ll)
-		grid.add_child(ir)
-
-
-func _build_shared_overlays() -> void:
-	_solo_bar = PanelContainer.new()
-	_solo_bar.anchor_left = 0.26
-	_solo_bar.anchor_right = 0.74
-	_solo_bar.offset_top = 4
-	_solo_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_solo_bar.add_theme_stylebox_override("panel", _pill_style(Color(0.165, 0.129, 0.106, 0.84), COL_MUSTARD))
-	_root.add_child(_solo_bar)
-
-	_solo_strip = Label.new()
-	_solo_strip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_solo_strip.add_theme_font_size_override("font_size", 11)
-	_solo_strip.add_theme_color_override("font_color", COL_PAPER)
-	_solo_bar.add_child(_solo_strip)
-
-	# Compact Animated Overlord Decree Banner (pops in with spring bounce, auto-hides cleanly!)
-	var banner_wrap := CenterContainer.new()
-	banner_wrap.anchor_left = 0.24
-	banner_wrap.anchor_right = 0.76
-	banner_wrap.offset_top = 36
-	banner_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(banner_wrap)
-
-	_overlord_banner = PanelContainer.new()
-	_overlord_banner.visible = false
-	_overlord_banner.custom_minimum_size = Vector2(440, 0)
-	_overlord_banner.add_theme_stylebox_override("panel", _card_style(Color(0.24, 0.14, 0.42, 0.96), COL_MUSTARD, 14, 12, 8, 3))
-	banner_wrap.add_child(_overlord_banner)
-
-	var bh := HBoxContainer.new()
-	bh.add_theme_constant_override("separation", 10)
-	_overlord_banner.add_child(bh)
-	bh.add_child(_make_icon("res://assets/ui/overlord_portrait.png", 52))
-
-	var bv := VBoxContainer.new()
-	bv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bv.add_theme_constant_override("separation", 2)
-	bh.add_child(bv)
-
-	var btrow := HBoxContainer.new()
-	btrow.add_theme_constant_override("separation", 5)
-	bv.add_child(btrow)
-	btrow.add_child(_make_icon("res://assets/icons/crown_overlord.svg", 18))
-	_overlord_banner_title = Label.new()
-	_overlord_banner_title.add_theme_font_size_override("font_size", 14)
-	_overlord_banner_title.add_theme_color_override("font_color", COL_MUSTARD)
-	btrow.add_child(_overlord_banner_title)
-
-	_overlord_banner_body = Label.new()
-	_overlord_banner_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_overlord_banner_body.add_theme_font_size_override("font_size", 12)
-	_overlord_banner_body.add_theme_color_override("font_color", COL_PAPER)
-	bv.add_child(_overlord_banner_body)
-
-	# Sleek Bottom Toast + 1-Line Key Strip
-	var bvbox := VBoxContainer.new()
-	bvbox.anchor_left = 0.16
-	bvbox.anchor_right = 0.84
-	bvbox.anchor_top = 1.0
-	bvbox.anchor_bottom = 1.0
-	bvbox.offset_top = -76
-	bvbox.offset_bottom = -8
-	bvbox.alignment = BoxContainer.ALIGNMENT_END
-	bvbox.add_theme_constant_override("separation", 5)
-	bvbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root.add_child(bvbox)
-
-	_speech_panel = PanelContainer.new()
-	_speech_panel.visible = false
-	_speech_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_speech_panel.add_theme_stylebox_override("panel", _card_style(COL_MUSTARD, COL_INK, 10, 12, 5, 2))
-	bvbox.add_child(_speech_panel)
-
-	_speech_label = Label.new()
-	_speech_label.add_theme_font_size_override("font_size", 12)
-	_speech_label.add_theme_color_override("font_color", COL_INK)
-	_speech_panel.add_child(_speech_label)
-
-	var pp := PanelContainer.new()
-	pp.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	pp.add_theme_stylebox_override("panel", _pill_style(Color(0.985, 0.955, 0.892, 0.88), COL_INK))
-	bvbox.add_child(pp)
-
-	_prompt_label = Label.new()
-	_prompt_label.add_theme_font_size_override("font_size", 11)
-	_prompt_label.add_theme_color_override("font_color", COL_INK)
-	pp.add_child(_prompt_label)
-
-
-func _build_end_modal() -> void:
-	_end_panel = CenterContainer.new()
-	_end_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_end_panel.visible = false
-	_root.add_child(_end_panel)
-
-	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(460, 0)
-	modal.add_theme_stylebox_override("panel", _card_style(COL_PAPER, COL_INK, 18, 22, 18, 4))
-	_end_panel.add_child(modal)
-
-	var mv := VBoxContainer.new()
-	mv.add_theme_constant_override("separation", 10)
-	modal.add_child(mv)
-
-	var top_ic := CenterContainer.new()
-	mv.add_child(top_ic)
-	top_ic.add_child(_make_icon("res://assets/ui/overlord_portrait.png", 86))
-
-	_end_title = Label.new()
-	_end_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_title.add_theme_font_size_override("font_size", 22)
-	_end_title.add_theme_color_override("font_color", COL_INK)
-	mv.add_child(_end_title)
-
-	_end_desc = Label.new()
-	_end_desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_end_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_end_desc.add_theme_font_size_override("font_size", 13)
-	_end_desc.add_theme_color_override("font_color", COL_INK_SOFT)
-	mv.add_child(_end_desc)
-
-	var hbox := HBoxContainer.new()
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_theme_constant_override("separation", 10)
-	mv.add_child(hbox)
-
-	var btn_retry := Button.new()
-	btn_retry.text = "새 지령으로 다시 잠입!"
-	btn_retry.custom_minimum_size = Vector2(175, 42)
-	_style_button(btn_retry, COL_MINT, Color.WHITE)
-	btn_retry.pressed.connect(func(): restart_requested.emit())
-	hbox.add_child(btn_retry)
-
-	var btn_lobby := Button.new()
-	btn_lobby.text = "로비로"
-	btn_lobby.custom_minimum_size = Vector2(120, 42)
-	_style_button(btn_lobby, COL_MUSTARD, COL_INK)
-	btn_lobby.pressed.connect(func(): lobby_requested.emit())
-	hbox.add_child(btn_lobby)
-
-
-func _pop_control(ctrl: Control) -> void:
-	ctrl.pivot_offset = ctrl.size * 0.5
-	ctrl.scale = Vector2(0.84, 0.84)
-	var tw := create_tween()
-	tw.set_trans(Tween.TRANS_BACK)
-	tw.set_ease(Tween.EASE_OUT)
-	tw.tween_property(ctrl, "scale", Vector2.ONE, 0.26)
-
-
-func _process(delta: float) -> void:
-	_ui_time += delta
-	if _speech_timer > 0.0:
-		_speech_timer -= delta
-		if _speech_timer <= 0.0:
-			_speech_panel.visible = false
-	if _overlord_banner_timer > 0.0:
-		_overlord_banner_timer -= delta
-		if _overlord_banner_timer <= 0.0:
-			_overlord_banner.visible = false
-
-
-func show_speech(text: String, duration: float = 3.2) -> void:
-	_speech_label.text = text
-	_speech_panel.visible = true
-	_speech_timer = duration
-	_pop_control(_speech_panel)
-
-
-func show_overlord_banner(title_text: String, body_text: String, duration: float = 4.6) -> void:
-	_overlord_banner_title.text = title_text
-	_overlord_banner_body.text = body_text
-	_overlord_banner.visible = true
-	_overlord_banner_timer = duration
-	_pop_control(_overlord_banner)
-
-
-func _update_step_dots(dots: Array, on_belt: bool, paid: bool) -> void:
-	var flags: Array = [on_belt or paid, paid, false]
-	for i in range(mini(dots.size(), flags.size())):
-		var chk: TextureRect = dots[i]
-		_set_icon(chk, "res://assets/icons/check_done.svg" if bool(flags[i]) else "res://assets/icons/check_todo.svg")
-
-
-func _shape_icon_path(shape_key: String) -> String:
-	if shape_key == "flatbox":
-		return "res://assets/icons/shape_flatbox.svg"
-	if shape_key == "can":
-		return "res://assets/icons/shape_can.svg"
-	return "res://assets/icons/shape_carton.svg"
-
-
-func _size_icon_path(size_key: String) -> String:
-	if size_key == "small":
-		return "res://assets/icons/size_small.svg"
-	if size_key == "medium":
-		return "res://assets/icons/size_medium.svg"
-	return "res://assets/icons/size_large.svg"
-
-
-func _height_icon_path(tier: String) -> String:
-	if tier == "high":
-		return "res://assets/icons/height_high.svg"
-	if tier == "low":
-		return "res://assets/icons/height_low.svg"
-	return "res://assets/icons/height_mid.svg"
-
-
-func _short_height(tier: String) -> String:
-	if tier == "high":
-		return "높은 칸(Space)"
-	if tier == "low":
-		return "낮은 칸(C)"
-	return "중간 칸"
-
-
-func _short_zone(zkey: String) -> String:
-	if zkey == "fridge":
-		return "파랑(냉장고)"
-	if zkey == "drinks":
-		return "보라(음료)"
-	return "청록(중앙)"
+	match role:
+		0:
+			_show_recipes(target.listed)
+			_danger = UI.row(_tool,4)
+			_danger.size_flags_horizontal = Control.SIZE_SHRINK_END
+			UI.image(_danger,"alert_eye",36)
+			_meter = ProgressBar.new()
+			_meter.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			_meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			_meter.show_percentage = false
+			_meter.custom_minimum_size = Vector2(122,18)
+			_meter.add_theme_stylebox_override("background",UI.box(UI.PAPER,10,3,0,2))
+			_meter.add_theme_stylebox_override("fill",UI.box(UI.CORAL,10,3,0))
+			_danger.add_child(_meter)
+			_repairs = UI.row(_tool,5)
+			_repairs.size_flags_horizontal = Control.SIZE_SHRINK_END
+			for i in 3:
+				var kind: String = ["mustache","eyes","mouth"][i]
+				var b := UI.btn(_repairs,["Q","E","F"][i],face_fix_clicked.emit.bind(kind),UI.CORAL,48,21,"face_"+kind)
+				b.custom_minimum_size.x = 78
+				b.accessibility_name = tr(["콧수염","눈","입꼬리"][i]) + "  " + b.text
+				b.focus_mode = Control.FOCUS_NONE
+				_face.append(b)
+		1:
+			_feel(_clues,target)
+			_tool_title = UI.label(_tool,"다리에게 높이 조절을 부탁하세요",18,UI.PAPER,true)
+			_tool_title.add_theme_constant_override("outline_size",6)
+			_tool_title.add_theme_color_override("font_outline_color",UI.INK)
+			_scan = UI.row(_tool,5)
+			_hide_hands = _card(_tool,PLUM,6)
+			_hide_hands.size_flags_horizontal = Control.SIZE_SHRINK_END
+			_hide_hands.accessibility_name = tr("Shift 손 숨기기")
+			_keycap(UI.row(_hide_hands),"Shift","hand_grab")
+		2:
+			_rhythm(_clues,target.pattern_id)
+			var nav := UI.row(_tool,8)
+			nav.alignment = BoxContainer.ALIGNMENT_CENTER
+			_needle = Control.new()
+			_needle.custom_minimum_size = Vector2(32,32)
+			nav.add_child(_needle)
+			_needle.pivot_offset = Vector2(16,16)
+			_needle.draw.connect(_draw_needle)
+			_bearing_label = UI.label(nav,"",20,UI.PURPLE,true)
+			_poses = UI.row(_tool,4)
+			_poses.alignment = BoxContainer.ALIGNMENT_CENTER
+			for i in 3:
+				var tile := _card(_poses,UI.PAPER,3)
+				tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var pose := UI.row(tile,2)
+				pose.alignment = BoxContainer.ALIGNMENT_CENTER
+				UI.image(pose,"height_"+["low","mid","high"][i],27)
+				if i != 1:
+					UI.label(pose,"C" if i == 0 else "Space",16,UI.INK,true)
+				_height_bars.append(tile)
+			_staff = UI.row(_tool,4)
+			_staff.alignment = BoxContainer.ALIGNMENT_CENTER
+			UI.image(_staff,"alert_eye",26)
+			_distance = UI.label(_staff,"",19,Color("#aa253b"),true)
+	_headset.reset_size()
+	UI.pop(_headset)
+
+
+func _show_recipes(listed: Array) -> void:
+	_listed = listed
+	UI.clear(_clues)
+	_clues.visible = not listed.is_empty()
+	if _clues.visible:
+		PackInspection.draw_list(_clues,listed)
+	_headset.reset_size()
+
+
+func start_review() -> void:
+	inspection.clear()
+	_task_key = ""
+	_task.hide()
+	_speech_left = 0.
+	_ping_left = 0.
+	_watch = 0
+	story.clear()
+	for widget in [_toast,_callout,_headset,_guide,_progress,_crosshair,_dial,_right,_feedback,_eye]:
+		widget.hide()
+	review.begin()
+
+
+func review_progress(fraction: float) -> void:
+	review.progress(fraction)
+
+
+func announce_review(mismatch: int) -> void:
+	_feedback.show()
+	_headset.show()
+	_crosshair.visible = _current == 1
+	_dial.visible = _current == 2
+	review.announce(mismatch,get_parent().training)
+
+
+func update_field(m) -> void:
+	if is_inf(_ping_left) and not m.inside():
+		clear_reading()
+	var role := NetworkManager.local_role
+	if role != _current:
+		_set_role(role,{ "name":"field" })
+	if _mirror:
+		_mirror.hide()
+	_field.show()
+	_field.refresh(m,role)
+	story.bottom_margin = 76. if m.step < 3 else 22.
 
 
 func update_role_hud(state: Dictionary) -> void:
-	var role: int = int(state["role"])
-	var target: Dictionary = state["target_spec"]
-	var item_on_belt: bool = bool(state["item_on_belt"])
-	var paid: bool = bool(state["paid"])
-	var susp: float = float(state["suspicion"])
-
-	_head_layer.visible = (role == NetworkManager.Role.HEAD)
-	_arms_layer.visible = (role == NetworkManager.Role.ARMS)
-	_legs_layer.visible = (role == NetworkManager.Role.LEGS)
-
-	# Subtle warm red heartbeat vignette when suspicion climbs past 50%!
-	if susp > 50.0:
-		var pulse: float = (sin(_ui_time * 9.0) * 0.5 + 0.5) * ((susp - 50.0) / 50.0) * 0.16
-		_danger_flash.color = Color(0.96, 0.18, 0.14, pulse)
+	var role: int = state.role
+	if _mirror:
+		_mirror.visible = role == 0 and not state.departed and not state.training
+		if _mirror.visible:
+			_reflection.global_transform = get_parent().rig.global_transform * Transform3D(Basis(Vector3.UP,PI),Vector3(0.,1.28,-3.4))
+	if role != _current or state.target_spec.name != _target:
+		_set_role(role,state.target_spec)
+	if role == 0 and _listed != state.target_spec.listed:
+		_show_recipes(state.target_spec.listed)
+	_feedback.refresh(state)
+	_clues.visible = not state.item_on_belt and not state.paid and (role != 0 or not _listed.is_empty())
+	_watch = state.watch_dir if role == 0 else 0
+	_update_progress(state)
+	_update_guide(state)
+	_update_task(state)
+	if role == 0:
+		_meter.value = state.suspicion
+		_danger.visible = state.suspicion > 0.
+		_repairs.visible = not state.face_clear
+		_right.visible = _danger.visible or _repairs.visible
+		for i in 3:
+			var b := _face[i]
+			b.visible = state[["mustache_glitch","eye_glitch","mouth_glitch"][i]] > .15
+			if b.visible and not GameProfile.setting("reduce_motion",false):
+				b.pivot_offset = b.size*.5
+				b.scale = Vector2.ONE * (1.0 + sin(_time*9)*.045)
+	elif role == 1:
+		var scan: Dictionary = state.tactile_scan
+		_hide_hands.visible = state.holding and not state.near_checkout and not state.arms_tucked and (state.staff_watching or state.balance > .28)
+		_right.visible = scan.mode != "empty" or _hide_hands.visible
+		_tool_title.visible = scan.mode == "height_mismatch"
+		_scan.visible = scan.mode == "feel"
+		if _scan.visible:
+			var key: String = scan.temp_key + scan.texture_key + scan.weight_key
+			if key != _last_scan:
+				_last_scan = key
+				UI.clear(_scan)
+				_feel(_scan,scan)
+				UI.pop(_scan)
+		for k in ["heat","frost"]:
+			var temp := "warm" if k == "heat" else "cold"
+			var strength := 1.0 if state.tactile_mode == temp else 0.0
+			var old: float = _peep_mat.get_shader_parameter(k)
+			_peep_mat.set_shader_parameter(k,lerpf(old,strength,minf(1.,get_process_delta_time()*4)))
 	else:
-		_danger_flash.color = Color(0.96, 0.18, 0.14, 0.0)
+		_dial._bounds = Mart.PRACTICE_OBSTACLES if state.training else Mart.SONAR_OBSTACLES
+		_dial.refresh(state)
+		_peep_mat.set_shader_parameter("pulse",maxf(0.,state.stomp_cooldown/2.85))
+		_needle.get_parent().visible = state.shelf.has_guide and (state.paid or not state.near_checkout)
+		_needle.rotation = state.bearing.angle() + PI*.5
+		_bearing_label.text = "%.1f m" % state.bearing.length()
+		_poses.visible = state.shelf.bay >= 0 or state.at_shelf or state.stance != "mid"
+		_staff.visible = state.nearest_staff_dist < 4.5
+		_right.visible = _poses.visible or _needle.get_parent().visible or _staff.visible
+		if _staff.visible:
+			_distance.text = "%.1f m" % state.nearest_staff_dist
+			_staff.tooltip_text = tr("직원 발소리   %.1f m") % state.nearest_staff_dist
+		if _previous_tier != state.stance:
+			_previous_tier = state.stance
+			for i in 3:
+				var selected: bool = state.stance == ["low","mid","high"][i]
+				_height_bars[i].add_theme_stylebox_override("panel",UI.box(UI.SKY if selected else Color("#ede2d4"),9,2 if selected else 0,3))
+				if selected:
+					UI.pop(_height_bars[i])
 
-	if NetworkManager.is_solo:
-		var strict_str: String = "엄격" if NetworkManager.solo_strict_controls else "편의"
-		_solo_strip.text = "[1]머리  [2]몸통  [3]다리  |  [Tab]%s  [M]음소거  [Esc]로비" % strict_str
-		_solo_bar.visible = true
-	else:
-		_solo_bar.visible = false
 
-	_prompt_label.text = str(state["prompt"])
+func _update_progress(s: Dictionary) -> void:
+	# No stopwatch or progress bar in untimed play. Only show the next destination.
+	var phase := 2 if s.paid else (1 if s.holding and not s.near_checkout else 0)
+	if _phase != phase:
+		_phase = phase
+		if phase > 0:
+			var icon := "mission_exit" if s.paid else "mission_checkout"
+			_step.texture = VisualAssets.get_texture("res://assets/icons/"+icon+".svg")
+			_step.accessibility_name = tr("초록 자동문으로 탈출" if s.paid else "노란 계산대로 이동")
+	_clock.visible = s.limit > 0
+	_stage.visible = s.run_stage > 0 or s.training
+	if _stage.visible:
+		_stage.text = tr("합동 연습") if s.training else "%d/3" % s.run_stage
+		if not s.training and not s.departed:
+			_stage.text += "   " + tr(get_parent().journey.NAMES[s.run_stage-1])
+	if _clock.visible:
+		var remaining := maxf(0.,s.limit-s.elapsed_sec)
+		var time := GameProfile.clock(ceilf(remaining))
+		if time != _clock.text:
+			_clock.text = time
+			_clock.add_theme_color_override("font_color",UI.CORAL if remaining <= 30. else UI.YELLOW)
+	_step.visible = phase > 0 and s.role != 2
+	_progress.visible = _step.visible or _clock.visible or _stage.visible
+	if _progress.visible:
+		_progress.reset_size()
 
-	if role == NetworkManager.Role.HEAD:
-		var col_tint: Color = target.get("color_tint", COL_SKY)
-		_head_color_icon.modulate = col_tint
-		_head_color_lbl.text = str(target.get("color_label", "파란색"))
-		_set_icon(_head_shape_icon, _shape_icon_path(str(target.get("shape_key", "carton"))))
-		var sh_k: String = str(target.get("shape_key", "carton"))
-		_head_shape_lbl.text = "상자" if sh_k == "flatbox" else ("캔" if sh_k == "can" else "팩")
-		_set_icon(_head_size_icon, _size_icon_path(str(target.get("size_key", "large"))))
-		var sz_k: String = str(target.get("size_key", "large"))
-		_head_size_lbl.text = "큼" if sz_k == "large" else ("작음" if sz_k == "small" else "중간")
-		_update_step_dots(_head_step_dots, item_on_belt, paid)
 
-		_head_susp_bar.value = clampf(susp, 0.0, 100.0)
-		_head_susp_lbl.text = "의심 %d%%" % int(round(susp))
-		_head_susp_lbl.add_theme_color_override("font_color", COL_CORAL if susp > 55.0 else COL_INK)
+func _keycap(parent: Control, key: String, icon: String) -> void:
+	var pair := UI.row(parent,3)
+	if icon != "":
+		UI.image(pair,icon,29)
+	var cap := _card(pair,UI.PAPER,3)
+	cap.add_theme_stylebox_override("panel",UI.box(UI.PAPER,7,0,3,1))
+	cap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	UI.label(cap,key,17,UI.INK,true).custom_minimum_size.x = 19
 
-		var m_bad: bool = float(state["mustache_glitch"]) > 0.30
-		var e_bad: bool = float(state["eye_glitch"]) > 0.30
-		var mo_bad: bool = float(state["mouth_glitch"]) > 0.30
 
-		_style_button(_head_btn_mustache, COL_CORAL if m_bad else COL_MINT.lightened(0.45), Color.WHITE if m_bad else COL_INK)
-		_style_button(_head_btn_eyes, COL_CORAL if e_bad else COL_MINT.lightened(0.45), Color.WHITE if e_bad else COL_INK)
-		_style_button(_head_btn_mouth, COL_CORAL if mo_bad else COL_MINT.lightened(0.45), Color.WHITE if mo_bad else COL_INK)
-
-		# Playful comic bounce on whichever facial button needs fixing!
-		var wig: float = 1.0 + sin(_ui_time * 18.0) * 0.07
-		_head_btn_mustache.scale = Vector2(wig, wig) if m_bad else Vector2.ONE
-		_head_btn_eyes.scale = Vector2(wig, wig) if e_bad else Vector2.ONE
-		_head_btn_mouth.scale = Vector2(wig, wig) if mo_bad else Vector2.ONE
-
-	elif role == NetworkManager.Role.ARMS:
-		var t_key: String = str(target.get("temp_key", "cold"))
-		var tx_key: String = str(target.get("texture_key", "stiff"))
-		var w_key: String = str(target.get("weight_key", "heavy"))
-		_set_icon(_arms_temp_icon, "res://assets/icons/feel_cold.svg" if t_key == "cold" else "res://assets/icons/feel_warm.svg")
-		_arms_temp_lbl.text = "차가움" if t_key == "cold" else "따뜻함"
-		_set_icon(_arms_tex_icon, "res://assets/icons/feel_stiff.svg" if tx_key == "stiff" else "res://assets/icons/feel_smooth.svg")
-		_arms_tex_lbl.text = "빳빳함" if tx_key == "stiff" else "매끄러움"
-		_set_icon(_arms_weight_icon, "res://assets/icons/feel_heavy.svg" if w_key == "heavy" else "res://assets/icons/feel_light.svg")
-		_arms_weight_lbl.text = "묵직함" if w_key == "heavy" else "가벼움"
-		_update_step_dots(_arms_step_dots, item_on_belt, paid)
-
-		var scan: Dictionary = state["tactile_scan"]
-		var scan_mode: String = str(scan.get("mode", "empty"))
-		_arms_scan_title.text = str(scan.get("title", "물건에 손 대기"))
-		if scan_mode == "feel":
-			_arms_scan_pills.visible = true
-			var st: String = str(scan.get("temp_key", "cold"))
-			var stx: String = str(scan.get("texture_key", "stiff"))
-			var sw: String = str(scan.get("weight_key", "heavy"))
-			_set_icon(_arms_scan_temp_icon, "res://assets/icons/feel_cold.svg" if st == "cold" else "res://assets/icons/feel_warm.svg")
-			_arms_scan_temp_lbl.text = "차가움" if st == "cold" else "따뜻함"
-			_set_icon(_arms_scan_tex_icon, "res://assets/icons/feel_stiff.svg" if stx == "stiff" else "res://assets/icons/feel_smooth.svg")
-			_arms_scan_tex_lbl.text = "빳빳함" if stx == "stiff" else "매끄러움"
-			_set_icon(_arms_scan_weight_icon, "res://assets/icons/feel_heavy.svg" if sw == "heavy" else "res://assets/icons/feel_light.svg")
-			_arms_scan_weight_lbl.text = "묵직함" if sw == "heavy" else "가벼움"
+func _update_guide(s: Dictionary) -> void:
+	var cue: String = get_parent().journey.guide(s)
+	var mode := "inspect" if inspection.visible else ("start" if not s.departed and not s.training else "")
+	if not cue.is_empty() and not inspection.visible:
+		mode = "%s/%d/%s" % [GameProfile.language,s.role,cue]
+	_guide.visible = mode != "" and _speech_left <= 0. and not get_parent().input_blocked
+	story.bottom_margin = 72. if _guide.visible else 22.
+	if _guide_mode == mode:
+		return
+	_guide_mode = mode
+	UI.clear(_guide_row)
+	if mode == "inspect":
+		for icon in ["rotate","zoom","reset"]:
+			UI.image(_guide_row,"mouse_"+icon,59,34)
+		_guide.accessibility_name = tr("왼쪽 드래그  회전     휠  확대·축소     우클릭  정면")
+	elif not cue.is_empty():
+		if NetworkManager.is_solo and s.training:
+			for i in 3:
+				_keycap(_guide_row,str(i+1),UI.ROLES[i])
 		else:
-			_arms_scan_pills.visible = false
-		_arms_held_lbl.text = str(state["arms_held_text"])
-
-	elif role == NetworkManager.Role.LEGS:
-		var tier: String = str(target.get("height_tier", "mid"))
-		var zkey: String = str(target.get("zone_key", "center"))
-		_set_icon(_legs_height_icon, _height_icon_path(tier))
-		_legs_height_lbl.text = _short_height(tier)
-
-		var z_col: Color = Color(0.20, 0.76, 1.0)
-		if zkey == "center":
-			z_col = Color(0.18, 0.94, 0.76)
-		elif zkey == "drinks":
-			z_col = Color(0.76, 0.42, 1.0)
-		_legs_zone_icon.modulate = z_col
-		_legs_zone_lbl.text = _short_zone(zkey)
-		_update_step_dots(_legs_step_dots, item_on_belt, paid)
-
-		var cur_st: String = str(state["stance"])
-		_set_icon(_legs_stance_icon, _height_icon_path(cur_st))
-		_legs_stance_lbl.text = "자세: %s" % _short_height(cur_st)
-
-		var staff_dist: float = float(state["nearest_staff_dist"])
-		if staff_dist < 4.5:
-			_legs_sonar_alert_lbl.text = "주의! %.1fm 직원 발소리!" % staff_dist
-			_legs_sonar_alert_lbl.add_theme_color_override("font_color", COL_CORAL)
-		else:
-			_legs_sonar_alert_lbl.text = "발소리 진동: 안전"
-			_legs_sonar_alert_lbl.add_theme_color_override("font_color", COL_MINT.darkened(0.2))
+			UI.image(_guide_row,UI.ROLES[s.role],30)
+		UI.label(_guide_row,cue,21,UI.PAPER,true)
+		_guide.accessibility_name = tr(cue)
+	elif mode == "start":
+		if NetworkManager.can_control_role(2):
+			_keycap(_guide_row,"W A S D","role_legs")
+		if NetworkManager.is_solo:
+			for i in 3:
+				_keycap(_guide_row,str(i+1),UI.ROLES[i])
+		_keycap(_guide_row,"F1","menu_guide")
+		_guide.accessibility_name = tr("F1 수첩    Esc 메뉴")
 
 
-func show_end_screen(victory: bool, elapsed_sec: float, target_name: String) -> void:
-	_end_panel.visible = true
+func _process(delta: float) -> void:
+	if not visible:
+		return
+	_time += delta
+	_ping_left = maxf(_ping_left-delta,0.)
+	_callout.visible = _ping_left > 0.
+	_speech_left -= delta
+	_toast.visible = _speech_left > 0
+	_eye.visible = _watch != 0
+	if _eye.visible:
+		var vp := _layer.size
+		var point := Vector2(vp.x*.5,230 if _task.visible else 118)
+		match _watch:
+			-1: point = Vector2(57,vp.y*.5)
+			1: point = Vector2(vp.x-57,vp.y*.5)
+			3: point = Vector2(vp.x*.5,vp.y-166)
+		_eye.position = point - _eye.pivot_offset
+		_eye.scale = Vector2.ONE * (1. + .09 * sin(_time*9))
+
+
+func clear_reading() -> void:
+	_ping_left = 0.
+	_callout.hide()
+
+
+func ping(role: int, message: String, reading := false) -> void:
+	_caller.texture = VisualAssets.get_texture("res://assets/icons/"+UI.ROLES[role]+".svg")
+	_callout.add_theme_stylebox_override("panel",UI.box(UI.COLORS[role],17,3,9,3))
+	_message.text = message
+	_callout.reset_size()
+	_ping_left = INF if reading else 2.4
+	_callout.show()
+	UI.pop(_callout)
+
+
+func show_speech(message: String, duration := 3.2) -> void:
+	_speech.text = message
+	_speech_left = duration
+	_toast.show()
+	UI.pop(_toast)
+
+
+func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wrong_count := 0, fixes_count := 0, errors := 0, reason := "", difficulty := 0, stage := 0, total := 0., drops := 0) -> void:
+	if _result.visible:
+		return
+	inspection.clear()
+	_layer.hide()
+	_result.show()
+	UI.clear(_result)
+	var bg := ColorRect.new()
+	bg.color = Color("#24132cc9")
+	_result.add_child(bg)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var center := CenterContainer.new()
+	_result.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	if Dialogue.preference() != 2:
+		center.offset_bottom = -114 if Dialogue.preference() == 0 else -64
+	story.obstructed(false)
+	story.finish(stage,victory,not reason.is_empty())
+	var receipt := PanelContainer.new()
+	center.add_child(receipt)
+	receipt.custom_minimum_size.x = 520
+	receipt.add_theme_stylebox_override("panel",UI.box(Color.TRANSPARENT,0,0,26))
+	receipt.draw.connect(_print_receipt.bind(receipt))
+	receipt.resized.connect(receipt.queue_redraw)
+	var list := UI.column(receipt,14)
+	var field := stage >= 2
+	if field:
+		receipt.draw.disconnect(_print_receipt.bind(receipt))
+		receipt.add_theme_stylebox_override("panel",UI.box(UI.PAPER,28,4,26,7))
+	var score := UI.row(list,14)
+	score.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.image(score,("height_high" if stage == 2 else "seal_0") if field else ("judge_yes" if victory else "judge_no"),78)
+	var headline := UI.column(score,1)
+	headline.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.label(headline,("임무 완수!" if field else "잠입 성공!") if victory else (("임무 중단" if field else "정체 발각!") if reason.is_empty() else reason),40)
+	var runtime := UI.row(headline,8)
+	UI.image(runtime,"receipt_time",25)
+	UI.label(runtime,tr("%.1f초") % elapsed_sec,23)
+	UI.label(runtime,"·  " + (tr(get_parent().journey.NAMES[stage-1]) if field else tr(Relay.LEVELS[difficulty])),20,UI.SOFT)
 	if victory:
-		_end_title.text = "마왕 지령 완수!"
-		_end_title.add_theme_color_override("font_color", COL_MINT.darkened(0.15))
-		_end_desc.text = "공물 [%s] 결제 및 탈출 성공! (%.1f초)" % [target_name, elapsed_sec]
+		var stamp := PanelContainer.new()
+		stamp.add_theme_stylebox_override("panel",UI.box(UI.MINT,15,2,5))
+		list.add_child(stamp)
+		var gift := UI.row(stamp,9)
+		gift.alignment = BoxContainer.ALIGNMENT_CENTER
+		UI.image(gift,"check_done" if field else "mission_item",32)
+		UI.label(gift,target_name,24)
+	if stage:
+		var status := tr("연속 작전 완주!") if victory and stage == 3 else tr("연속 작전  %d / 3") % stage
+		UI.label(list,status+tr("    ·    누적 %.1f초") % total,22,UI.PURPLE,true)
+	# Compact totals with translated stat names available on hover.
+	var totals := UI.row(list,10)
+	var stats := [["receipt_wrong","가짜 공물",wrong_count],["receipt_drop","놓친 상품",drops],["receipt_code","문양 실수",errors],["face_mustache","표정 복구",fixes_count]]
+	if field:
+		var mission = get_parent().mission
+		stats = [["check_done","작업 완료",mission.step],["receipt_code","입력 오류",wrong_count],["foot_skid","장애물 충돌",mission.impacts]]
+	for stat in stats:
+		var entry := UI.row(totals,8)
+		entry.alignment = BoxContainer.ALIGNMENT_CENTER
+		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		entry.tooltip_text = tr(stat[1])
+		entry.accessibility_name = entry.tooltip_text + " " + str(stat[2])
+		UI.image(entry,stat[0],37)
+		UI.label(entry,str(stat[2]),26)
+	var note := "직원이 볼 때는 표정을 고치고 손을 숨겨 보세요."
+	if field:
+		note = "Z로 신호를 보내고 동료의 응답을 기다려요."
+	elif not reason.is_empty():
+		note = "다음엔 출발 전에 단서와 이동 순서를 맞춰 보세요."
+	if victory:
+		var pb := GameProfile.record_field(stage,elapsed_sec,NetworkManager.is_solo) if field else GameProfile.record(target_name,elapsed_sec,NetworkManager.is_solo,wrong_count+errors+drops)
+		note = tr("최고 기록 갱신!   ") if pb else ""
+		if wrong_count+errors+drops == 0 and not field:
+			note += tr("완벽한 쇼핑")
+		if stage == 3:
+			note = tr("연속 작전 개인 최고   %.1f초") % GameProfile.run_best(NetworkManager.is_solo)
+		if GameProfile.save_error:
+			note = "기록을 저장하지 못했어요. 저장 폴더를 확인하세요."
+	if not note.is_empty():
+		UI.label(list,note.strip_edges(),19,UI.PURPLE,true)
+	var stripe := Control.new()
+	stripe.custom_minimum_size.y = 18
+	stripe.draw.connect(func():
+		var mid := floorf(stripe.size.x*.5)
+		for side in [-1,1]:
+			stripe.draw_dashed_line(Vector2(mid+side*95,9),Vector2(mid+side*(mid-2),9),Color("#b9a992"),2.,6.)
+		var x := mid-81.
+		var k := 0
+		while x < mid+78.:
+			var w := 1. + (k*37%13)%5
+			stripe.draw_rect(Rect2(x,0,w,18),UI.INK)
+			x += w + 2 + k%3
+			k += 1
+	)
+	list.add_child(stripe)
+	stripe.visible = not field
+	var buttons := UI.row(list)
+	if NetworkManager.is_host_or_solo():
+		if stage > 0 and not (victory and stage == 3):
+			UI.btn(buttons,"다음 구역" if victory else "이 단계 다시",continue_requested.emit,UI.YELLOW)
+		else:
+			UI.btn(buttons,"새 지령 받기",restart_requested.emit,UI.YELLOW)
+			UI.btn(buttons,"연속 작전",run_requested.emit,UI.SKY)
+		if not NetworkManager.is_solo:
+			UI.btn(buttons,"분장실로",regroup_requested.emit,UI.MINT)
 	else:
-		_end_title.text = "마트 직원에게 발각!"
-		_end_title.add_theme_color_override("font_color", COL_CORAL)
-		_end_desc.text = "직원 앞에서 [Q/E/F] 표정 고치기와 [Shift] 손 숨기기를 맞춰보세요!"
-	_pop_control(_end_panel)
+		UI.label(buttons,"방장이 다음 작전이나 분장실 복귀를 선택해요.",18,UI.SOFT)
+	UI.btn(buttons,"로비로" if NetworkManager.is_solo else "방 나가기",lobby_requested.emit)
+	if not GameProfile.setting("reduce_motion",false):
+		UI.pop(receipt)
+
+
+func _print_receipt(receipt: Control) -> void:
+	# Keep the paper's torn edges evenly spaced as translations change its width.
+	var paper := PackedVector2Array()
+	var width := receipt.size.x
+	var height := receipt.size.y
+	var cuts := maxi(1,roundi(width/19.))
+	for i in range(cuts*2+1):
+		paper.append(Vector2(width*i/(cuts*2),6.*(i%2)))
+	for i in range(cuts*2,-1,-1):
+		paper.append(Vector2(width*i/(cuts*2),height-6.*(i%2)))
+	receipt.draw_colored_polygon(Transform2D(0.,Vector2(1,7))*paper,UI.INK)
+	receipt.draw_colored_polygon(paper,UI.PAPER)
+	paper.append(paper[0])
+	receipt.draw_polyline(paper,UI.INK,3.,true)
 
 
 func hide_end_screen() -> void:
-	_end_panel.visible = false
+	_field.hide()
+	inspection.clear()
+	_feedback.reset()
+	review.hide()
+	_headset.show()
+	_feedback.show()
+	story.bottom_margin = 22.
+	_guide_mode = ""
+	_guide.hide()
+	story.obstructed(false)
+	_phase = -1
+	_ping_left = 0.
+	_callout.hide()
+	_task_key = ""
+	_task.hide()
+	_result.hide()
+	_current = -1
+	_watch = 0
+	_speech_left = 0
+
+	_layer.show()
+
+
+func _draw_needle() -> void:
+	var p := PackedVector2Array([Vector2(16,2),Vector2(28,28),Vector2(16,22),Vector2(4,28)])
+	_needle.draw_colored_polygon(p,UI.SKY)
+	p.append(p[0])
+	_needle.draw_polyline(p,UI.INK,2.6,true)
+
+
+func _update_task(s: Dictionary) -> void:
+	var checkout: bool = s.item_on_belt and s.belt_scanned and not s.paid
+	var at_shelf: bool = s.at_shelf and not s.holding and not s.item_on_belt and not s.paid and not (s.role == 1 and s.arms_tucked)
+	var hands: bool = s.role == 1 and s.holding and s.near_checkout
+	if inspection.visible or s.shelf.choice >= 0 or not (checkout or at_shelf or hands):
+		_task.hide()
+		_task_key = ""
+		return
+	var key := str([s.role,s.marks,s.reachable,s.shelf.tag,s.shelf.bay,s.shelf.braced,
+		s.shelf.sampled,s.role == 2 and s.stomp_cooldown > 0.,s.revision,s.entered,
+		checkout and s.face_clear,s.tuned,s.solved,s.arms_tucked,s.near_checkout,checkout,hands])
+	if at_shelf:
+		_place_shelf_hint(s)
+	if key == _task_key:
+		return
+	_task_key = key
+	UI.clear(_task_row)
+	_task.accessibility_name = ""
+	_task.add_theme_stylebox_override("panel",UI.box(PLUM if at_shelf else UI.PAPER,21,3,7,3))
+	if checkout:
+		_checkout_display(s)
+	elif hands:
+		var row := UI.row(_task_row,6)
+		UI.image(row,"mission_checkout",34)
+		UI.label(row,"Shift 놓기" if s.arms_tucked else "G",22)
+	else:
+		_shelf_display(s)
+	_task.show()
+	_task.reset_size()
+	if not at_shelf:
+		_pin(_task,.5,0,0,86 if _progress.visible else 23)
+	if not GameProfile.setting("reduce_motion",false):
+		UI.pop(_task)
+
+
+func _place_shelf_hint(s: Dictionary) -> void:
+	var location := Vector2(_layer.size.x*.5,161.)
+	if s.focus_uv.x >= 0. and s.role != 2:
+		location = s.focus_uv*_layer.size
+		location.x = clampf(location.x,230.,_layer.size.x-230.)
+		location.y += 156. if location.y < .4*_layer.size.y else -161.
+		location.y = clampf(location.y,151.,_layer.size.y-189.)
+	# Changing offsets instead of the anchors keeps this a stable click target.
+	if _task.anchor_top != .5:
+		_pin(_task,.5,.5,0,0)
+	_task.position = location-_task.size*.5
+
+
+func _shelf_display(s: Dictionary) -> void:
+	var row := UI.row(_task_row,9)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.label(row,s.shelf.tag,20,UI.PAPER,true)
+	if s.role == 0:
+		_keycap(row,"X","inspect")
+	_keycap(row,"Z","shelf_pin")
+	# Show only the local player's usable key. A missing stamp is a teammate,
+	# not an invitation to press their controls.
+	for member in [0,2]:
+		var done: bool = (s.marks & (1<<member)) != 0
+		var read_plate: bool = member == 2 and not s.shelf.sampled
+		var ready: bool = member == 0 or (s.shelf.bay >= 0 and s.stomp_cooldown <= 0. if read_plate else s.shelf.braced and s.reachable)
+		if member == s.role and ready and not done:
+			var action := -3 if read_plate else -1
+			var btn := UI.btn(row,"F" if read_plate else "R",_use_action.bind(action),UI.COLORS[member],41,20,"sonar_wave" if read_plate else UI.ROLES[member])
+			btn.accessibility_name = tr("발판 확인" if read_plate else ("외형 확인" if member == 0 else "발 고정"))
+			btn.focus_mode = Control.FOCUS_NONE
+			btn.custom_minimum_size.x = 74
+		elif s.role == 1 or done:
+			var stamp := UI.row(row,1)
+			UI.image(stamp,UI.ROLES[member],27)
+			if done:
+				UI.image(stamp,"check_done",21)
+			else:
+				stamp.modulate.a = .67
+	if s.role == 1 and s.marks == Relay.PAIR and s.reachable:
+		var grab := UI.btn(row,"F",_use_action.bind(-2),UI.MINT,41,20,"hand_grab")
+		grab.accessibility_name = tr("집기")
+		grab.focus_mode = Control.FOCUS_NONE
+		grab.custom_minimum_size.x = 74
+
+
+func _use_action(value: int) -> void:
+	team_input.emit(value)
+
+
+func _checkout_display(s: Dictionary) -> void:
+	if not s.near_checkout:
+		UI.label(_task_row,"계산대 앞으로 돌아오세요",20,UI.INK,true)
+		return
+	if s.solved:
+		var row := UI.row(_task_row,7)
+		if not s.face_clear:
+			UI.image(row,"role_head",33)
+			UI.label(row,"머리   표정 복구 대기",18,UI.INK,true)
+		elif s.role == 1 and not s.arms_tucked:
+			var submit := UI.btn(row,"F   직원에게 맡기기",_use_action.bind(-2),UI.YELLOW,44,19)
+			submit.focus_mode = Control.FOCUS_NONE
+		else:
+			UI.image(row,"role_torso",32)
+			UI.label(row,"Shift 놓기" if s.arms_tucked else "F",20)
+		return
+	if not s.tuned and s.role != 0:
+		if s.role == 2:
+			var listen := UI.btn(_task_row,"F    진동 읽기",_use_action.bind(-3),UI.YELLOW,46,21,"sonar_wave")
+			listen.custom_minimum_size.x = 192
+			listen.disabled = s.stomp_cooldown > 0.
+			listen.focus_mode = Control.FOCUS_NONE
+		else:
+			var wait_row := UI.row(_task_row,6)
+			UI.image(wait_row,"role_legs",32)
+			UI.image(wait_row,"sonar_wave",30)
+		return
+	var row := UI.row(_task_row,6)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	# The source hands the clue to the next role in the chain.
+	_task.accessibility_name = tr(["다리의 번호 순서대로 몸통에게","머리가 부른 순서대로","머리에게 두 번호를 알려 주세요"][s.role])
+	if s.role == 1:
+		UI.image(row,"role_head",32)
+		UI.label(row,"→",21,UI.PURPLE)
+	if s.role == 2:
+		for i in s.puzzle.size():
+			if i:
+				UI.label(row,"→",22,UI.SOFT)
+			var box := _card(row,UI.SKY,6)
+			var beat := UI.row(box,7)
+			UI.image(beat,"sonar_wave",32)
+			UI.label(beat,str(s.puzzle[i]+1),25)
+	elif s.role == 0:
+		for i in s.puzzle.size():
+			var glyph: int = s.puzzle[i]
+			var tile := _card(row,UI.YELLOW,6)
+			var cell := UI.row(tile,6)
+			UI.label(cell,str(i+1),21)
+			UI.image(cell,"seal_"+str(glyph),35)
+	if s.role != 1:
+		UI.label(row,"→",22,UI.PURPLE)
+		UI.image(row,"role_head" if s.role == 2 else "role_torso",34)
+	else:
+		for glyph in 3:
+			var b := UI.btn(row,["J","K","L"][glyph],_use_action.bind(glyph),UI.MINT,47,20,"seal_"+str(glyph))
+			b.custom_minimum_size.x = 85
+			b.accessibility_name = tr(Relay.GLYPHS[glyph])
+			b.focus_mode = Control.FOCUS_NONE
+		var entered := UI.row(_task_row,11)
+		entered.alignment = BoxContainer.ALIGNMENT_CENTER
+		for i in 2:
+			if i:
+				UI.label(entered,"→",20,UI.PURPLE)
+			if i < s.entered.size():
+				UI.image(entered,"seal_"+str(s.entered[i]),29)
+			else:
+				UI.label(entered,"?",22,UI.PURPLE,true).custom_minimum_size.x = 29
