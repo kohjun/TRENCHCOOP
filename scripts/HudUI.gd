@@ -252,6 +252,7 @@ func _build_mirror() -> void:
 	_reflection.size = 2.92
 	_reflection.cull_mask = get_parent().rig.EXTERIOR_LAYER
 	view.add_child(_reflection)
+	preload("res://scripts/SceneGrade.gd").portrait(_reflection,"mirror")
 	_mirror.hide()
 
 

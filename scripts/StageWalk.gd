@@ -50,6 +50,7 @@ func begin(style: int, destination: int) -> void:
 		_cam = Camera3D.new()
 		_cam.fov = 45.
 		_world.add_child(_cam)
+		preload("res://scripts/SceneGrade.gd").portrait(_cam,"walk")
 		VisualAssets.attach_outline_postprocess(_cam,1)
 		_set_up(style)
 		_film = TextureRect.new()
@@ -169,6 +170,7 @@ func _set_up(style: int) -> void:
 	sign.rotation.y = PI
 	_world.add_child(sign)
 	sign.position = Vector3(0,4.94,GATE-.46)
+	preload("res://scripts/LocationDetails.gd").new().install(_world,"walk",trim,accent)
 
 
 func _gate(side: int, trim: Color, accent: Color) -> void:

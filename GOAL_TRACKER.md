@@ -2,7 +2,7 @@
 
 - [x] Phase 0 저장소 기준선과 자동 검증 — `.tmp/p0-{audit,orders,typecheck,lint,build}.log` GLB 44·WAV 9, 240/1200 시드×2, 스크립트 73개와 리소스 437개, 전부 exit 0.
 - [x] Phase 1 작전·재시도·난이도·저장과 복구 — `.tmp/p1-{curve,patrol,profile,run,walk,edge,typecheck,lint,build}.log` 난이도 3종·저장 40건·솔로/3인 순찰·전 단계·기록 재열기 exit 0.
-- [ ] Phase 2 캐릭터·장소·조명·후처리
+- [x] Phase 2 캐릭터·장소·조명·후처리 — `.tmp/p2-{audit,orders,walk,visuals,typecheck,lint,build}.log` GLB 45·부착 13·공간 7·카메라 14·캡처 22·PCK 438 exit 0.
 - [ ] Phase 3 충격 피드백·풀·음악과 효과음
 - [ ] Phase 4 PC 조작·성능·충돌·통합 실행
 
@@ -29,3 +29,4 @@
 - 목표 시작 전 작업 트리에만 있던 세 단계와 런타임 자산·테스트는 재현에 필요한 기준선으로 보존한다. 별도 시안과 무관한 로컬 문서는 제외한다.
 - 린트는 gdtoolkit 4.8.0의 정확성 규칙과 파일 경로 대소문자 검사를 적용하고 저장소의 기존 코드 배치·길이 규약을 따른다.
 - 저장은 기존 ConfigFile과 호환되는 해시 주석과 이전 세대 백업을 쓴다. 소수점 왕복 변환 오류는 원본 바이트와 파싱을 각각 확인해 수정했다.
+- 캐릭터 실루엣은 기존 피벗에 Blender 장식을 연결해 유지한다. 장소별 단일 장식 메시와 조명·원경 색 보정을 쓰고 제품 검사와 신발은 시야를 분리한다.

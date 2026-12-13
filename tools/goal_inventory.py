@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = """
-    crew_berry crew_citrus crew_clerk disguise dressing_room
+    cast_trim crew_berry crew_citrus crew_clerk disguise dressing_room
     mart_clerk mart_penguin mart_scanner mart_soda mart_staff mart_toast
     mystery_cloud orbit_sneaker picker_hand trench_trio
     prop_alien_hand prop_basket prop_can prop_carton prop_crate prop_flatbox prop_register prop_tree
@@ -24,6 +24,8 @@ SHADERS = """
 TRACKS = "lounge tailor sneak till jury depot orbit pulse chase"
 SUIT = {"Overcoat", "BootL", "BootR", "Captain", "CaptainEyes", "Fedora", "Carry", "Wave", "Shopping list"}
 PARTS = {
+    "cast_trim": {"Trim" + part for part in
+                  "Captain Picker Scout Hat Sleeve Heel Clerk Citrus Berry Scanner Soda Toast Penguin".split()},
     "trench_trio": SUIT | {"CaptainBody", "PickerBody", "Picker", "PickerEyes", "ScoutBody", "Scout", "ScoutEyes"},
     "disguise": SUIT,
     "picker_hand": {"Picker", "TrenchSleeve"},
@@ -70,6 +72,8 @@ def inspect_model(path):
         if not mesh["primitives"]:
             raise ValueError(f"{path.name} empty geometry")
         for primitive in mesh["primitives"]:
+            if path.stem == "cast_trim" and "COLOR_0" not in primitive["attributes"]:
+                raise ValueError(f"{path.name} missing enamel paint")
             position = doc["accessors"][primitive["attributes"]["POSITION"]]
             indices = doc["accessors"][primitive["indices"]]
             if (position["type"] != "VEC3" or position["count"] < 3

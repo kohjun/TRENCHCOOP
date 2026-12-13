@@ -35,6 +35,8 @@ func _ready() -> void:
 	cam.far = 12.0
 	cam.environment = env
 	_viewport.add_child(cam)
+	preload("res://scripts/SceneGrade.gd").portrait(cam,"lobby")
+	preload("res://scripts/LocationDetails.gd").new().install(_viewport,"lobby")
 	cam.position = Vector3(0, 2.23, 7)
 	cam.look_at(Vector3(0, 1.65, 0))
 	VisualAssets.attach_outline_postprocess(cam, 1, true)

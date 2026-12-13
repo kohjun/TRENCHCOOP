@@ -11,6 +11,21 @@ var _glb_cache: Dictionary = {}
 
 const MeshKitScript = preload("res://scripts/MeshKit.gd")
 
+# Blender socket names. Mascots use a wildcard for Blender's .001 suffix.
+const CAST_TRIM := {
+	"trench_trio": {"Captain_mesh": "TrimCaptain", "Picker_mesh": "TrimPicker", "Scout_mesh": "TrimScout"},
+	"disguise": {"Fedora_mesh": "TrimHat"},
+	"picker_hand": {"TrenchSleeve": "TrimSleeve"},
+	"orbit_sneaker": {"OrbitSneaker": "TrimHeel"},
+	"crew_clerk": {"clerk_Head_mesh": "TrimClerk"},
+	"crew_citrus": {"citrus_Head": "TrimCitrus"},
+	"crew_berry": {"berry_Head": "TrimBerry"},
+	"mart_scanner": {"Scanner": "TrimScanner"},
+	"mart_soda": {"Soda*": "TrimSoda"},
+	"mart_toast": {"Toast*": "TrimToast"},
+	"mart_penguin": {"Penguin*": "TrimPenguin"},
+}
+
 
 func _exit_tree() -> void:
 	# static mesh/texture caches must be released before the RenderingServer shuts down
@@ -83,7 +98,7 @@ func instantiate_glb(res_path: String) -> Node3D:
 		if ResourceLoader.exists(res_path):
 			var packed := load(res_path) as PackedScene
 			if packed:
-				return packed.instantiate() as Node3D
+				return _cache_model(res_path, packed.instantiate() as Node3D)
 		return null
 
 	var bytes: PackedByteArray = FileAccess.get_file_as_bytes(res_path)
@@ -102,8 +117,39 @@ func instantiate_glb(res_path: String) -> Node3D:
 
 	var holder := Node3D.new()
 	holder.add_child(scene_root)
+	return _cache_model(res_path, holder)
+
+
+func _cache_model(res_path: String, holder: Node3D) -> Node3D:
+	var sockets: Dictionary = CAST_TRIM.get(res_path.get_file().get_basename(), {})
+	if not sockets.is_empty():
+		_attach_cast_trim(holder, sockets)
 	_glb_cache[res_path] = holder
 	return holder.duplicate() as Node3D
+
+
+func _attach_cast_trim(holder: Node3D, sockets: Dictionary) -> void:
+	# Keep the mesh in the animated part's local space, ignoring the layout
+	# transforms used for editing the contact sheet in Blender.
+	var kit := instantiate_glb("res://assets/models/cast_trim.glb")
+	if not kit:
+		push_error("Could not load cast_trim.glb")
+		return
+	var paint := cartoon_paint(Color.WHITE, true, .31)
+	for pattern in sockets:
+		var anchors := holder.find_children(pattern, "MeshInstance3D", true, false)
+		var part := kit.find_child(sockets[pattern], true, false) as MeshInstance3D
+		if anchors.size() != 1 or not part:
+			push_error("Missing or ambiguous cast socket %s" % pattern)
+			continue
+		var anchor := anchors[0] as MeshInstance3D
+		var detail := MeshInstance3D.new()
+		detail.name = part.name
+		detail.mesh = part.mesh
+		detail.layers = anchor.layers
+		detail.material_override = paint
+		anchor.add_child(detail)
+	kit.free()
 
 
 func make_toon_mat(
@@ -220,11 +266,12 @@ func stylize_glb_tree(node: Node, layer_mask: int = 1, tint_override: Color = Co
 		stylize_glb_tree(child, layer_mask, tint_override, tex_path, uv_scale)
 
 
-func cartoon_paint(color: Color, vertex_colors := false) -> ShaderMaterial:
+func cartoon_paint(color: Color, vertex_colors := false, roughness := -1.) -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
 	paint.shader = get_shader("res://shaders/cartoon_paint.gdshader")
 	paint.set_shader_parameter("pigment", color)
 	paint.set_shader_parameter("use_vertex", vertex_colors)
+	paint.set_shader_parameter("paint_roughness", .48 if vertex_colors and roughness < 0. else roughness)
 	return paint
 
 
@@ -244,12 +291,17 @@ func cartoon_cast(root: Node3D) -> void:
 	var palette := {}
 	for child in root.find_children("*", "MeshInstance3D", true, false):
 		var part := child as MeshInstance3D
+		if part.material_override:
+			continue
 		for i in part.mesh.get_surface_count():
 			var original := part.mesh.surface_get_material(i) as BaseMaterial3D
 			if original == null:
 				continue
 			if not palette.has(original):
-				palette[original] = _cast_finish(original) if original.roughness_texture != null else cartoon_paint(original.albedo_color)
+				if original.roughness_texture != null:
+					palette[original] = _cast_finish(original)
+				else:
+					palette[original] = cartoon_paint(original.albedo_color, false, original.roughness)
 			part.set_surface_override_material(i, palette[original])
 
 

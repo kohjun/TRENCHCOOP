@@ -77,6 +77,7 @@ func _build() -> void:
 	_camera.cull_mask = 16
 	_camera.position.z = 2.
 	_view.add_child(_camera)
+	preload("res://scripts/SceneGrade.gd").portrait(_camera,"inspect")
 	var surface := TextureRect.new()
 	surface.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	surface.expand_mode = TextureRect.EXPAND_IGNORE_SIZE

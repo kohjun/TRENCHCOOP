@@ -80,6 +80,8 @@ func _stage() -> void:
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = 5.35
 	_room.add_child(cam)
+	preload("res://scripts/SceneGrade.gd").portrait(cam,"prep")
+	preload("res://scripts/LocationDetails.gd").new().install(_room,"prep")
 	cam.position = Vector3(0,4,12)
 	cam.look_at(Vector3(0,1.57,0))
 	var room := VisualAssets.instantiate_glb("res://assets/models/dressing_room.glb")

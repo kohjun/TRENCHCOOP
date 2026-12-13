@@ -24,6 +24,11 @@ uniform vec3 shadow_grade : source_color = vec3(0.93, 0.95, 1.06);
 uniform vec3 light_grade : source_color = vec3(1.04, 1.01, 0.95);
 uniform float vignette_strength : hint_range(0.0, 0.8) = 0.20;
 
+// Aerial perspective is confined to distant geometry. Leave close labels,
+// hands and the space backdrop clear.
+uniform vec3 haze_color : source_color = vec3(0.86,0.93,1.0);
+uniform float haze_amount : hint_range(0.,0.2) = 0.;
+
 // gameplay lens
 uniform float tension : hint_range(0.0, 1.0) = 0.0;   // staff is staring at us
 uniform float danger : hint_range(0.0, 1.0) = 0.0;    // suspicion level
@@ -98,6 +103,8 @@ void fragment() {
 	// ink line: multiply toward tinted ink so lines pick up local colour (reads hand-drawn)
 	vec3 ink = outline_color + col * .016;
 	col = mix(col, ink, edge * outline_opacity);
+	float air = smoothstep(4.5,19.,d_c) * (1.0 - smoothstep(31.,42.,d_c));
+	col = mix(col, haze_color, air * haze_amount);
 
 	vec2 cen = uv - vec2(0.5);
 	float rad = length(cen * vec2(1.0, 0.82));

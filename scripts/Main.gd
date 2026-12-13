@@ -25,6 +25,7 @@ var rig: TrenchcoatRigScript
 var hud: HudUIScript
 var lobby: LobbyUIScript
 
+var grade := preload("res://scripts/SceneGrade.gd").new()
 var mission := preload("res://scripts/FieldMission.gd").new()
 var journey := preload("res://scripts/Journey.gd").new()
 var training := false
@@ -170,6 +171,7 @@ func _setup_environment() -> void:
 	sun.directional_shadow_max_distance = 60.0
 	sun.light_angular_distance = 1.2
 	add_child(sun)
+	grade.setup(self,env,sun)
 
 
 func _setup_world() -> void:
@@ -180,6 +182,7 @@ func _setup_world() -> void:
 	rig = TrenchcoatRigScript.new()
 	rig.name = "TrenchcoatRig"  # RPC paths must match regardless of generated scenery.
 	add_child(rig)
+	grade.apply(1,rig)
 	team.name = "AisleTeam"
 	add_child(team)
 	journey.name = "Journey"
@@ -394,6 +397,7 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	_nearest_staff_dist = 99.0
 
 	target_spec = mart.build_mart(layout if layout >= 0 else match_seed,-1 if training else maxi(1,run_stage))
+	grade.apply(mart.location,rig)
 	mission.reset(run_stage,target_spec.get("layout",0))
 	team.reset(self)
 	ground.reset(match_seed,difficulty)

@@ -159,6 +159,8 @@ func build_mart(preset_seed: int = -1, p_location: int = 1) -> Dictionary:
 	_doors_open = false
 	_door_t = 0.0
 
+	var venue: String = {-1:"practice",1:"mart",2:"depot",3:"orbit"}.get(location,"mart")
+	preload("res://scripts/LocationDetails.gd").new().install(self,venue)
 	if location in [2,3]:
 		var frost := location == 2
 		hall = (preload("res://scripts/FrostHall.gd") if frost else preload("res://scripts/OrbitDock.gd")).new()
