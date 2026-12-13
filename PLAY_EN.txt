@@ -210,3 +210,7 @@ PLAY AGAIN
   T advances story dialogue. Settings lets you switch between a dialogue
   box with captions, captions only and off.
   You can also switch fullscreen, reduce motion and change language there.
+  Under Camera, adjust Look speed (25–200%) or Invert Y for Head.
+  Hold the right mouse button and drag to look around. Inspecting a pack
+  still uses the left button. VSync follows the display refresh rate.
+  Reduce motion also turns off the brief pause and camera kick on impact.

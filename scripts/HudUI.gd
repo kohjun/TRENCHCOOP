@@ -484,9 +484,11 @@ func _update_progress(s: Dictionary) -> void:
 	_clock.visible = s.limit > 0
 	_stage.visible = s.run_stage > 0 or s.training
 	if _stage.visible:
-		_stage.text = tr("합동 연습") if s.training else "%d/3" % s.run_stage
+		var caption := tr("합동 연습") if s.training else "%d/3" % s.run_stage
 		if not s.training and not s.departed:
-			_stage.text += "   " + tr(get_parent().journey.NAMES[s.run_stage-1])
+			caption += "   " + tr(get_parent().journey.NAMES[s.run_stage-1])
+		if caption != _stage.text:
+			_stage.text = caption
 	if _clock.visible:
 		var remaining := maxf(0.,s.limit-s.elapsed_sec)
 		var time := GameProfile.clock(ceilf(remaining))

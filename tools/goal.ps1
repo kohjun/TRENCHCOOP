@@ -34,7 +34,23 @@ try{
             Copy-Item -LiteralPath ".build/$step.log" -Destination "$stem-$step.log"
             Get-Content -LiteralPath "$stem-$step.log" | Add-Content -LiteralPath $log
         }
-        (Get-FileHash -LiteralPath builds/Trenchcoop-Windows-x64.zip).Hash | Add-Content -LiteralPath $log
+        # Verify the shipped ZIP, including the executable and PCK from the boot check.
+        $zip = (Resolve-Path -LiteralPath builds/Trenchcoop-Windows-x64.zip).Path
+        $package = [IO.Compression.ZipFile]::OpenRead($zip)
+        try {
+            $files = @("Trenchcoop.exe","Trenchcoop.pck","PLAY_EN.txt","PLAY_KO.txt","Godot-LICENSES.txt","Jua-OFL.txt")
+            foreach ($file in $files) {
+                $entry = $package.GetEntry("Trenchcoop/$file")
+                if (!$entry -or !$entry.Length) {throw "Missing release file $file"}
+                $inputStream = $entry.Open()
+                try { $digest = (Get-FileHash -InputStream $inputStream -Algorithm SHA256).Hash }
+                finally { $inputStream.Dispose() }
+                $original = if ($file -like "PLAY_*") { $file } else { "builds/Trenchcoop/$file" }
+                if ($digest -ne (Get-FileHash -LiteralPath $original).Hash) {throw "ZIP mismatch for $file"}
+                "ZIP $file bytes=$($entry.Length) sha256=$digest" | Add-Content -LiteralPath $log
+            }
+        } finally { $package.Dispose() }
+        "ZIP sha256=$((Get-FileHash -LiteralPath $zip).Hash)" | Add-Content -LiteralPath $log
         $expected="Verified [0-9]+ assets and shaders"
     }elseif($Check -in @("audit","lint")){
         $file=if($Check -eq "audit"){"inventory"}else{"lint"}
@@ -47,7 +63,10 @@ try{
         $rc=$LASTEXITCODE
     }else{
         $engine=(Get-Command $Godot -CommandType Application).Source
-        $opt=@("--path",".","--log-file","$stem-engine.log","--quit-after","18000")
+        # Audio capture measures wall time. A blank viewport can consume the frame
+        # limit before the realtime mixer has completed its final cue.
+        $frameLimit = if ($Check -eq "audio") { "120000" } else { "18000" }
+        $opt=@("--path",".","--log-file","$stem-engine.log","--quit-after",$frameLimit)
         $flags=@()
         if($headless.ContainsKey($Check)){
             $scene=$headless[$Check]
@@ -62,7 +81,7 @@ try{
             $flags+=@("--profile-test","--english")
             if($Check -eq "smoke"){$flags=@("--profile-test","--verdict")}
             if($Check -eq "restart"){$flags=@("--profile-test","--reopen")}
-            if($Check -eq "audio"){$opt+=@("--audio-driver","Dummy")}
+            if($Check -eq "audio"){$opt+=@("--disable-vsync","--audio-driver","Dummy")}
         }
         # Keep QA profiles and any self-generated logs away from player saves.
         $env:APPDATA=(New-Item -ItemType Directory -Path "$dir/qa-user" -Force).FullName

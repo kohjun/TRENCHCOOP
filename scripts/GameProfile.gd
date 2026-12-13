@@ -31,6 +31,8 @@ func _ready() -> void:
 		_load_profile()
 		if OS.get_cmdline_args().has("--resolution") == false and setting("fullscreen", false):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+		if file.has_section_key("options","vsync"):
+			apply_vsync(setting("vsync",true))
 
 	English.install()
 	var preferred: String = setting("language","en")
@@ -50,6 +52,11 @@ func _ready() -> void:
 		font = raw
 	ui_theme.default_font = font
 	ui_theme.default_font_size = 20
+
+
+func apply_vsync(enabled: bool) -> void:
+	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_args().has("--disable-vsync"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED)
 
 
 func set_language(code: String, persist := true) -> void:

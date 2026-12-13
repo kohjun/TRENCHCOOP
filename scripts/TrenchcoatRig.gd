@@ -45,6 +45,8 @@ var held_item_spec: Dictionary = {}
 var head_yaw_offset: float = 0.0
 var head_pitch: float = -0.05
 var active_role_view: int = 0
+var look_speed := 1.
+var invert_y := false
 
 var _tactile_mode: String = "none"
 var _nervous_level: float = 0.0
@@ -162,6 +164,7 @@ func _ready() -> void:
 	_build_cameras()
 	set_style(Style.selected())
 	set_reduce_motion(GameProfile.setting("reduce_motion",false))
+	load_look_options()
 	set_role_camera(0)
 
 
@@ -675,12 +678,18 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_animate_rig(0.0)
 
 
+func load_look_options() -> void:
+	look_speed = clampf(GameProfile.setting("look_speed",1.),.25,2.)
+	invert_y = GameProfile.setting("invert_y",false)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if active and not input_blocked and event is InputEventMouseMotion:
 		var dragging_head: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 		if dragging_head and NetworkManager.is_viewing_role(NetworkManager.Role.HEAD):
-			head_yaw_offset = clampf(head_yaw_offset - event.relative.x * 0.0038, -1.35, 1.35)
-			head_pitch = clampf(head_pitch - event.relative.y * 0.0032, -0.78, 0.52)
+			var drag: Vector2 = event.relative * look_speed
+			head_yaw_offset = clampf(head_yaw_offset - drag.x * 0.0038, -1.35, 1.35)
+			head_pitch = clampf(head_pitch - drag.y * (-.0032 if invert_y else .0032), -0.78, 0.52)
 
 
 func _physics_process(delta: float) -> void:

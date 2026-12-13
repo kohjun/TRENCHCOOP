@@ -167,8 +167,11 @@ func _setup_environment() -> void:
 	sun.shadow_blur = 1.6
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.2
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 60.0
+	# Cover the playable diagonal with a close and a far cascade. Four
+	# passes were re-submitting the entire store beyond its far wall.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_split_1 = .30
+	sun.directional_shadow_max_distance = 36.0
 	sun.light_angular_distance = 1.2
 	add_child(sun)
 	grade.setup(self,env,sun)
@@ -696,8 +699,7 @@ func _process(delta: float) -> void:
 			_set_shelf("",0)
 		elif relay.stamps & Relay.LEGS and rig.height_stance != nearest_item.height_tier:
 			_set_shelf(relay.candidate,relay.stamps & Relay.HEAD)
-	for it in mart.shop_items:
-		it.set_highlighted(it == nearest_item and NetworkManager.local_role != NetworkManager.Role.LEGS)
+	mart.highlight(nearest_item if NetworkManager.local_role != NetworkManager.Role.LEGS else null)
 
 	if nearest_item != null and nearest_item.height_tier == rig.height_stance and held_item_node == null and not rig.arms_tucked:
 		rig.set_tactile_feedback(str(nearest_item.temp_key))

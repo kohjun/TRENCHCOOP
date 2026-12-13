@@ -564,19 +564,20 @@ func _confirm_leave() -> void:
 func _settings() -> void:
 	var list := _panel("settings","설정",930,"audio_speaker")
 	var cols := UI.row(list,32)
-	var sound := UI.column(cols,11)
+	var sound := UI.column(cols,8)
 	sound.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UI.label(sound,"소리",23,UI.PURPLE)
-	_gain(sound,"배경 음악","music",SoundFX.music_gain)
-	_gain(sound,"효과음","effects",SoundFX.fx_gain)
-	_gain(sound,"전체 음량","master",SoundFX.master_gain)
+	_slider(sound,"배경 음악","music",SoundFX.music_gain)
+	_slider(sound,"효과음","effects",SoundFX.fx_gain)
+	_slider(sound,"전체 음량","master",SoundFX.master_gain)
 	UI.btn(sound,"소리 켜기" if SoundFX.muted else "모두 음소거",func():
 		SoundFX.toggle_mute()
 		_settings()
 	,UI.CORAL if SoundFX.muted else UI.PAPER,43,20)
 	_voice_modes(sound)
-	_gain(sound,"통화 음량","voice_volume",VoiceChat.voice_volume)
-	_gain(sound,"마이크 감도","mic_volume",VoiceChat.mic_volume)
+	_slider(sound,"통화 음량","voice_volume",VoiceChat.voice_volume)
+	_slider(sound,"마이크 감도","mic_volume",VoiceChat.mic_volume)
+	_microphone(sound)
 	var display := UI.column(cols,11)
 	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UI.label(display,"화면과 언어",23,UI.PURPLE)
@@ -592,6 +593,14 @@ func _settings() -> void:
 		GameProfile.set_option("fullscreen",not full)
 		_settings.call_deferred()
 	,UI.PAPER,43,20)
+	var sync := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+	var vsync := UI.btn(display,tr("수직 동기화") + "    " + tr("켜짐" if sync else "꺼짐"),func():
+		GameProfile.apply_vsync(not sync)
+		GameProfile.set_option("vsync",not sync)
+		_settings.call_deferred()
+	,UI.MINT if sync else UI.PAPER,43,20)
+	vsync.name = "VSync"
+	vsync.disabled = OS.get_cmdline_args().has("--disable-vsync")
 	var reduce := _trio.reduce_motion
 	UI.btn(display,tr("화면 흔들림 줄이기") + "    " + tr("켜짐" if reduce else "꺼짐"),func():
 		GameProfile.set_option("reduce_motion",not reduce)
@@ -604,7 +613,19 @@ func _settings() -> void:
 		GameProfile.set_option("dialogue",(mode+1) % Dialogue.MODES.size())
 		_settings()
 	,UI.PAPER,43,20,"talk_head")
-	UI.label(display,"입력 장치",23,UI.PURPLE)
+	UI.label(display,"시점 조작",23,UI.PURPLE)
+	_slider(display,"시점 감도","look_speed",main.rig.look_speed,25,200)
+	var invert: bool = main.rig.invert_y
+	UI.btn(display,tr("상하 반전") + "    " + tr("켜짐" if invert else "꺼짐"),func():
+		GameProfile.set_option("invert_y",not invert)
+		main.rig.load_look_options()
+		_settings()
+	,UI.MINT if invert else UI.PAPER,43,20).name = "InvertY"
+	UI.btn(list,"돌아가기",_back,UI.YELLOW)
+
+
+func _microphone(sound: Control) -> void:
+	UI.label(sound,"입력 장치",23,UI.PURPLE)
 	var devices := VoiceChat.devices()
 	var input := OptionButton.new()
 	input.name = "InputDevice"
@@ -617,7 +638,7 @@ func _settings() -> void:
 	input.add_theme_stylebox_override("hover",UI.box(UI.PURPLE,12,0,9))
 	input.add_theme_stylebox_override("pressed",UI.box(UI.PURPLE,12,0,9))
 	input.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-	display.add_child(input)
+	sound.add_child(input)
 	for device in devices:
 		input.add_item(tr("기본 장치") if device == "Default" else device)
 	input.select(devices.find(VoiceChat.mic_device))
@@ -627,9 +648,8 @@ func _settings() -> void:
 		VoiceChat.set_device(devices[i])
 		_refresh_voice_status()
 	)
-	var privacy := UI.label(display,"마이크 입력은 V를 누르는 동안에만 팀에 전송돼요.",18,UI.SOFT)
+	var privacy := UI.label(sound,"마이크 입력은 V를 누르는 동안에만 팀에 전송돼요.",18,UI.SOFT)
 	privacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	UI.btn(list,"돌아가기",_back,UI.YELLOW)
 
 
 func _change_language(code: String) -> void:
@@ -637,7 +657,7 @@ func _change_language(code: String) -> void:
 	_settings.call_deferred()
 
 
-func _gain(parent: Control, title: String, key: String, gain: float) -> void:
+func _slider(parent: Control, title: String, key: String, gain: float, low := 0, high := 100) -> void:
 	var row := UI.row(parent,8)
 	UI.label(row,title,20).custom_minimum_size.x = 123
 	var slider := HSlider.new()
@@ -645,6 +665,8 @@ func _gain(parent: Control, title: String, key: String, gain: float) -> void:
 	slider.custom_minimum_size = Vector2(160,34)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	slider.min_value = low
+	slider.max_value = high
 	slider.step = 5
 	slider.value = gain * 100.
 	slider.add_theme_stylebox_override("slider",UI.box(Color("#c6bbaa"),7,2,7))
@@ -656,6 +678,9 @@ func _gain(parent: Control, title: String, key: String, gain: float) -> void:
 	amount.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	slider.value_changed.connect(func(v: float):
 		match key:
+			"look_speed":
+				GameProfile.set_option(key,v/100.)
+				main.rig.load_look_options()
 			"voice_volume": VoiceChat.set_voice_volume(v/100.)
 			"mic_volume": VoiceChat.set_mic_volume(v/100.)
 			_: SoundFX.set_gain(key,v/100.)

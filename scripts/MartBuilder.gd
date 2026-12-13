@@ -57,6 +57,7 @@ const SONAR_OBSTACLES := [
 signal item_scanned
 
 var shop_items: Array = []
+var _focused_pack: Node3D
 var staff_npcs: Array = []
 var target_spec: Dictionary = {}
 
@@ -128,6 +129,7 @@ func build_mart(preset_seed: int = -1, p_location: int = 1) -> Dictionary:
 	_stomp_time = 4.0
 	_heard_staff.clear()
 	_stock_meshes.clear()
+	_focused_pack = null
 	shop_items.clear()
 	staff_npcs.clear()
 	_clouds.clear()
@@ -137,12 +139,8 @@ func build_mart(preset_seed: int = -1, p_location: int = 1) -> Dictionary:
 	robot_display = null
 	robot_error = null
 	_pulses.clear()
-	for _i in range(MAX_SONAR_PULSES):
-		_pulses.append({"pos": Vector3.ZERO, "age": -1.0, "dur": 1.0, "col": Color.WHITE, "max_r": 2.0})
 	_pulse_cursor = 0
 	_prints.clear()
-	for _j in range(MAX_SONAR_PRINTS):
-		_prints.append({"pos": Vector3.ZERO, "yaw": 0.0, "age": -1.0, "dur": 1.0, "col": Color.WHITE, "boot": false})
 	_print_cursor = 0
 	_belt_item = null
 	_belt_scanned = false
@@ -196,6 +194,11 @@ func _build_gpu_sonar_floor() -> void:
 	var sh: Shader = VisualAssets.get_shader("res://shaders/sonar_floor.gdshader")
 	if sh == null:
 		return
+	# Only this diagnostic renderer consumes ripple and footprint histories.
+	for _i in range(MAX_SONAR_PULSES):
+		_pulses.append({"pos": Vector3.ZERO, "age": -1.0, "dur": 1.0, "col": Color.WHITE, "max_r": 2.0})
+	for _j in range(MAX_SONAR_PRINTS):
+		_prints.append({"pos": Vector3.ZERO, "yaw": 0.0, "age": -1.0, "dur": 1.0, "col": Color.WHITE, "boot": false})
 	var floor_mesh := MeshInstance3D.new()
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(21.1, 23.1)
@@ -432,6 +435,8 @@ func _process(delta: float) -> void:
 			lane_light.light_color = lamp_col
 			lane_light.light_energy = 0.5 * le
 
+	if _sonar_mat == null:
+		return
 	if _stomp_time < 2.6:
 		_stomp_time += delta
 		for staff in staff_npcs:
@@ -511,6 +516,16 @@ func _fade_pad(pad: MeshInstance3D, on: bool, col: Color, delta: float) -> void:
 	var target: float = (0.30 + 0.16 * sin(_time * 4.5)) if on else 0.0
 	m.albedo_color = Color(col.r, col.g, col.b, lerpf(m.albedo_color.a, target, minf(1.0, delta * 6.0)))
 	pad.visible = m.albedo_color.a > 0.01
+
+
+func highlight(item: Node3D) -> void:
+	# Pickup/return can clear the pack itself between two selection ticks.
+	if item != _focused_pack:
+		if is_instance_valid(_focused_pack):
+			_focused_pack.set_highlighted(false)
+		_focused_pack = item
+	if item != null:
+		item.set_highlighted(true)
 
 
 func plate_at(pos: Vector3) -> int:
@@ -621,6 +636,8 @@ func _spawn_npcs() -> void:
 
 
 func _on_npc_footstep(world_pos: Vector3, is_clerk_npc: bool, yaw: float, side: float) -> void:
+	if _sonar_mat == null:
+		return
 	if is_clerk_npc:
 		spawn_vibration_ripple(world_pos, Color(1.0, 0.70, 0.24), 1.6, 1.3)
 	else:

@@ -32,6 +32,7 @@ var _badge_pop: float = 0.0
 
 var _visual: Node3D
 var _fan_mat: ShaderMaterial
+var _fan_alert := -1.
 var _badge: MeshInstance3D
 var _status_label: Label3D
 var _is_walking: bool = false
@@ -401,24 +402,36 @@ func _animate(delta: float) -> void:
 
 
 func _update_visual_feedback(looking: bool, is_spotting: bool, delta: float) -> void:
-	if _fan_mat != null:
+	# The scan moves in the shader. Only the alert transition needs new uniforms.
+	if is_clerk:
+		return
+	if _fan_mat != null and _fan_alert != alert_level:
+		_fan_alert = alert_level
 		var col: Color = Color(1.0, 0.86, 0.36).lerp(Color(1.0, 0.34, 0.26), clampf(alert_level * 1.4, 0.0, 1.0))
 		_fan_mat.set_shader_parameter("col", col)
 		_fan_mat.set_shader_parameter("alert", alert_level)
 
+	# Once both indicators have faded, skip the camera query and label layout.
+	if not looking and not is_spotting and _badge_pop == 0. and alert_level <= .20:
+		if _status_label and not _status_label.text.is_empty():
+			_status_label.text = ""
+		return
 	# At arm's length the usual 3D billboard would cover most of the screen.
 	var cam: Camera3D = get_viewport().get_camera_3d()
 	var dist: float = global_position.distance_to(cam.global_position) if cam != null else 8.0
 	var scale_limit: float = clampf((dist - 1.85) / 2.5, 0.0, 1.0)
 	if _badge != null:
-		var want: float = 1.0 if (looking or is_spotting) and not is_clerk else 0.0
+		var want: float = 1.0 if looking or is_spotting else 0.0
 		_badge_pop = lerpf(_badge_pop, want, minf(1.0, delta * 10.0))
+		if want == 0. and _badge_pop < .00001:
+			_badge_pop = 0.
 		var s: float = _badge_pop * (1.0 + sin(_time * 9.0) * 0.08 * alert_level + alert_level * 0.35)
 		_badge.visible = s * scale_limit > 0.02
-		_badge.scale = Vector3.ONE * maxf(0.01, s * scale_limit)
-		_badge.position.y = 2.42 + hop_offset()
+		if _badge.visible:
+			_badge.scale = Vector3.ONE * maxf(0.01, s * scale_limit)
+			_badge.position.y = 2.42 + hop_offset()
 
-	if _status_label == null or is_clerk:
+	if _status_label == null:
 		return
 	_status_label.visible = scale_limit > 0.08
 	_status_label.scale = Vector3.ONE * maxf(0.01, scale_limit)

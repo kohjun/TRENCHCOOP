@@ -22,6 +22,7 @@ var b: Node3D            # MartBuilder (owner of gameplay handles)
 var rng := RandomNumberGenerator.new()
 var _mats: Dictionary = {}
 var _stock: Dictionary = {}
+var _fixtures: Array[MeshInstance3D] = []
 var sun_dir: Vector3
 
 
@@ -46,6 +47,41 @@ func build() -> void:
 	_hanging_decor()
 	_store_identity()
 	_flush_stock()
+	_batch_fixtures()
+
+
+# Reuse a single draw for identical opaque shelf rails, ceiling trims and
+# storefront pieces. Keep the per-instance transform so the object-space
+# gradient, normal matrix, sway and contact shadows remain unchanged.
+func _batch_fixtures() -> void:
+	var groups := {}
+	for part in _fixtures:
+		if not part.visible or part.get_child_count() or part.layers != 1:
+			continue
+		if part.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_ON:
+			continue
+		var paint := part.material_override as ShaderMaterial
+		if not paint or paint.shader != VisualAssets.get_shader("res://shaders/toon_cel.gdshader"):
+			continue
+		var key := [part.mesh, paint]
+		if not groups.has(key):
+			groups[key] = []
+		groups[key].append(part)
+	_fixtures.clear()
+	for parts in groups.values():
+		if parts.size() < 3:
+			continue
+		var instances := MultiMesh.new()
+		instances.transform_format = MultiMesh.TRANSFORM_3D
+		instances.mesh = parts[0].mesh
+		instances.instance_count = parts.size()
+		var holder := MultiMeshInstance3D.new()
+		holder.multimesh = instances
+		holder.material_override = parts[0].material_override
+		for i in parts.size():
+			instances.set_instance_transform(i,parts[i].transform)
+			parts[i].free()
+		b.add_child(holder)
 
 
 # ============================================================== helpers
@@ -110,6 +146,8 @@ func prim(mesh: Mesh, pos: Vector3, m: Material, rot_deg: Vector3 = Vector3.ZERO
 	mi.layers = 1
 	mi.material_override = m
 	(parent if parent != null else b).add_child(mi)
+	if parent == null:
+		_fixtures.append(mi)
 	return mi
 
 
