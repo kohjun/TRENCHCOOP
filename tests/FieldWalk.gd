@@ -101,6 +101,14 @@ func _adjust(value: int, goal: int, count: int, left: Key, right: Key) -> void:
 		_press(right if distance <= count - distance else left)
 
 
+func _grip_to(goal: int) -> void:
+	_key(KEY_F,true)
+	await _until(func(): return field.notch() == goal,"feel selected detent")
+	_check(field.gripping,"must release to lock")
+	_key(KEY_F,false)
+	await _wait(.05)
+
+
 func _operate_depot() -> void:
 	var index: int = field.step
 	_check(field.inside() and field.phase == 0, "depot pad")
@@ -114,8 +122,7 @@ func _operate_depot() -> void:
 	_key(KEY_SPACE, false)
 	_check(field.phase == 1, "height latched")
 	_press(KEY_2)
-	_adjust(field.pressure, field.clue(2), 5, KEY_J, KEY_L)
-	_press(KEY_F)
+	await _grip_to(field.clue(2))
 	_check(field.phase == 2, "pressure latched")
 	_press(KEY_1)
 	_adjust(field.setting, field.clue(1), 3, KEY_Q, KEY_E)
@@ -147,8 +154,7 @@ func _operate_dock() -> void:
 	var index: int = field.step
 	_check(field.inside() and field.phase == 0, "orbital pad")
 	_press(KEY_2)
-	_adjust(field.setting, field.sector(), 8, KEY_J, KEY_L)
-	_press(KEY_F)
+	await _grip_to(field.sector())
 	_check(field.phase == 1, "sector locked")
 	_press(KEY_1)
 	while not field.in_window(0):

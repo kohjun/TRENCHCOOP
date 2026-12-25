@@ -98,8 +98,7 @@ func _lift() -> void:
 	_key(KEY_C, false)
 	_key(KEY_SPACE, false)
 	await _call_and_switch(KEY_2)
-	await _dial_to(field.pressure, field.clue(2), 5, KEY_J, KEY_L)
-	_press(KEY_F)
+	await _grip_to(field.clue(2))
 	await _call_and_switch(KEY_1)
 	await _dial_to(field.setting, field.clue(1), 3, KEY_Q, KEY_E)
 	_press(KEY_R)
@@ -107,8 +106,7 @@ func _lift() -> void:
 
 func _transmit() -> void:
 	await _call_and_switch(KEY_2)
-	await _dial_to(field.setting, field.sector(), 8, KEY_J, KEY_L)
-	_press(KEY_F)
+	await _grip_to(field.sector())
 	await _call_and_switch(KEY_1)
 	while not field.in_window(0):
 		await get_tree().physics_frame

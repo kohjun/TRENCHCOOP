@@ -26,11 +26,15 @@ var hud: HudUIScript
 var lobby: LobbyUIScript
 
 var grade := preload("res://scripts/SceneGrade.gd").new()
-var mission := preload("res://scripts/FieldMission.gd").new()
+var mission := preload("res://scripts/EncoreMission.gd").new()
 var journey := preload("res://scripts/Journey.gd").new()
 var training := false
 var walking := false
+var _selected_level := 0
 var _level_floor := 0
+var _bonus_layout := -1
+var cover := preload("res://scripts/CoverAct.gd").new()
+var mishaps := preload("res://scripts/Mishaps.gd").new()
 var playing: bool = false
 var match_ended: bool = false
 var item_on_belt: bool = false
@@ -48,6 +52,9 @@ var input_blocked: bool = false:
 		input_blocked = value
 		if rig != null:
 			rig.input_blocked = value
+			if value:
+				rig.cancel_glove()
+				probe.cancel()
 		if value and hud != null:
 			hud.inspection.clear()
 		if value and team != null and team.game != null:
@@ -84,6 +91,9 @@ var _last_ping := {}
 var drops := 0
 var relay := Relay.new()
 var team := preload("res://scripts/AisleTeam.gd").new()
+var probe := preload("res://scripts/GloveProbe.gd").new()
+var parcel := preload("res://scripts/ParcelRelay.gd").new()
+var bots := preload("res://scripts/BotCrew.gd").new()
 var ground := preload("res://scripts/Footwork.gd").new()
 var stomp_cooldown := 0.0
 var _echoes := PackedVector2Array()
@@ -99,10 +109,18 @@ func _ready() -> void:
 	_setup_environment()
 	_setup_world()
 	_setup_ui()
+	bots.game = self
+	mishaps.setup(self)
+	cover.setup(self)
 	NetworkManager.game_started.connect(_start_match)
 	NetworkManager.preparation_changed.connect(_on_preparation_changed)
 	NetworkManager.session_interrupted.connect(_return_to_lobby)
 	NetworkManager.regrouped.connect(_return_to_room)
+	if OS.get_cmdline_user_args().has("--bot-test"):
+		if OS.get_cmdline_user_args().has("--arms"):
+			NetworkManager.start_bot_test.call_deferred(NetworkManager.Role.ARMS)
+		else:
+			lobby.show_bot_test()
 	if not OS.has_feature("editor"):
 		return
 	for a in OS.get_cmdline_user_args():
@@ -113,7 +131,18 @@ func _ready() -> void:
 			break
 
 
+func _fit_world_resolution() -> void:
+	# Supersample the 3D world only. Keep the HUD, input coordinates and
+	# higher-resolution windows native. Bound pixel cost on ultrawide displays.
+	var window := get_window()
+	var pixels := window.size.x * window.size.y
+	if pixels > 0:
+		window.scaling_3d_scale = clampf(sqrt(2304.0 * 1296.0 / pixels), 1.0, 1.25)
+
+
 func _setup_environment() -> void:
+	get_window().size_changed.connect(_fit_world_resolution)
+	_fit_world_resolution()
 	# Soft storybook daylight: warm key sun through skylights/windows, cool lavender fill,
 	# gentle AO + bloom, filmic tonemap tuned so cream walls never clip to white.
 	var env_node := WorldEnvironment.new()
@@ -188,6 +217,12 @@ func _setup_world() -> void:
 	grade.apply(1,rig)
 	team.name = "AisleTeam"
 	add_child(team)
+	probe.name = "GloveProbe"
+	probe.game = self
+	add_child(probe)
+	parcel.name = "ParcelRelay"
+	parcel.game = self
+	add_child(parcel)
 	journey.name = "Journey"
 	journey.game = self
 	add_child(journey)
@@ -236,25 +271,22 @@ func _on_face_glitch_started(_glitch_kind: String) -> void:
 
 func _on_item_scanned() -> void:
 	if playing and not match_ended and item_on_belt and not belt_scanned and not paid and NetworkManager.is_host_or_solo():
-		relay.roll()
-		_publish_clues()
+		var version := relay.revision+1
+		if not NetworkManager.is_solo:
+			_rpc_scan_complete.rpc(match_seed,version)
+		_rpc_scan_complete(match_seed,version)
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_scan_complete(round_id: int, version: int, clue: Array, mistakes: int) -> void:
-	if not _in_round(round_id) or not item_on_belt or paid or reviewing:
+func _rpc_scan_complete(round_id: int, version: int) -> void:
+	if not _in_round(round_id) or not item_on_belt or paid or reviewing or version <= relay.revision:
 		return
-	var replacing := belt_scanned
-	if not NetworkManager.is_host_or_solo():
-		relay.receive(NetworkManager.local_role,clue,version)
-		relay.errors = mistakes
+	relay.revision = version
+	relay.tuned = false
 	belt_scanned = true
 	stomp_cooldown = 0.0
 	_echoes.clear()
 	rig.flash_lens(Color(1.0, 0.45, 0.4), 0.25)
-	if replacing and mistakes > 0:
-		SoundFX.play_suspicion_alert()
-		hud.show_speech("새 번호와 문양으로 다시 맞춰요." if training else "문양 불일치!   의심 +15%   ·   새 번호와 문양을 확인하세요.",3.)
 
 
 func _setup_ui() -> void:
@@ -263,6 +295,7 @@ func _setup_ui() -> void:
 	hud.restart_requested.connect(_restart_match)
 	hud.regroup_requested.connect(_regroup)
 	hud.run_requested.connect(_start_run)
+	hud.encore_requested.connect(_start_encore)
 	hud.continue_requested.connect(_continue_run)
 	hud.lobby_requested.connect(_return_to_lobby)
 	hud.face_fix_clicked.connect(_on_hud_face_fix_clicked)
@@ -294,9 +327,15 @@ func _on_preparation_changed() -> void:
 func _start_match() -> void:
 	if not NetworkManager.match_active:
 		return
+	if NetworkManager.bot_test:
+		_selected_level = difficulty
+		_level_floor = 0
+		_start_run()
+		return
 	var level := difficulty if NetworkManager.is_solo else NetworkManager.difficulty
 	# A regroup resumes the existing campaign. A new entry chooses its floor.
 	if not _after_preparation.is_valid():
+		_selected_level = level
 		_level_floor = level if level in [0,1,2] else 0
 	if NetworkManager.entry == NetworkManager.Entry.DEPART:
 		lobby.hide_lobby()
@@ -309,7 +348,10 @@ func _start_match() -> void:
 		_after_preparation = Callable()
 		resume.call()
 		return
-	if NetworkManager.entry == NetworkManager.Entry.REHEARSE:
+	if NetworkManager.entry == NetworkManager.Entry.LAUNDRY:
+		_bonus_layout = randi_range(1,1000000000)
+		_launch(1,4,0.)
+	elif NetworkManager.entry == NetworkManager.Entry.REHEARSE:
 		_launch(0,-1,0.)
 	elif level == 3:
 		_start_run()
@@ -329,7 +371,23 @@ func _start_run() -> void:
 	_launch(_level_floor,1,0.)
 
 
+func _start_encore() -> void:
+	if NetworkManager.bot_test or not NetworkManager.is_host_or_solo() or not playing or not match_ended:
+		return
+	var cleared := _last_victory and run_stage in [3,4]
+	if not cleared and not GameProfile.encore_unlocked():
+		return
+	_bonus_layout = randi_range(1,1000000000)
+	if not _retry_in_preparation(_launch.bind(1,4,0.)):
+		_launch(1,4,0.)
+
+
 func _continue_run() -> void:
+	if run_stage == 4:
+		if NetworkManager.is_host_or_solo() and playing and match_ended and not _last_victory:
+			if not _retry_in_preparation(_launch.bind(1,4,0.)):
+				_launch(1,4,0.)
+		return
 	if not NetworkManager.is_host_or_solo() or not playing or not match_ended or run_stage == 0 or run_clears == 3:
 		return
 	if _retry_in_preparation(_launch.bind(maxi(run_clears,_level_floor),run_clears+1,run_time)):
@@ -341,7 +399,7 @@ func _launch(level: int, stage: int, total: float) -> void:
 	var id := randi_range(1,2147483646)
 	if id == match_seed:
 		id += 1
-	var layout := id if stage <= 0 else _orders[stage-1]
+	var layout := _bonus_layout if stage == 4 else (id if stage <= 0 else _orders[stage-1])
 	_rpc_begin_match(id,level,stage,total,layout)
 	if not NetworkManager.is_solo:
 		_rpc_begin_match.rpc(id,level,stage,total,layout)
@@ -356,17 +414,23 @@ func _rpc_begin_match(p_seed: int, level: int, stage: int, total: float, layout:
 	difficulty = clampi(level,0,2)
 	training = stage == -1
 	run_stage = maxi(0,stage)
-	run_clears = maxi(0,stage-1)
+	run_clears = 0 if stage == 4 else maxi(0,stage-1)
+	if stage == 4:
+		_bonus_layout = layout
 	run_time = total
 	_begin_match_with_seed(p_seed,layout)
 
 
 func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	journey.reset()
+	parcel.reset()
+	SoundFX.private_world = run_stage in [0,1]
 	SoundFX.reset_effects()
 	VfxManager.clear_transients()
 	hud.inspection.clear()
 	match_seed = p_seed
+	mishaps.reset()
+	cover.reset()
 	reviewing = false
 	_review_left = 0.
 	_caught_left = 0.
@@ -374,6 +438,7 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	drops = 0
 	_reset_balance()
 	relay = Relay.new()
+	probe.reset()
 	stomp_cooldown = 0.0
 	_echoes.clear()
 	departed = false
@@ -400,7 +465,7 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	_nearest_staff_dist = 99.0
 
 	target_spec = mart.build_mart(layout if layout >= 0 else match_seed,-1 if training else maxi(1,run_stage))
-	grade.apply(mart.location,rig)
+	grade.apply(3 if run_stage == 4 else mart.location,rig)
 	mission.reset(run_stage,target_spec.get("layout",0))
 	team.reset(self)
 	ground.reset(match_seed,difficulty)
@@ -415,12 +480,16 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	rig.active = true
 	rig.visible = true
 	rig.set_role_camera(NetworkManager.local_role)
+	if NetworkManager.bot_test:
+		bots.reset()
+		if OS.get_cmdline_user_args().has("--arms"):
+			print("AI crew started | stage=",run_stage," human=",NetworkManager.Role.keys()[NetworkManager.local_role])
 	SoundFX.set_suspicion_tension(0.0)
 
 	hud.visible = true
 	hud.hide_end_screen()
-	SoundFX.score.enter("tailor" if training else ["sneak","sneak","depot","orbit"][run_stage])
-	if training:
+	SoundFX.score.enter("tailor" if training else ["sneak","sneak","depot","orbit","orbit"][run_stage])
+	if training or run_stage == 4:
 		hud.story.clear()
 	else:
 		hud.story.begin(run_stage,match_seed)
@@ -435,6 +504,12 @@ func _spawn() -> Vector3:
 
 func _restart_match() -> void:
 	if not NetworkManager.is_host_or_solo() or not playing or not match_ended:
+		return
+	if NetworkManager.bot_test:
+		if _last_victory:
+			_start_run()
+		else:
+			_continue_run()
 		return
 	if run_stage and not _last_victory and not NetworkManager.is_solo:
 		_continue_run()
@@ -456,10 +531,14 @@ func _retry_in_preparation(launch: Callable) -> bool:
 
 func _regroup() -> void:
 	if playing and match_ended and not NetworkManager.is_solo and multiplayer.is_server():
-		if run_stage and run_clears < 3:
+		if run_stage == 4:
+			_after_preparation = _launch.bind(1,4,0.)
+		elif run_stage and run_clears < 3:
 			_after_preparation = _launch.bind(maxi(run_clears,_level_floor),run_clears+1,run_time)
 		elif run_stage:
-			_after_preparation = _start_run
+			# A completed run has no checkpoint. Reopen route selection so
+			# the new stack can choose the unlocked laundry together.
+			_after_preparation = Callable()
 		else:
 			_after_preparation = _launch.bind(difficulty,0,0.)
 		NetworkManager.regroup()
@@ -478,9 +557,15 @@ func _return_to_lobby() -> void:
 
 
 func _stop_round(keep_checkpoint := false) -> void:
+	if NetworkManager.bot_test:
+		bots.stop()
+	mishaps.stop()
+	cover.reset()
 	journey.reset()
 	mission.reset(0,0)
 	training = false
+	parcel.reset()
+	SoundFX.private_world = false
 	SoundFX.reset_effects()
 	VfxManager.clear_transients()
 	hud.inspection.clear()
@@ -492,7 +577,9 @@ func _stop_round(keep_checkpoint := false) -> void:
 		_level_floor = 0
 		_orders.clear()
 		_after_preparation = Callable()
-		if run_stage:
+		if run_stage == 4 or NetworkManager.bot_test:
+			difficulty = _selected_level
+		elif run_stage:
 			difficulty = 3
 		run_stage = 0
 		run_clears = 0
@@ -515,6 +602,8 @@ func _on_hud_face_fix_clicked(glitch_kind: String) -> void:
 
 
 func _on_rig_bump_vibration(world_pos: Vector3) -> void:
+	if playing and not match_ended:
+		mishaps.jolt(clampf(rig.to_local(world_pos).x * 2.,-1.,1.))
 	if playing and not match_ended and NetworkManager.is_host_or_solo() and held_item_node != null and not rig.arms_tucked and _bump_recovery <= 0.:
 		_bump_recovery = .41
 		_sway = -.8 if _sway > 0. else .8
@@ -534,31 +623,53 @@ func _on_rig_footstep_vibration(world_pos: Vector3, loud: bool, yaw: float, _sid
 	mart.add_footprint(world_pos, yaw, Color(0.36, 1.0, 0.66), false, 4.5)
 
 
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey or event.keycode != KEY_SPACE:
+		return
+	# Route a dialogue press before Space can activate a focused result button.
+	# Keep that press out of held-key stance polling, even on the last line.
+	if event.pressed and not event.echo:
+		rig.dialogue_space_held = playing and not walking and not input_blocked and hud.story._active and hud.story.is_visible_in_tree()
+		if rig.dialogue_space_held:
+			hud.story.advance()
+	if rig.dialogue_space_held:
+		get_viewport().set_input_as_handled()
+		if not event.pressed:
+			rig.dialogue_space_held = false
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if walking:
 		if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_SPACE and NetworkManager.is_host_or_solo():
 			journey.walk.finish()
 		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
+		probe.release()
 	if event is InputEventKey and event.keycode == KEY_X and not event.pressed:
 		hud.inspection.clear(true)
-		return
-	if playing and not input_blocked and event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_T:
-		hud.story.advance()
 		return
 	if not playing or input_blocked or match_ended:
 		return
 	if (reviewing or _caught_left > 0.) and not (event is InputEventKey and event.keycode == KEY_M):
 		return
+	if event is InputEventKey and event.keycode == KEY_B and event.pressed and not event.echo:
+		mishaps.press()
+		return
 	if event is InputEventKey and team.key(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var role: int = NetworkManager.local_role
+		if NetworkManager.bot_test and role != NetworkManager.Role.ARMS and not mission.active and event.keycode == KEY_N:
+			bots.next_candidate()
+			return
 		if mission.active and event.keycode not in [KEY_1,KEY_2,KEY_3,KEY_TAB,KEY_M,KEY_K]:
 			mission.action(event.keycode)
 			return
 		match event.keycode:
 			KEY_X:
-				if role == NetworkManager.Role.HEAD and not rig.choosing:
+				if role == NetworkManager.Role.LEGS:
+					parcel.listen()
+				elif role == NetworkManager.Role.HEAD and not rig.choosing:
 					var item := _select_item(rig.get_grab_world_position())
 					if item:
 						hud.inspection.lift(item)
@@ -566,19 +677,23 @@ func _unhandled_input(event: InputEvent) -> void:
 				var desired: int = event.keycode - KEY_1
 				if desired != role and NetworkManager.can_view_role(desired):
 					hud.inspection.clear()
+					probe.cancel()
+					rig.cancel_glove()
 					NetworkManager.local_role = desired
 					rig.set_role_camera(desired)
+					parcel.change_seat()
 			KEY_TAB:
-				if NetworkManager.is_solo:
+				if NetworkManager.is_solo and not NetworkManager.bot_test:
 					NetworkManager.solo_strict_controls = not NetworkManager.solo_strict_controls
 					hud.show_speech("다리 시점에서만 이동" if NetworkManager.solo_strict_controls else "모든 시점에서 이동", 1.8)
 			KEY_R:
-				_team_input(-1)
+				if cover.active and role == NetworkManager.Role.HEAD:
+					cover.tip()
+				else:
+					_team_input(-1)
 
-			KEY_J, KEY_K, KEY_L:
-				if role == NetworkManager.Role.ARMS:
-					_team_input(Relay.KEYS.find(event.keycode))
-				elif role == NetworkManager.Role.HEAD and event.keycode == KEY_K:
+			KEY_K:
+				if role == NetworkManager.Role.HEAD:
 					rig.head_pitch = -0.05
 					rig.head_yaw_offset = 0.0
 			KEY_Q:
@@ -590,7 +705,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_F:
 				if role == NetworkManager.Role.HEAD:
 					rig.trigger_head_fix_face("mouth")
-				elif role == NetworkManager.Role.ARMS:
+				elif role == NetworkManager.Role.ARMS and item_on_belt:
 					rig.trigger_arms_grab_or_pay()
 				elif role == NetworkManager.Role.LEGS:
 					_team_input(-3)
@@ -600,17 +715,22 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_M:
 				var m: bool = SoundFX.toggle_mute()
 				hud.show_speech("사운드 OFF" if m else "사운드 ON", 1.5)
-	elif event is InputEventMouseButton and event.pressed and NetworkManager.local_role == NetworkManager.Role.ARMS:
-		if event.button_index == MOUSE_BUTTON_LEFT:
-			if mission.active:
-				mission.action(KEY_F)
+	elif NetworkManager.local_role == NetworkManager.Role.ARMS and event is InputEventMouse:
+		if held_item_node and not mission.active:
+			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and event.pressed:
+				if NetworkManager.bot_test and not rig.arms_tucked:
+					bots.go_checkout()
 			else:
-				rig.trigger_arms_grab_or_pay()
-		elif event.button_index == MOUSE_BUTTON_RIGHT:
+				rig.glove_input(event)
+		elif event is InputEventMouseButton and event.pressed:
 			if mission.active:
-				mission.action(KEY_G)
-			else:
-				rig.trigger_arms_place()
+				if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
+					mission.action(KEY_F if event.button_index == MOUSE_BUTTON_LEFT else KEY_G)
+			elif event.button_index == MOUSE_BUTTON_LEFT:
+				if item_on_belt:
+					rig.trigger_arms_grab_or_pay()
+				else:
+					probe.press()
 
 
 func _near_checkout() -> bool:
@@ -618,7 +738,7 @@ func _near_checkout() -> bool:
 
 
 # The preview, highlight, and actual pickup share one reach test. Prefer a product
-# on the centerline over a closer one at the edge of the peephole.
+# under the palms over a closer one just off the centerline.
 func _select_item(_grab_pos: Vector3) -> Node3D:
 	if held_item_node != null or item_on_belt or paid:
 		return null
@@ -648,6 +768,10 @@ func _select_item(_grab_pos: Vector3) -> Node3D:
 
 func _physics_process(delta: float) -> void:
 	if playing and not match_ended:
+		if NetworkManager.bot_test:
+			bots.tick(delta)
+		probe.tick(delta)
+		mishaps.tick(delta)
 		_update_carry(delta)
 
 
@@ -667,7 +791,7 @@ func _process(delta: float) -> void:
 		return
 	var fwd3: Vector3 = -rig.global_transform.basis.z
 	mart.update_sonar_player(rig.global_position, Vector2(fwd3.x, fwd3.z).normalized(), clampf(rig.height_offset / 0.5, -1.0, 1.0))
-	mart.set_guides(held_item_node != null, item_on_belt and not paid, paid)
+	mart.set_guides(held_item_node != null and not bots.inspecting_item(), item_on_belt and not paid, paid)
 	if match_ended:
 		return
 
@@ -699,14 +823,15 @@ func _process(delta: float) -> void:
 			_set_shelf("",0)
 		elif relay.stamps & Relay.LEGS and rig.height_stance != nearest_item.height_tier:
 			_set_shelf(relay.candidate,relay.stamps & Relay.HEAD)
-	mart.highlight(nearest_item if NetworkManager.local_role != NetworkManager.Role.LEGS else null)
-
-	if nearest_item != null and nearest_item.height_tier == rig.height_stance and held_item_node == null and not rig.arms_tucked:
-		rig.set_tactile_feedback(str(nearest_item.temp_key))
-		rig.set_scan_target(nearest_item.global_position, true)
-	else:
-		rig.set_tactile_feedback("none")
-		rig.set_scan_target(Vector3.ZERO, false)
+	match NetworkManager.local_role:
+		NetworkManager.Role.HEAD:
+			mart.highlight(nearest_item)
+		NetworkManager.Role.ARMS:
+			var focus := nearest_item if _within_glove_reach(nearest_item) else null
+			var clarity := rig.reach_for_item(focus,probe.progress(focus))
+			mart.highlight(focus,clarity)
+		NetworkManager.Role.LEGS:
+			mart.highlight(null)
 
 	var total_rate: float = 0.0
 	var watched_any: bool = false
@@ -717,6 +842,8 @@ func _process(delta: float) -> void:
 	var best_alert: float = -1.0
 
 	for npc in mart.staff_npcs:
+		if mishaps.card == mishaps.CROSSING:
+			npc.notice_crossing(rig.global_position,mishaps.origin)
 		var res: Dictionary = npc.evaluate_player(rig.global_position, face_weird, sus_hands, delta)
 		var rate: float = float(res["suspicion_rate"])
 		var looking: bool = bool(res["looking_at_player"])
@@ -747,6 +874,7 @@ func _process(delta: float) -> void:
 		else:
 			_watch_dir = -1 if rel > 0.0 else 1
 
+	cover.tick(delta,watcher)
 	if training or dev_freeze_suspicion or not departed:
 		total_rate = 0.0
 	if NetworkManager.is_host_or_solo():
@@ -810,25 +938,26 @@ func _process_field(delta: float) -> void:
 	hud.story.obstructed(input_blocked or lobby.chat_visible() or hud._speech_left > 0.)
 
 
+func _within_glove_reach(item: Node3D) -> bool:
+	return item != null and not input_blocked and not rig.arms_tucked and not rig.choosing \
+			and (not NetworkManager.bot_test or bots.can_pick(item))
+
+
 func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 	var role: int = NetworkManager.local_role
 	var near_checkout := _near_checkout()
 
+	var in_reach := _within_glove_reach(nearest_item) if role == 1 else nearest_item != null
+	var grip := probe.progress(nearest_item) if role == 1 else 0.
 	var tactile_scan := {"mode":"empty"}
-	if role == 1 and not (paid or rig.arms_tucked or item_on_belt):
-		var touched: Node3D = held_item_node if held_item_node != null else nearest_item
-		if touched != null:
-			if held_item_node == null and touched.height_tier != rig.height_stance:
-				tactile_scan.mode = "height_mismatch"
-			else:
-				tactile_scan = {"mode":"feel","temp_key":touched.temp_key,
-					"texture_key":touched.texture_key,"weight_key":touched.weight_key}
+	if role == 1 and in_reach and not rig.arms_tucked:
+		tactile_scan.mode = "grip" if grip > 0. else "ready"
 
 	var focus := Vector2(-1.,-1.)
-	if nearest_item != null and role != 2:
+	if in_reach and role != 2:
 		var camera := get_viewport().get_camera_3d()
 		if camera and not camera.is_position_behind(nearest_item.global_position):
-			var target: Vector3 = nearest_item.global_position + Vector3.UP*.16
+			var target: Vector3 = nearest_item.cloud_center() if role == 1 else nearest_item.global_position + Vector3.UP*.16
 			focus = camera.unproject_position(target) / get_viewport().get_visible_rect().size
 			if not Rect2(.085,.14,.83,.72).has_point(focus):
 				focus = Vector2(-1.,-1.)
@@ -842,7 +971,7 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 			for field in Relay.FEEL:
 				order[field] = target_spec[field]
 		2:
-			order.pattern_id = target_spec.pattern_id
+			order.echo_id = target_spec.echo_id
 	return {
 		"role": role,
 		"focus_uv": focus,
@@ -852,7 +981,8 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 		"sway": _sway,
 		"departed": departed,
 		"limit": Relay.SECONDS[difficulty],
-		"at_shelf": nearest_item != null,
+		"at_shelf": in_reach,
+		"inspecting_item": bots.inspecting_item(),
 		"shelf": team.state(nearest_item,role),
 		"footwork": ground.state() if role == 2 else {},
 		"shelf_slot": nearest_item.row_idx*4+nearest_item.column_idx if nearest_item != null else -1,
@@ -862,9 +992,8 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 		"face_clear": relay.face_clear(rig),
 		"solved": relay.solved,
 		"revision": relay.revision,
-		"entered": relay.entered if role == 1 else [],
+		"touch": grip,
 		"tuned": relay.tuned,
-		"puzzle": relay.private_clue(role) if belt_scanned and not paid and (role == 0 or relay.tuned) else [],
 		"stomp_cooldown": stomp_cooldown,
 		"echoes": _echoes if role == 2 else PackedVector2Array(),
 		"echo_origin": _echo_origin,
@@ -890,12 +1019,13 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 		"nearest_staff_dist": _nearest_staff_dist,
 		"watch_dir": _watch_dir,
 		"watch_alert": _watch_alert,
-		"tactile_mode": rig._tactile_mode if role == 1 and held_item_node == null else "none",
 	}
 
 
 func _sonar_direction() -> Vector2:
 	if not paid and not item_on_belt and held_item_node == null:
+		if NetworkManager.bot_test and not mission.active:
+			return bots.bearing()
 		return Vector2.ZERO
 	var goal: Vector3
 	if paid:
@@ -978,15 +1108,15 @@ func _signal_team(role: int) -> void:
 	if now-int(_last_ping.get(channel,-1300)) < 1200:
 		return
 	_last_ping[channel] = now
+	if NetworkManager.bot_test and mission.active:
+		bots.field.ping(role)
 	var calls := ["외형을 확인할게요","촉감을 확인할게요","구역으로 출발해요"]
 	if mission.active:
 		calls = mission.calls()
 	elif paid:
 		calls = ["초록 문으로 가요","결제 끝! 탈출해요","출구로 갑니다!"]
 	elif item_on_belt:
-		calls = ["번호를 불러 주세요","문양을 불러 주세요","진동을 읽을게요"]
-		if relay.solved:
-			calls = ["표정 확인 중!","직원에게 맡길게요","여기서 기다릴게요"]
+		calls = ["표정 확인 중!","직원에게 맡길게요","여기서 기다릴게요"]
 	elif held_item_node != null:
 		calls = ["주위를 살필게요","잠깐, 천천히!","꼭 잡아요!"]
 	elif _select_item(rig.get_grab_world_position()) != null:
@@ -1001,10 +1131,7 @@ func _signal_team(role: int) -> void:
 @rpc("authority","call_remote","reliable")
 func _receive_ping(id: int, role: int, message: String) -> void:
 	if _in_round(id):
-		if mission.active:
-			hud.ping(role,mission.localize_ping(message),message.contains("/"))
-		else:
-			hud.ping(role,message)
+		hud.ping(role,message,mission.active)
 		SoundFX.play_call(role)
 
 
@@ -1015,33 +1142,21 @@ func _on_grab_or_pay_requested(grab_pos: Vector3, stance: String) -> void:
 		if not belt_scanned:
 			_broadcast_speech("직원이 바코드를 읽고 있어요.")
 		elif not relay.tuned:
-			_broadcast_speech("다리가 계산대 앞에서 F로 진동을 먼저 읽어주세요.")
-		elif not relay.solved:
-			_broadcast_speech("먼저 몸통이 J / K / L로 문양 두 개를 입력하세요.")
+			_broadcast_speech("다리가 F로 계산대 벨트를 고정해 주세요.")
 		elif not relay.face_clear(rig):
 			_broadcast_speech("머리가 Q / E / F로 빨간 표정을 모두 고쳐야 해요.")
 		elif not _near_checkout():
 			_broadcast_speech("노란 계산대 앞으로 돌아오세요.")
-		elif belt_item_node != null and relay.ready(belt_item_node.item_id):
+		elif belt_item_node != null:
 			_begin_review(match_seed,relay.revision,elapsed_sec,suspicion)
 			if not NetworkManager.is_solo:
 				_begin_review.rpc(match_seed,relay.revision,elapsed_sec,suspicion)
 		return
-	if held_item_node != null:
-		_broadcast_speech("이미 들고 있어요. [우클릭/G]로 놓으세요.")
-		return
-	var pick_target := _select_item(grab_pos)
-	if pick_target == null:
-		_broadcast_speech("몸통 시점에서 흰 구름을 정면에 두고 가까이 가세요.")
-		return
-	var tier: String = pick_target.height_tier
-	if tier != stance:
-		_broadcast_speech("다리가 먼저 선반 높이를 맞춰야 해요.")
-		return
-	if not relay.ready(pick_target.item_id):
-		_broadcast_speech("같은 물건 앞에서 머리와 다리가 각각 R로 확인하세요.")
-		return
-	_move_item(pick_target, ItemAction.TAKE)
+	# Human shelf pickups come exclusively from the timed mouse grip.
+	if NetworkManager.bot_test and NetworkManager.local_role != NetworkManager.Role.ARMS:
+		var item := _select_item(grab_pos)
+		if item and item.height_tier == stance and relay.felt_id == item.item_id and relay.ready(item.item_id):
+			_move_item(item,ItemAction.TAKE)
 
 
 func _on_place_requested(_place_pos: Vector3, _stance: String) -> void:
@@ -1050,7 +1165,7 @@ func _on_place_requested(_place_pos: Vector3, _stance: String) -> void:
 	if not _near_checkout():
 		# Restore the shelf slot and clue height. Free drops could be lost inside walls.
 		_move_item(held_item_node, ItemAction.RETURN)
-	elif relay.ready(held_item_node.item_id):
+	else:
 		# The barcode starts a challenge for every product, even a decoy.
 		_move_item(held_item_node, ItemAction.BELT)
 
@@ -1077,9 +1192,13 @@ func _rpc_move_item(round_id: int, item_id: String, action: ItemAction, meter: f
 
 
 func _apply_item_action(item: Node3D, action: ItemAction) -> void:
+	parcel.change_item()
+	cover.cancel()
 	rig.brace = 0
 	_reset_balance()
 	if action == ItemAction.TAKE:
+		probe.reset()
+		relay.felt_id = item.item_id
 		rig.arm_reach = 1.0
 		held_item_node = item
 		item.pick_up()
@@ -1087,11 +1206,6 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 		rig.punch_fov(3.0)
 		var pos := item.global_position
 		VfxManager.spawn_comic_burst(self, pos + Vector3.UP * 0.25, Color(0.32, 0.96, 0.68), 14)
-		VfxManager.spawn_temp_puff(self, pos + Vector3.UP * 0.2, item.temp_key)
-		rig.flash_lens(Color(0.7, 0.92, 1.0) if item.temp_key == "cold" else Color(1.0, 0.75, 0.45), 0.22)
-		if item.weight_key == "heavy":
-			rig.trigger_shake(0.035)
-			rig.punch_fov(-1.5)
 		SoundFX.foley.play("grab")
 		if not training:
 			hud.story.cue("take")
@@ -1120,6 +1234,7 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 	if action == ItemAction.SPILL:
 		drops += 1
 		rig.impact(1.,signf(_sway))
+		rig.react_comic("splat")
 		rig.flash_lens(Color("#ff795a"),.2)
 		SoundFX.play_spill()
 		if not training:
@@ -1127,6 +1242,7 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 		hud.show_speech("상품을 원래 선반에 반납했어요." if training else "놓쳤어요!  의심 +10%  ·  상품이 선반으로 돌아갔어요.",3.2)
 		return
 	if action == ItemAction.RETURN:
+		bots.returned_item()
 		VfxManager.spawn_dust_puff(self, item.home_pos + Vector3.UP * 0.05, 8)
 		SoundFX.foley.play("return")
 		hud.show_speech("상품을 원래 선반에 반납했어요.", 1.8)
@@ -1137,8 +1253,9 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 func _begin_review(round_id: int, version: int, elapsed: float, meter: float) -> void:
 	if not _in_round(round_id) or reviewing or paid or version != relay.revision:
 		return
-	if not item_on_belt or belt_item_node == null or not belt_scanned or not relay.solved or not relay.tuned:
+	if not item_on_belt or belt_item_node == null or not belt_scanned or not relay.tuned:
 		return
+	relay.solved = true
 	reviewing = true
 	_review_left = Relay.REVIEW_SECONDS
 	elapsed_sec = elapsed
@@ -1261,7 +1378,7 @@ func _rpc_snapshot(round_id: int, meter: float, elapsed: float, patrols: Array, 
 func _finish_match(victory: bool) -> void:
 	if not playing or match_ended:
 		return
-	var solved := mission.step == 3 if mission.active else paid and relay.solved and relay.stamps == Relay.PAIR
+	var solved := mission.step == 3 if mission.active else paid and relay.solved
 	if victory and not solved:
 		return
 	if training:
@@ -1279,7 +1396,14 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 		return
 	finish_reason = reason
 	match_ended = true
+	parcel.reset()
+	SoundFX.private_world = false
+	if NetworkManager.bot_test:
+		bots.stop()
 	_last_victory = victory
+	mishaps.stop()
+	cover.reset()
+	rig.react_comic("win" if victory else "loss")
 	rig.active = false
 	elapsed_sec = p_elapsed
 	wrong_count = wrong
@@ -1289,19 +1413,21 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 		VfxManager.spawn_checkout_celebration(self, rig.global_position + Vector3.UP * 1.5)
 	# A checkpoint can replay this exact order. Don't hand out its SKU on defeat.
 	var tname: String = str(target_spec.get("name", "마왕 공물")) if victory else "미발견"
-	if run_stage:
+	if run_stage in [1,2,3]:
 		run_time += elapsed_sec
 		if victory:
 			run_clears = run_stage
 	# Record once per accepted round, even if the result UI is rebuilt.
 	var personal_best := false
-	if victory:
-		if mission.active:
+	if victory and not NetworkManager.bot_test:
+		if run_stage == 4:
+			personal_best = GameProfile.record_encore(elapsed_sec,NetworkManager.is_solo)
+		elif mission.active:
 			personal_best = GameProfile.record_field(run_stage,elapsed_sec,NetworkManager.is_solo,run_time if run_stage == 3 else 0.)
 		else:
-			personal_best = GameProfile.record(tname,elapsed_sec,NetworkManager.is_solo,wrong_count+relay.errors+drops)
+			personal_best = GameProfile.record(tname,elapsed_sec,NetworkManager.is_solo,wrong_count+drops)
 	round_finished.emit(victory, elapsed_sec, tname)
-	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, relay.errors, reason, difficulty,run_stage,run_time,drops,personal_best)
+	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, 0, reason, difficulty,run_stage,run_time,drops,personal_best)
 	SoundFX.score.enter("win" if victory else "loss")
 	if victory:
 		SoundFX.play_victory()
@@ -1341,21 +1467,21 @@ func _update_deadline() -> bool:
 
 # An action stamped while the player was looking at the previous shelf must
 # not silently transfer to a new item if the legs have moved in the meantime.
-func _team_input(glyph: int) -> void:
-	if not playing or match_ended or input_blocked or reviewing or _caught_left > 0. or (paid and glyph != -3):
+func _team_input(action: int) -> void:
+	if not playing or match_ended or input_blocked or reviewing or _caught_left > 0. or (paid and action != -3):
 		return
 	var role := NetworkManager.local_role
 	if not NetworkManager.can_control_role(role):
 		return
 	if mission.active:
-		if glyph == -3:
+		if action == -3:
 			mission.action(KEY_F)
 		return
-	if glyph == -2 and role == NetworkManager.Role.ARMS:
+	if action == -2 and role == NetworkManager.Role.ARMS and item_on_belt:
 		rig.trigger_arms_grab_or_pay()
 		return
 	var id := ""
-	if glyph == -1:
+	if action == -1:
 		if role == 1 or held_item_node != null or item_on_belt:
 			return
 		var candidate := _select_item(rig.get_grab_world_position())
@@ -1363,27 +1489,27 @@ func _team_input(glyph: int) -> void:
 			hud.show_speech("선반 앞으로 이동해 물건을 정면에 두세요.", 1.7)
 			return
 		id = candidate.item_id
-	elif glyph == -3:
+	elif action == -3:
 		if role != 2 or stomp_cooldown > 0.:
 			return
-	elif role != 1 or not belt_scanned or not relay.tuned or relay.solved:
+	else:
 		return
 	if NetworkManager.is_host_or_solo():
-		_resolve_input(role,id,glyph,relay.revision)
+		_resolve_input(role,id,action,relay.revision)
 	else:
-		_request_input.rpc_id(1,match_seed,role,id,glyph,relay.revision)
+		_request_input.rpc_id(1,match_seed,role,id,action,relay.revision)
 
 
 @rpc("any_peer","call_remote","reliable")
-func _request_input(round_id: int, role: int, id: String, glyph: int, version: int) -> void:
+func _request_input(round_id: int, role: int, id: String, action: int, version: int) -> void:
 	if _in_round(round_id) and NetworkManager.remote_owns_role(role):
-		_resolve_input(role,id,glyph,version)
+		_resolve_input(role,id,action,version)
 
 
-func _resolve_input(role: int, id: String, glyph: int, version: int) -> void:
+func _resolve_input(role: int, id: String, action: int, version: int) -> void:
 	if mission.active or not NetworkManager.is_host_or_solo() or reviewing or _caught_left > 0.:
 		return
-	if glyph == -3:
+	if action == -3:
 		if role != 2 or stomp_cooldown > 0. or version != relay.revision:
 			return
 		var tune := item_on_belt and belt_scanned and not paid and not relay.solved and not relay.tuned
@@ -1396,15 +1522,12 @@ func _resolve_input(role: int, id: String, glyph: int, version: int) -> void:
 			if bay >= 0:
 				team.sample(bay)
 		if not NetworkManager.is_solo:
-			for peer in NetworkManager.peer_roles:
-				if peer != 1:
-					var part := relay.private_clue(2) if tune and NetworkManager.peer_roles[peer] == 2 else []
-					_stomp_event.rpc_id(peer,match_seed,version,origin,tune,part)
-		_stomp_event(match_seed,version,origin,tune,[])
+			_stomp_event.rpc(match_seed,version,origin,tune)
+		_stomp_event(match_seed,version,origin,tune)
 		return
 	if paid:
 		return
-	if glyph == -1 and (role == 0 or role == 2) and version == relay.revision:
+	if action == -1 and (role == 0 or role == 2) and version == relay.revision:
 		var item := _select_item(rig.get_grab_world_position())
 		if item == null or item.item_id != id:
 			_broadcast_speech("물건이 바뀌었어요. 잠깐 멈추고 다시 확인하세요.")
@@ -1414,9 +1537,9 @@ func _resolve_input(role: int, id: String, glyph: int, version: int) -> void:
 			return
 		if role == 2 and not team.can_brace(item):
 			if not team.sampled_bay(item.bay_id):
-				_broadcast_speech("발판에서 F로 진동을 먼저 읽어요.")
+				_broadcast_speech("발을 고정하려면 F로 위치를 먼저 확인해요.")
 			else:
-				_broadcast_speech("진동 분석 중" if team._sample_lock > 0. else "칸 중앙에서 잠시 멈춰요.")
+				_broadcast_speech("칸 중앙에서 잠시 멈춰요.")
 			return
 		if role == 0:
 			var dir: Vector3 = item.global_position - rig.global_position
@@ -1430,34 +1553,17 @@ func _resolve_input(role: int, id: String, glyph: int, version: int) -> void:
 		_latched_pos = rig.global_position
 		_set_shelf(id,relay.stamps)
 		return
-	if role != 1 or not item_on_belt or not belt_scanned or version != relay.revision or relay.solved:
-		return
-	if not _near_checkout() or rig.arms_tucked:
-		_broadcast_speech("노란 계산대 앞에서 손을 꺼내세요.")
-		return
-	if not relay.enter(glyph):
-		return
-	if version != relay.revision:
-		suspicion = 0. if training else minf(100.,suspicion+15.)
-		_publish_clues()
-		if suspicion >= 100.:
-			_finish_match(false)
-		return
-	_relay_progress(match_seed,version,relay.entered,relay.solved)
-	if not NetworkManager.is_solo:
-		_relay_progress.rpc(match_seed,version,relay.entered,relay.solved)
 
 
 @rpc("authority","call_remote","reliable")
-func _stomp_event(round_id: int, version: int, origin: Vector3, tune: bool, slots: Array) -> void:
+func _stomp_event(round_id: int, version: int, origin: Vector3, tune: bool) -> void:
 	if not _in_round(round_id) or version != relay.revision:
 		return
 	stomp_cooldown = 3.
 	_echoes.clear()
 	if tune:
 		relay.tuned = true
-		if NetworkManager.local_role == 2 and not NetworkManager.is_host_or_solo():
-			relay.slots = slots
+		SoundFX.foley.play("locked")
 	rig.stomp()
 	await get_tree().create_timer(.15,false).timeout
 	if not _in_round(round_id) or version != relay.revision:
@@ -1468,7 +1574,7 @@ func _stomp_event(round_id: int, version: int, origin: Vector3, tune: bool, slot
 		if not npc.is_clerk and point.distance_to(_echo_origin) <= 8.:
 			_echoes.append(point)
 	mart.stomp(origin)
-	SoundFX.play_stomp(relay.slots if tune and NetworkManager.local_role == 2 else [])
+	SoundFX.play_stomp()
 
 
 func _set_shelf(id: String, marks: int) -> void:
@@ -1488,24 +1594,3 @@ func _shelf_state(round_id: int, id: String, marks: int) -> void:
 		rig.brace = 1 if rig.height_stance == "high" else (-1 if rig.height_stance == "low" else 0)
 	if marks:
 		SoundFX.play_stamp(marks)
-
-
-func _publish_clues() -> void:
-	if not NetworkManager.is_solo:
-		for peer in NetworkManager.peer_roles:
-			if peer != 1:
-				var part := relay.private_clue(0) if NetworkManager.peer_roles[peer] == 0 else []
-				_rpc_scan_complete.rpc_id(peer,match_seed,relay.revision,part,relay.errors)
-	_rpc_scan_complete(match_seed,relay.revision,[],relay.errors)
-
-
-@rpc("authority","call_remote","reliable")
-func _relay_progress(round_id: int, version: int, glyphs: Array, complete: bool) -> void:
-	if not _in_round(round_id) or version != relay.revision:
-		return
-	relay.entered = glyphs
-	relay.solved = complete
-	if not glyphs.is_empty():
-		SoundFX.foley.play("key",glyphs.back())
-	if complete:
-		SoundFX.play_stamp(5)

@@ -2,20 +2,25 @@ extends Node
 
 signal triggered(event: String, started: bool)
 
-## Short dry one-shots. Only public actions select the sound, never an item's
-## identity, weight, hidden order or pending scanner decision.
+## Dry one-shots. Local glove sounds describe the touched surface, never
+## whether it matches the order or the pending scanner decision.
 const RATE := 24000
 const VARIANTS := {
 	"coat":1,"climb":3,"down":1,"buckle":1,"ready":2,
 	"inspect":1,"rustle":1,"zoom":2,"restore":1,"pin":3,"vote":3,
 	"grab":1,"return":1,"belt":1,"reject":1,"approve":1,
 	"key":3,"locked":1,"repair":3,"step":2,
+	"touch":2,"rub":2,"weigh":2,
 }
 const INTERVAL_MS := {
 	"coat":120,"step":105,"rustle":210,"zoom":74,"inspect":100,"restore":100,
 	"locked":190,"approve":500,"reject":500,"buckle":300,
 }
 const EXACT := ["ready","climb","buckle","key","approve","reject","pin","vote"]
+const WORLD_SOUNDS := [
+	"inspect","rustle","restore","grab","return","belt","reject","approve",
+	"repair","step","touch","rub","weigh",
+]
 var _gain := 1.
 var _enabled := DisplayServer.get_name() != "headless"
 var _players: Array[AudioStreamPlayer] = []
@@ -63,7 +68,7 @@ func clear() -> void:
 
 
 func play(event: String, variant := 0) -> bool:
-	if not VARIANTS.has(event):
+	if not VARIANTS.has(event) or (event in WORLD_SOUNDS and not SoundFX.hears_world()):
 		return false
 	var now := Time.get_ticks_msec()
 	if not _enabled or _gain <= 0. or now < int(_due.get(event,0)):
@@ -164,6 +169,24 @@ func _clip(event: String, v: int) -> AudioStreamWAV:
 				var note: float = [523.25,659.25,783.99,1046.5][i]
 				_ring(.073*i,.33,note,note,.166)
 				_ring(.073*i,.162,note*2.01,note*2.,.042)
+		"touch":
+			_brush(0.,.14,3600. if v==0 else 920.,.07,.02)
+			_ring(.01,.115,1220. if v==0 else 360.,990. if v==0 else 215.,.062)
+		"rub":
+			if v==1:
+				_brush(0.,.27,1650.,.12,.07)
+				_ring(.014,.19,396.,684.,.046,.046)
+			else:
+				for i in 2:
+					_snap(.122*i,.61,.105)
+					_thud(.122*i,1.4,.084)
+		"weigh":
+			if v==1:
+				_thud(0.,.87,.19)
+				_thud(.085,.62,.135)
+			else:
+				_brush(0.,.13,2600.,.065)
+				_ring(0.,.118,450.,729.,.074)
 		"key":
 			_snap(0.,.91,.149)
 			_thud(.007,1.85,.083)

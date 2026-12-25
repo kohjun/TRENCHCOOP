@@ -1,8 +1,6 @@
 shader_type canvas_item;
 
-// Trenchcoat placket peephole for TORSO [2] (and, opened wide + darkened, the coat hem for LEGS [3]).
-// A soft rounded gap between two buttons with stitched edges, fold shading and a breathing sway.
-// `frost` / `heat` paint the rim when the hands sense a cold / warm item.
+// The boot view uses only the stitched hem. The torso lining is drawn in the 3D lens.
 
 uniform sampler2D fabric_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform vec4 tint_color : source_color = vec4(0.62, 0.50, 0.40, 1.0);

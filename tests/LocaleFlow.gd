@@ -76,10 +76,20 @@ func click(caption: String) -> void:
 	check(false,"missing button "+caption)
 
 
+func check_title_language(code: String) -> void:
+	check(GameProfile.language == code,"active language " + code)
+	for id in GameProfile.LANGUAGES:
+		var button: Button = lobby._title.find_child("TitleLanguage" + id.capitalize(),true,false)
+		check(button != null and button.button_pressed == (id == code),"title selects " + code)
+		check(button.text == ("English" if id == "en" else "한국어"),"native language name")
+		check(button.is_visible_in_tree() == lobby._title.is_visible_in_tree(),"language choices stay with title")
+
+
 func run() -> void:
 	await settle()
 	if OS.get_cmdline_user_args().has("--restore"):
 		check(GameProfile.language == "ko" and tr("설정") == "설정","Korean after restart")
+		check_title_language("ko")
 		check(VoiceChat.mode == 1,"listen mode after restart")
 		await click("설정")
 		await screen("restored")
@@ -99,6 +109,15 @@ func run() -> void:
 	for key in GameProfile.English.MESSAGES:
 		check(tr(key) == GameProfile.English.MESSAGES[key],"catalog lookup for "+key)
 	await screen("title")
+	check_title_language("en")
+	await click("TitleLanguageKo")
+	await screen("title_ko")
+	check_title_language("ko")
+	check(lobby._page.is_empty() and lobby._title.visible and not lobby._sheet.visible,"language stays on title")
+	check(lobby._title.find_child("menu_settings",true,false).tooltip_text=="설정","title shortcuts translated")
+	check(GameProfile.setting("language","")=="ko" and not GameProfile.save_error,"title selection saved")
+	await click("TitleLanguageEn")
+	check_title_language("en")
 	await click("Settings")
 	await screen("settings")
 	for id in GAINS:
@@ -116,6 +135,7 @@ func run() -> void:
 	check(input.item_count > 0 and input.selected >= 0,"input devices")
 	await click("LanguageKo")
 	await screen("korean")
+	check_title_language("ko")
 	check(tr("설정") == "설정","switch to Korean")
 	await click("LanguageEn")
 	await click("Back")
@@ -150,6 +170,21 @@ func run() -> void:
 	await click("Settings")
 	await click("LanguageKo")
 	await screen("pause_ko")
+	check_title_language("ko")
 	check(tr("주문") == "주문" and not GameProfile.save_error,"Korean saved")
+	# A pinned clue must switch in place without re-sending a team signal.
+	lobby._close()
+	main._rpc_begin_match(3721,0,2,0.,3721)
+	main.rig.position = main.mission.target() + Vector3.UP*.1
+	await settle()
+	main._receive_ping(main.match_seed,2,"pressure/1")
+	check(main.hud._message.text == "압력  2" and is_inf(main.hud._ping_left),"pinned Korean clue")
+	lobby._pause()
+	await settle()
+	await click("설정")
+	await click("LanguageEn")
+	check(main.hud._message.text == "Pressure  2" and is_inf(main.hud._ping_left),"live English clue")
+	await click("LanguageKo")
+	check(main.hud._message.text == "압력  2" and is_inf(main.hud._ping_left),"live Korean clue")
 	print("PASS LocaleFlow")
 	get_tree().quit()

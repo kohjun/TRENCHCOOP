@@ -44,7 +44,7 @@ foreach ($name in 'prep_set','disguise','rig_studio','cast_studio') {
 
 - [Blender 커뮤니티의 얼굴 리토폴로지 사례](https://www.reddit.com/r/blender/comments/1xe74i1/retopologizing_is_hard/)와 [Blender의 리메시 설명](https://docs.blender.org/manual/en/3.0/modeling/meshes/retopology.html)을 참고했다. face_mesh.py는 재구성한 고밀도 표면에 각 눈 주변의 고리 8개와 사각형 위주의 망을 투영한다. 얼굴 하나마다 원본 제어망 3,072면, 세분화 후 12,160면이다. 얼굴 앞쪽은 UV가 끊어지지 않는다.
 - [Polycount의 카툰 재질 토론](https://polycount.com/discussion/150578/hand-painted-pbr)과 [Blender glTF 안내](https://docs.blender.org/manual/en/latest/addons/scene_gltf2.html)를 참고했다. surface_pbr.py로 직물·가죽·피부·렌즈·금속·에나멜 6종의 노멀과 거칠기·금속성 맵을 만들었다. 거칠기는 G, 금속성은 B에 담는다. 얼굴과 눈에 각각 별도 색상 맵을 쓴다. 총 18개 맵이 원본에 내장된다. Godot의 alien_finish 셰이더는 같은 맵을 고정 조명의 카툰 표현에 쓴다.
-- [팔이 접힐 때 생기는 변형 사례](https://blender.stackexchange.com/questions/336017/weird-bone-bending)를 참고해 팔, 손, 무릎, 허리와 장신구의 가중치를 구분했다. 편집용 TrioRig.blend는 본 61개로 구성된다. 타임라인의 1·21·42·55·67·97에서 기본 자세, 손 흔들기, 웅크리기, 점프, 착지와 복귀를 볼 수 있다. check_rig.py로 저장 후 스킨 가중치와 발판 접촉을 검사한다. 게임은 합체하거나 분리하고 옷을 바꿀 수 있도록 18개 피벗으로 내보낸 별도 GLB를 쓴다.
+- [팔이 접힐 때 생기는 변형 사례](https://blender.stackexchange.com/questions/336017/weird-bone-bending)를 참고해 팔, 손, 무릎, 허리와 장신구의 가중치를 구분했다. 편집용 TrioRig.blend는 본 61개로 구성된다. 타임라인의 1·21·42·55·67·97에서 기본 자세, 손 흔들기, 웅크리기, 점프, 착지와 복귀를 볼 수 있다. check_rig.py로 저장 후 스킨 가중치와 발판 접촉을 검사한다. 게임용 GLB는 피벗 26개를 쓴다. 모아와 두리에게는 좌우 어깨와 팔꿈치 피벗이 있어 준비실에서 다음 탑승자가 올라올 때만 양팔로 신발을 받치고, 내려가면 다시 팔을 내린다.
 - 매장용 Disguise.blend에는 잠긴 앞섶, 코트 틈, 다섯 손가락 장갑, 양말, 모자와 콧수염이 있다. 분장실과 매장 거울은 이 외관을 사용한다. 카메라별 전용 손과 신발은 별도 모델이다.
 
 코트 속에서는 두리의 어깨에 모아가, 모아의 어깨에 누리가 올라선다. tower.py의 ScoutBody, PickerBody, CaptainBody는 각자 발바닥에 원점이 있다. 어깨 높이는 두리 발바닥에서 0.71m, 모아 발바닥에서 0.79m다. 상체가 기울어도 위쪽 캐릭터가 함께 기울도록 자식으로 연결한다. 코트 속 보기에서는 Overcoat, Carry, Wave, Fedora만 감춘다.

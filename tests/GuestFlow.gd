@@ -80,7 +80,7 @@ func run() -> void:
 	check(NetworkManager.local_role == {"host": NetworkManager.Role.LEGS, "peer": NetworkManager.Role.ARMS, "guest": NetworkManager.Role.HEAD}[seat], "confirmed role")
 	check(main.hud.story._box.visible, "each seat sees the opening")
 	if seat == "guest":
-		press(KEY_T)
+		press(KEY_SPACE)
 		await shot("story")
 		check(main.hud.story._index == 1, "guest advances own dialogue")
 		press(KEY_ENTER)
@@ -157,42 +157,49 @@ func _assemble_team() -> void:
 	check(not main.playing and not rig.active and lobby._page == "prep", "preparation before play")
 	if seat == "guest":
 		await shot("prep")
-		await click("자리 잡기")
-		while NetworkManager.stack_ids.is_empty():
+		await tap_button(lobby._prep.find_child("Role2",true,false))
+		while NetworkManager.role_plan[0] == 0:
 			await wait(.05)
-		check(NetworkManager.stack_ids == [multiplayer.get_unique_id()], "claim legs")
+		check(NetworkManager.role_plan == [multiplayer.get_unique_id(),0,0], "claim legs")
 		await wait(.7)
-		check(NetworkManager.local_role == -1, "first seat is provisional")
+		check(NetworkManager.local_role == -1 and NetworkManager.stack_ids.is_empty(), "first seat is provisional")
 		await shot("legs")
 		press(KEY_ENTER)
 		check(lobby._entry.has_focus(), "chat focus during preparation")
 		lobby._entry.text = "마지막에 올라갈게!"
 		press(KEY_ENTER)
 		check(not lobby._entry.has_focus(),"chat releases focus")
-		await click("내려오기")
-		while NetworkManager.stack_ids.size() != 2:
+		await tap_button(lobby._prep.find_child("Role2",true,false))
+		while NetworkManager.role_plan[1] == 0:
 			await wait(.05)
-		check(not NetworkManager.stack_ids.has(multiplayer.get_unique_id()), "leaving frees the seat")
+		check(not NetworkManager.role_plan.has(multiplayer.get_unique_id()), "leaving frees the seat")
 		check(NetworkManager.coat_style == 2, "shared coat")
 		await shot("climb")
-		await click("올라가기")
+		await tap_button(lobby._prep.find_child("Role0",true,false))
+		while NetworkManager.role_votes.size() != 2:
+			await wait(.05)
+		check(NetworkManager.stack_ids.is_empty() and not NetworkManager.buckled, "guest must agree too")
+		await tap_button(lobby._prep.find_child("RoleConfirm",true,false))
 		while NetworkManager.stack_ids.size() != 3:
 			await wait(.05)
 		check(not main.playing and not NetworkManager.buckled, "no auto-entry")
-		await wait(.7)
-		check(NetworkManager.stack_ids.back() == multiplayer.get_unique_id(), "reclimbed as Head")
+		await wait(1.35)
+		check(NetworkManager.stack_ids.back() == multiplayer.get_unique_id(), "reselected Head")
 		await shot("head_seat")
 		await click("코트 조이기")
 		while not NetworkManager.buckled:
 			await wait(.05)
 		await shot("buckled")
 	elif seat == "host":
-		while NetworkManager.stack_ids.is_empty():
+		while NetworkManager.role_plan[0] == 0:
 			await wait(.05)
-		while not NetworkManager.stack_ids.is_empty():
+		while NetworkManager.role_plan[0] != 0:
 			await wait(.05)
 		NetworkManager.choose_coat(2)
-		NetworkManager.climb()
+		NetworkManager.choose_role(NetworkManager.Role.LEGS)
+		while NetworkManager.role_plan.has(0):
+			await wait(.05)
+		NetworkManager.confirm_roles()
 		while not NetworkManager.buckled:
 			await wait(.05)
 		while not FileAccess.file_exists(folder.path_join("buckled.png")):
@@ -202,8 +209,11 @@ func _assemble_team() -> void:
 		check(main.walking and not main.playing,"host takes direct route")
 		press(KEY_SPACE)
 	else:
-		while NetworkManager.stack_ids != [1]:
+		while NetworkManager.role_plan[0] != 1:
 			await wait(.05)
-		NetworkManager.climb()
+		NetworkManager.choose_role(NetworkManager.Role.ARMS)
+		while NetworkManager.role_plan.has(0):
+			await wait(.05)
+		NetworkManager.confirm_roles()
 	while not heard_assignment:
 		await wait(.05)

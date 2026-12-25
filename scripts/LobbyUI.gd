@@ -10,12 +10,14 @@ const Dialogue = preload("res://scripts/StoryDialogue.gd")
 const DEMO_POS := Vector2(948, 380)
 const CATALOG = preload("res://scripts/GroceryCatalog.gd").ITEMS
 const Relay = preload("res://scripts/CrewRelay.gd")
+const Internet = preload("res://scripts/InternetInvite.gd")
 
 @onready var main = get_parent()
 var _scene: Control
 var _stage: Control
 var _title: Control
 var _sheet: CenterContainer
+var _book_page := 0
 var _tint: ColorRect
 var _notice: Label
 var _chat
@@ -26,6 +28,7 @@ var _trio: Trio
 var _swatches: Array[Button] = []
 var _coat_view: Button
 var _icon_names := {}
+var _title_languages := {}
 var _status: Label
 var _name_field: LineEdit
 var _address: LineEdit
@@ -81,6 +84,8 @@ func _ready() -> void:
 	NetworkManager.peers_changed.connect(_refresh_room)
 	NetworkManager.status_changed.connect(_status_changed)
 	NetworkManager.rooms_changed.connect(_render_rooms)
+	NetworkManager.invitation_changed.connect(_refresh_invite)
+	NetworkManager.steam_requested.connect(_steam_invite)
 	VoiceChat.status_changed.connect(_refresh_voice_status)
 
 
@@ -119,6 +124,12 @@ func _build_title() -> void:
 	_shortcut(shortcuts,"설정","menu_settings",_settings)
 	_shortcut(shortcuts,"게임 종료","menu_power",SoundFX.quit_game)
 	_build_wardrobe()
+	var languages := PanelContainer.new()
+	languages.name = "TitleLanguages"
+	languages.position = Vector2(1130,28)
+	languages.add_theme_stylebox_override("panel",UI.box(UI.INK,24,0,4,3))
+	_title.add_child(languages)
+	_language_buttons(languages,true)
 	_notice = UI.label(_stage, "", 20, UI.PAPER, true)
 	_notice.add_theme_color_override("font_outline_color",UI.INK)
 	_notice.add_theme_constant_override("outline_size",7)
@@ -164,6 +175,8 @@ func _describe(button: Button, key: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED:
+		for code in _title_languages:
+			_title_languages[code].set_pressed_no_signal(code == GameProfile.language)
 		for button in _icon_names:
 			button.tooltip_text = tr(_icon_names[button])
 			button.accessibility_name = button.tooltip_text
@@ -324,6 +337,13 @@ func _input(event: InputEvent) -> void:
 		return
 	if _chat.editing:
 		return
+	if _page == "guide" and not main.mission.active and event.keycode in [KEY_1,KEY_2,KEY_3,KEY_4,KEY_LEFT,KEY_RIGHT]:
+		get_viewport().set_input_as_handled()
+		var target: int = event.keycode - KEY_1
+		if event.keycode in [KEY_LEFT,KEY_RIGHT]:
+			target = posmod(_book_page + (1 if event.keycode == KEY_RIGHT else -1),4)
+		_guide(target)
+		return
 	if event.keycode == KEY_ESCAPE:
 		get_viewport().set_input_as_handled()
 		if _page == "prep":
@@ -332,6 +352,10 @@ func _input(event: InputEvent) -> void:
 			main._return_to_lobby()
 		elif _page == "connecting":
 			_cancel_join()
+		elif _page == "stickers":
+			_records()
+		elif _page == "internet":
+			_room()
 		elif _page == "room" and is_instance_valid(_entry) and _entry.has_focus():
 			_entry.release_focus()
 		elif _page == "room":
@@ -352,7 +376,9 @@ func _input(event: InputEvent) -> void:
 
 
 func _back() -> void:
-	if main.playing and _page != "pause":
+	if _page == "bots":
+		_solo()
+	elif main.playing and _page != "pause":
 		_pause()
 	else:
 		_close()
@@ -375,6 +401,9 @@ func _panel(page: String, title: String, width: float, icon: String) -> VBoxCont
 	card.add_theme_stylebox_override("panel", UI.box(UI.PAPER,27,4,26,8))
 	_sheet.add_child(card)
 	var list := UI.column(card,15)
+	if page == "guide":
+		card.add_theme_stylebox_override("panel",UI.box(UI.INK,23,3,18,7))
+		return list
 	var heading := UI.row(list)
 	UI.image(heading,icon,44)
 	UI.label(heading,title,36).size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -390,12 +419,57 @@ func _solo() -> void:
 	if GameProfile.setting("training_done",false):
 		training.icon = VisualAssets.get_texture("res://assets/icons/check_done.svg")
 		training.tooltip_text = tr("합동 연습 완료")
+	UI.btn(list,"AI 동료와 테스트",show_bot_test,UI.YELLOW,58,22,"judge_wait").name = "BotTestButton"
+	if GameProfile.encore_unlocked():
+		UI.btn(list,"달빛 세탁소",NetworkManager.start_solo.bind(0,false,true),UI.MINT,48,22,"mishap_7").name = "EncoreButton"
 	_levels = UI.column(list,8)
 	_render_levels()
 	for i in 3:
-		var title: String = ["1    머리     외형 확인", "2    몸통     만져 보고 집기", "3    다리     걷고 발 고정"][i]
+		var title: String = ["1    머리     외형 확인", "2    몸통     집어서 만져 보기", "3    다리     걷고 소리 듣기"][i]
 		UI.btn(list,title,NetworkManager.start_solo.bind(i),UI.COLORS[i],66,25,UI.PORTRAITS[i])
 	UI.btn(list,"돌아가기",_back)
+
+
+func show_bot_test() -> void:
+	if main.playing or main.walking or not NetworkManager.is_solo:
+		return
+	var list := _panel("bots","AI 동료와 테스트",912,"judge_wait")
+	UI.label(list,"맡을 역할을 골라 시작하세요. 나머지 두 역할은 AI가 맡아요.",23)
+	var cards := UI.row(list,18)
+	var hints := [
+		[["X","포장 살피기"],["R","상품 확인"],["Q E F","변장 고치기"]],
+		[["좌클릭 꾹","집기"],["G","내려놓기"],["휠 클릭","계산대로"]],
+		[["W S","앞뒤 이동"],["A D","회전하기"],["F","위치 파악"],["X","주문 소리 듣기"]]
+	]
+	for role in 3:
+		var button := UI.btn(cards,"",NetworkManager.start_bot_test.bind(role),UI.COLORS[role],302)
+		button.name = "BotRole%d" % role
+		button.accessibility_name = tr(NetworkManager.ROLE_SHORT[role])
+		_menu_style(button,UI.COLORS[role],24)
+		var content := UI.column(button,6)
+		content.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		content.alignment = BoxContainer.ALIGNMENT_CENTER
+		UI.image(content,UI.PORTRAITS[role],100)
+		UI.label(content,NetworkManager.ROLE_SHORT[role],31,UI.INK,true)
+		var controls := UI.column(content,5)
+		controls.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		for hint in hints[role]:
+			var row := UI.row(controls,10)
+			var key := PanelContainer.new()
+			key.add_theme_stylebox_override("panel",UI.box(UI.INK,10,0,3))
+			key.custom_minimum_size.x = 67
+			row.add_child(key)
+			UI.label(key,hint[0],18,UI.PAPER,true)
+			UI.label(row,hint[1],19)
+			button.accessibility_description += "%s  %s  " % [tr(hint[0]),tr(hint[1])]
+		# Keep the whole card clickable, including its keycaps and portrait.
+		for child in button.find_children("*","Control",true,false):
+			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var footer := UI.row(list,16)
+	UI.label(footer,"지구마트에서 시작해요. 테스트 기록은 저장되지 않아요.",19,UI.SOFT).size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var back := UI.btn(footer,"돌아가기",_back)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_END
+	back.custom_minimum_size.x = 145
 
 
 func _render_levels() -> void:
@@ -424,123 +498,62 @@ func _choose_level(level: int) -> void:
 		NetworkManager.set_difficulty(level)
 
 
-func _field_guide() -> void:
-	var cold: bool = main.mission.cold
-	var list := _panel("guide","극저온 운송" if cold else "궤도 도킹",844,"mission_item")
-	var route := "인양기 → 조절기 → 냉동고   ·   노란 발판에 올라가세요." if cold else "안테나 두 곳 → 접안 관제소   ·   바깥쪽 다리를 건너세요."
-	UI.label(list,route,21,UI.PURPLE)
-	var roles := [2,1,0] if cold else [1,0,2]
-	var instructions := [
-		"머리에게 높이를 들어요. C 아래, 기본 가운데, Space 위. F로 멈춰요.\n압력 수치를 Z로 몸통에게 전하세요. 분출구에서는 C로 숙여요.",
-		"다리가 알려준 압력까지 J·L로 돌리고 F로 잠가요.\nZ로 머리에게 배관 번호를 전해요. G로 화물을 식히고 냉기를 막아요.",
-		"Z로 다리에게 높이를 전해요. 압력이 잠기면 몸통에게 번호를 들어요.\nQ·E로 배관을 골라 R로 가동해요. 압축기가 열리면 알려 주세요."
-	] if cold else [
-		"머리가 알려준 별을 J·L로 찾아 F로 조준해요.\n다리 위에서 분사 직전에 G를 누르면 3초간 보호막이 생겨요.",
-		"Z로 몸통에게 별을 전해요. 조준이 끝나면 계기판을 보세요.\n불빛이 초록 구간을 지날 때 R로 신호를 잡아요.",
-		"머리가 신호를 잡으면 반대로 도는 불빛이 초록 구간에 올 때 F로 추진해요.\n다리에서는 C로 자석화를 켜면 분사에도 밀리지 않아요."
-	]
-	for i in 3:
-		var line := UI.row(list,16)
-		UI.image(line,UI.ROLES[roles[i]],56)
-		UI.label(line,instructions[i],19,UI.INK)
-	UI.label(list,"W·S 전후 이동    A·D 회전    Q·E 옆걸음    Shift 가속",19,UI.PURPLE)
-	UI.label(list,"혼자라면 1 머리, 2 몸통, 3 다리로 바꿔요. 팀에서는 Z로 단서를 전해요.",18,UI.SOFT)
-	UI.btn(list,"확인",_close,UI.YELLOW)
-
-
-func _guide(page := 0) -> void:
-	if main.mission.active:
-		_field_guide()
-		return
-	var list := _panel("guide","작전 수첩",824,"mission_item")
-	var tabs := UI.row(list)
-	for i in 4:
-		UI.btn(tabs,["1   상품 찾기","2   계산과 탈출","3   기호","4   협동"][i],_guide.bind(i),UI.MINT if i == page else UI.PAPER,46,21)
-	if page == 2:
-		_legend(list)
-		UI.btn(list,"확인",_close,UI.YELLOW)
-		return
-	var checkout := page == 1
-	var data: Array
-	if page == 3:
-		UI.label(list,"두 발판에 상품이 24개 있어요. 세 단서가 모두 맞는 물건을 찾아요." if main.training else "72개 상품 중 단서가 모두 맞는 건 단 하나예요. 서로 다른 단서를 합쳐 보세요.",19,UI.PURPLE)
-		data = [
-			["다리   /   균형 잡기","카트가 지나갈 때는 멈춰요. 미끄러지면 W를 놓고 Q·E로 쏠림을 바로잡아요.\n진동판 중앙에 서서 F로 진동을 읽고 주문의 리듬과 비교해요."],
-			["머리   /   길 안내","머리만 앞을 볼 수 있어요. 다음 회전과 장애물을 한발 먼저 알려 주세요.\nZ로 상품을 짚고, 길게 눌러 A·D 또는 ←·→로 의견을 고른 뒤 Z를 놓아요."],
-			["몸통   /   촉감 공유","후보 · 재확인 · 제외 중 하나를 골라요. 선택은 언제든 바꿀 수 있어요.\n동료들과 의견이 갈리면 어느 단서가 다른지 이야기해 보세요."]
-		]
-		UI.label(list,"Enter로 채팅, Esc로 입력 종료. 음성 채팅을 켜고 V를 누르며 말해요.",19)
-	elif not checkout:
-		UI.label(list,"Z로 짧은 신호를 보내세요. 각자 가진 단서는 Enter 채팅이나 목소리로 알려 주세요.",18,UI.PURPLE)
-		data = [
-			["다리   /   발을 굴려 길 찾기", "W·S 전후 이동   A·D 회전   Q·E 옆걸음   Shift 가속   F 진동 탐색\nC 아래칸 · 기본 중간칸 · Space 위칸. 진동판에서 멈추고 F로 읽은 뒤 R로 고정해요."],
-			["머리   /   포장 살펴보기", "X를 누른 채 왼쪽 드래그로 돌려요. 앞의 로고, 옆의 추가 재료, 뒤의 LOT 번호를 대조해요.\n휠로 확대하고 우클릭으로 정면을 봐요. X를 놓고 R로 확인해요. Q·E·F는 변장 수리예요."],
-			["몸통   /   온도 · 질감 · 무게", "코트 틈으로 보이는 구름을 만져 봐요. 도장 두 개가 찍히면 F로 집어요.\nShift로 손을 숨기고 G로 반납해요. 반납하거나 다른 상품을 확인하면 도장이 사라져요."]
-		]
-		UI.label(list,"몸통이 손을 뻗으면 머리와 다리는 같은 상품에 R로 도장을 찍어요.",20)
-	else:
-		UI.label(list,"급회전과 충돌에 주의! 몸통은 Shift로 꼭 잡고, 계산대에서는 손을 꺼내 G로 놓아요.",18,UI.PURPLE)
-		data = [
-			["머리   /   표정 복구", "직원이 바코드를 읽으면 문양 세 개가 보여요.\nQ 콧수염 · E 눈 · F 입으로 빨간 표정을 전부 고쳐요."],
-			["다리와 머리   /   암호 교환", "다리가 계산대 앞에서 F로 진동을 읽고 두 번호를 머리에게 알려줘요.\n3 · 1이면 머리는 세 번째, 첫 번째 문양 순으로 몸통에게 말해요."],
-			["몸통   /   최종 제출", "J 별 · K 달 · L 해 중 들은 문양 두 개를 순서대로 누르고 F로 맡겨요.\n암호 실수는 의심 +15%예요. 상품은 로봇이 판정을 발표할 때까지 기다려요."]
-		]
-		var route := "승인되면 자동 결제 후 초록 출구로! 반려되면 의심 +18%, 선반에서 다시 골라요."
-		if main.training:
-			data[2][1] = "듣고 J 별 · K 달 · L 해 중 두 개를 누른 뒤 F로 맡겨요.\n틀려도 의심은 오르지 않아요. 다리가 F로 새 번호를 읽어요."
-			route = "승인 후 초록 문으로 가면 1단계로 출발해요. 반려되면 다시 골라요."
-		UI.label(list,route,19)
-	var role_order := [0,2,1] if checkout else [2,0,1]
-	for i in 3:
-		var line := UI.row(list,16)
-		UI.image(line,UI.ROLES[role_order[i]],54)
-		var col := UI.column(line,4)
-		UI.label(col,data[i][0],23)
-		UI.label(col,data[i][1],18,UI.SOFT)
-	UI.label(list,"혼자 연습할 땐 1 · 2 · 3으로 역할을 바꿔 도장을 모두 찍어요. Tab으로 다리 전용 이동을 켜고 꺼요.",17,UI.SOFT)
-	UI.btn(list,"확인",_close,UI.YELLOW)
-
-
-func _legend(list: Control) -> void:
-	UI.label(list,"왼쪽은 주문이에요. 선반 앞에서 같은 그림을 찾아보세요.",21,UI.PURPLE,true)
-	var top := UI.row(list,17)
-	UI.image(top,"role_head",54)
-	preload("res://scripts/PackInspection.gd").draw_list(top,[56])
-	UI.label(top,"로고는 앞면, 추가 재료는 옆면, LOT 번호는 뒷면에서 찾아요.\nX를 누른 채 드래그하면 손에서 상품을 돌릴 수 있어요.",19)
-	var hands := UI.row(list,17)
-	UI.image(hands,"role_torso",54)
-	var pairs := UI.column(hands,4)
-	for pair in [[["cold","차가움"],["smooth","매끈함"],["light","가벼움"]],
-				 [["warm","따뜻함"],["stiff","빳빳함"],["heavy","묵직함"]]]:
-		var row := UI.row(pairs,6)
-		for clue in pair:
-			UI.image(row,"feel_"+clue[0],39)
-			UI.label(row,clue[1],18).custom_minimum_size.x = 93
-	var match_row := UI.column(hands,6)
-	UI.label(match_row,"주문   ↔   촉감",19,UI.PURPLE,true)
-	var feet := UI.row(list,17)
-	UI.image(feet,"role_legs",54)
-	for i in 3:
-		UI.image(feet,"height_"+["low","mid","high"][i],43)
-		UI.label(feet,["C","기본","Space"][i],19)
-	UI.label(feet,"선반 높이와 진동 리듬을 맞춰요.",19)
-	var note := UI.row(list,10)
-	note.alignment = BoxContainer.ALIGNMENT_CENTER
-	UI.image(note,"role_head",35)
-	UI.label(note,"R",22)
-	UI.image(note,"role_legs",35)
-	UI.label(note,"F → R",22)
-	UI.image(note,"check_done",35)
-	UI.image(note,"check_done",35)
-	UI.label(note,"→",24)
-	UI.image(note,"role_torso",35)
-	UI.label(note,"F",22)
-	UI.label(list,"몸통이 촉감 그림 세 개를 직접 비교하고, 두 도장이 모이면 집어요.",18,UI.SOFT,true)
+func _guide(page := -1) -> void:
+	var stage: int = main.run_stage if main.mission.active else 1
+	if page < 0:
+		page = 0
+		if main.playing and stage == 1:
+			if main.item_on_belt or main.paid or (main.held_item_node and main._near_checkout()):
+				page = 1
+			elif main.held_item_node and NetworkManager.local_role == 1:
+				page = 2
+	_book_page = page
+	var book := _panel("guide","",1030,"")
+	preload("res://scripts/CrewNotebook.gd").fill(book,page,stage,main.training,main.playing,_guide,_close)
 
 
 func _records() -> void:
 	var list := _panel("records","공물 수집 기록",1100,"crown_overlord")
-	Album.new().setup(list,CATALOG,_back)
+	Album.new().setup(list,CATALOG,_back,_stickers)
+
+
+func _stickers() -> void:
+	var list := _panel("stickers","돌발 스티커",938,"mishap_7")
+	var bits := GameProfile.mishap_stickers()
+	var total := 0
+	var ko := int(GameProfile.language=="ko")
+	for stage in 3:
+		var row := UI.row(list,12)
+		var tint: Color = UI.COLORS[stage]
+		var tab := UI.column(row,2)
+		tab.custom_minimum_size.x = 168.
+		tab.alignment = BoxContainer.ALIGNMENT_CENTER
+		UI.label(tab,"0%d" % (stage+1),30,UI.PURPLE)
+		UI.label(tab,main.journey.NAMES[stage],22)
+		for column in 3:
+			var i := 3*stage+column
+			var won := (bits & (1<<i)) != 0
+			total += int(won)
+			var slot := PanelContainer.new()
+			slot.name = "Sticker%d" % i
+			slot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			slot.add_theme_stylebox_override("panel",UI.box(tint.lightened(.56) if won else Color("ede3d2"),20,2,10,3 if won else 0))
+			row.add_child(slot)
+			var cell := UI.column(slot,3)
+			var badge := UI.image(cell,"mishap_%d" % i,78)
+			badge.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+			badge.rotation_degrees = -6. if i%2 else 6.
+			badge.pivot_offset = Vector2(39,39)
+			if not won:
+				badge.modulate = Color(0,0,0,.16)
+			UI.label(cell,main.mishaps.LABELS[i][ko] if won else "?",20,UI.INK if won else UI.SOFT,true)
+	UI.label(list.get_child(0),"%d / 9" % total,28,UI.PURPLE)
+	UI.label(list,"세 명이 함께 위기를 넘기면 새 스티커를 붙여요.",20,UI.SOFT,true)
+	if GameProfile.encore_unlocked():
+		var solo := GameProfile.encore_best(true)
+		var team := GameProfile.encore_best(false)
+		UI.label(list,tr("달빛 세탁소 최고   ·   혼자 %s     협동 %s") % [tr("%.1f초") % solo if solo else "—",tr("%.1f초") % team if team else "—"],19,UI.PURPLE,true)
+	UI.btn(list,"돌아가기",_records,UI.YELLOW)
 
 
 func _pause() -> void:
@@ -581,12 +594,7 @@ func _settings() -> void:
 	var display := UI.column(cols,11)
 	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	UI.label(display,"화면과 언어",23,UI.PURPLE)
-	var languages := UI.row(display)
-	for code in GameProfile.LANGUAGES:
-		var language := UI.btn(languages,"English" if code == "en" else "한국어",
-			_change_language.bind(code),UI.MINT if code == GameProfile.language else UI.PAPER,43,20)
-		language.name = "Language" + code.capitalize()
-		language.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_language_buttons(display)
 	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	UI.btn(display,"창 모드로 전환" if full else "전체 화면으로 전환",func():
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
@@ -594,6 +602,7 @@ func _settings() -> void:
 		_settings.call_deferred()
 	,UI.PAPER,43,20)
 	var sync := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
+	_frame_limit_buttons(display,sync)
 	var vsync := UI.btn(display,tr("수직 동기화") + "    " + tr("켜짐" if sync else "꺼짐"),func():
 		GameProfile.apply_vsync(not sync)
 		GameProfile.set_option("vsync",not sync)
@@ -624,6 +633,22 @@ func _settings() -> void:
 	UI.btn(list,"돌아가기",_back,UI.YELLOW)
 
 
+func _frame_limit_buttons(parent: Control, sync: bool) -> void:
+	var row := UI.row(parent,8)
+	UI.label(row,"프레임 제한",20).custom_minimum_size.x = 123
+	var group := ButtonGroup.new()
+	for limit in GameProfile.FPS_LIMITS:
+		var button := UI.btn(row,"%d FPS" % limit,GameProfile.apply_fps_limit.bind(limit),UI.PAPER,43,20)
+		button.name = "Fps%d" % limit
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = Engine.max_fps == limit
+		button.add_theme_stylebox_override("pressed",UI.box(UI.MINT,16,3,7,2))
+		button.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.15),16,3,7,2))
+		if sync:
+			button.tooltip_text = tr("수직 동기화가 켜져 있으면 모니터 주사율에 따라 프레임이 제한될 수 있어요.")
+
+
 func _microphone(sound: Control) -> void:
 	UI.label(sound,"입력 장치",23,UI.PURPLE)
 	var devices := VoiceChat.devices()
@@ -652,9 +677,39 @@ func _microphone(sound: Control) -> void:
 	privacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
+func _language_buttons(parent: Control, on_title := false) -> void:
+	# Always show both native names, even when the current locale is unfamiliar.
+	var row := UI.row(parent,4 if on_title else 12)
+	var group := ButtonGroup.new()
+	for code in GameProfile.LANGUAGES:
+		var active: bool = code == GameProfile.language
+		var button := UI.btn(row,"English" if code == "en" else "한국어",
+			_change_language.bind(code),UI.MINT if active else UI.PAPER,43,20)
+		button.name = ("TitleLanguage" if on_title else "Language") + code.capitalize()
+		button.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		button.toggle_mode = true
+		button.button_group = group
+		button.button_pressed = active
+		if on_title:
+			_title_languages[code] = button
+			button.custom_minimum_size.x = 95
+			button.add_theme_stylebox_override("normal",UI.box(UI.INK,20,0,6))
+			button.add_theme_stylebox_override("hover",UI.box(UI.PAPER,20,0,6))
+			button.add_theme_stylebox_override("pressed",UI.box(UI.MINT,20,0,6))
+			button.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.15),20,0,6))
+			button.add_theme_color_override("font_color",UI.PAPER)
+			button.add_theme_color_override("font_focus_color",UI.PAPER)
+		else:
+			button.add_theme_stylebox_override("pressed",UI.box(UI.MINT,16,3,7,2))
+			button.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.15),16,3,7,2))
+
+
 func _change_language(code: String) -> void:
+	if code == GameProfile.language:
+		return
 	GameProfile.set_language(code)
-	_settings.call_deferred()
+	if _page == "settings":
+		_settings.call_deferred()
 
 
 func _slider(parent: Control, title: String, key: String, gain: float, low := 0, high := 100) -> void:
@@ -735,6 +790,9 @@ func _join_form() -> void:
 	_name_field = UI.entry(host,"내 이름",GameProfile.setting("name",""),12)
 	_name_field.custom_minimum_size.x = 316
 	UI.btn(host,"방 만들기",_connect_room.bind(true),UI.MINT)
+	if NetworkManager.steam.available:
+		_name_field.custom_minimum_size.x = 210
+		UI.btn(host,Internet.copy("steam_host"),_connect_room.bind(true,true),UI.SKY,50,19)
 	UI.label(list,"초대받았다면",23)
 	var direct := UI.row(list)
 	_address = UI.entry(direct,"초대 문구 전체 또는 방장 IP",_last_address,128)
@@ -747,6 +805,8 @@ func _join_form() -> void:
 	UI.label(list,"같은 네트워크에서는 코드만, IP로 연결할 때는 코드도 입력해요.",18,UI.SOFT)
 	var actions := UI.row(list)
 	UI.btn(actions,"주변 방 찾기",_search,UI.SKY,50,21)
+	if not NetworkManager.retry_invite.is_empty():
+		UI.btn(actions,Internet.copy("retry"),_retry_room,UI.MINT,50,18)
 	UI.btn(actions,"참가",_connect_room.bind(false),UI.YELLOW)
 	_rooms = UI.column(list,8)
 	_rooms.hide()
@@ -808,7 +868,24 @@ func _pick_room(address: String, port: int) -> void:
 	_status.text = "코드 6자리를 입력하고 참가하세요."
 
 
-func _connect_room(host: bool) -> void:
+func _retry_room() -> void:
+	if not NetworkManager.retry_invite.is_empty():
+		_address.text = NetworkManager.retry_invite
+		_code.clear()
+		_connect_room(false)
+
+
+func _steam_invite(id: int) -> void:
+	if main.playing or main.walking or not NetworkManager.is_solo:
+		return
+	NetworkManager.stop_search()
+	_last_address = "Steam/" + str(id)
+	_last_code = ""
+	_room()
+	_status_changed(Internet.copy("steam_received"))
+
+
+func _connect_room(host: bool, use_steam := false) -> void:
 	var nickname := _name_field.text.strip_edges()
 	GameProfile.set_option("name",nickname)
 	_last_address = _address.text.strip_edges()
@@ -819,7 +896,12 @@ func _connect_room(host: bool) -> void:
 	_notice.text = ""
 	var err: Error
 	if host:
-		err = NetworkManager.host_game(NetworkManager.DEFAULT_PORT,nickname,main.difficulty)
+		err = NetworkManager.host_game(NetworkManager.DEFAULT_PORT,nickname,main.difficulty,use_steam)
+	elif _last_address.begins_with("Steam/"):
+		var id := NetworkManager.steam.launch_lobby(PackedStringArray(["+connect_lobby",_last_address.trim_prefix("Steam/")]))
+		err = NetworkManager.join_steam(id,nickname)
+		if err != OK:
+			_status_changed(Internet.copy("steam_failed"))
 	else:
 		err = NetworkManager.join_game(_last_address,NetworkManager.DEFAULT_PORT,nickname,_last_code)
 	_opening = false
@@ -839,7 +921,10 @@ func _waiting_room() -> void:
 	var list := _panel("room","잠입 대기실",974,"menu_crew")
 	UI.image(list.get_child(0),"check_done",31)
 	_count = UI.label(list.get_child(0),"",24,UI.PURPLE)
-	if host:
+	if host and NetworkManager.via_steam:
+		var action := UI.btn(list,Internet.copy("steam_send"),NetworkManager.steam.invite,UI.MINT,48,21)
+		action.disabled = NetworkManager.steam.lobby == 0
+	elif host:
 		var invite := UI.row(list)
 		UI.label(invite,"초대 코드",20,UI.SOFT)
 		UI.label(invite,NetworkManager.room_code,31,UI.PURPLE).custom_minimum_size.x = 155
@@ -855,6 +940,8 @@ func _waiting_room() -> void:
 		else:
 			UI.label(invite,_invite_ip,19,UI.SOFT)
 		UI.btn(invite,"초대 문구 복사",_copy_invite,UI.MINT,48,21)
+		var internet := UI.btn(invite,Internet.copy("panel"),_internet_panel,UI.SKY,48,19)
+		internet.disabled = NetworkManager._loopback
 	var cols := UI.row(list,24)
 	var controls := UI.column(cols,14)
 	controls.custom_minimum_size.x = 502
@@ -876,6 +963,62 @@ func _waiting_room() -> void:
 func _copy_invite() -> void:
 	DisplayServer.clipboard_set(NetworkManager.invite_string(_invite_ip))
 	_status.text = "초대 문구를 복사했어요. 친구 두 명에게 보내 주세요."
+
+
+func _refresh_invite() -> void:
+	if _page == "internet":
+		_internet_panel()
+	elif _page == "room" and NetworkManager.via_steam and multiplayer.is_server():
+		_notice.text = ""
+		_waiting_room()
+
+
+func _internet_panel() -> void:
+	if NetworkManager.is_solo or NetworkManager.via_steam or not multiplayer.is_server():
+		_room()
+		return
+	var route := NetworkManager.internet
+	var list := _panel("internet",Internet.copy("panel"),670,"menu_crew")
+	for key in ["note","privacy"]:
+		var note := UI.label(list,Internet.copy(key),20,UI.INK)
+		note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_status_line(list)
+	var actions := UI.row(list)
+	UI.btn(actions,"돌아가기",_room)
+	_status.text = ""
+	match route.state:
+		Internet.State.REQUESTING:
+			_status.text = Internet.copy("waiting")
+			UI.btn(actions,"연결 취소",_close_internet,UI.CORAL)
+		Internet.State.CLOSING:
+			_status.text = Internet.copy("closing")
+		Internet.State.READY:
+			_status.text = Internet.copy("ready") % [route.port,NetworkManager._port]
+			UI.btn(actions,Internet.copy("close"),_close_internet,UI.CORAL,48,19)
+			UI.btn(actions,Internet.copy("copy"),_copy_internet,UI.MINT,48,19)
+		_:
+			if not route.message.is_empty():
+				_status.text = Internet.copy(route.message)
+			UI.btn(actions,Internet.copy("open"),_open_internet,UI.YELLOW,48,20)
+
+
+func _open_internet() -> void:
+	if NetworkManager.open_internet() == OK:
+		_internet_panel()
+	else:
+		_status.text = Internet.copy("busy")
+
+
+func _close_internet() -> void:
+	NetworkManager.internet.close()
+	_internet_panel()
+
+
+func _copy_internet() -> void:
+	var invite := NetworkManager.internet_invite()
+	if not invite.is_empty():
+		DisplayServer.clipboard_set(invite)
+		_status.text = "초대 문구를 복사했어요. 친구 두 명에게 보내 주세요."
 
 
 func _update_roster() -> void:
@@ -912,7 +1055,7 @@ func _update_roster() -> void:
 	if multiplayer.is_server():
 		_start_btn.disabled = not NetworkManager.can_start_match()
 	_render_levels()
-	_status.text = "역할은 분장실에서 어깨에 올라타는 순서로 정해져요." if ready < 3 else "준비 끝! 방장이 작전을 시작할 수 있어요."
+	_status.text = "분장실에서 역할을 의논하거나 무작위로 섞을 수 있어요." if ready < 3 else "준비 끝! 방장이 작전을 시작할 수 있어요."
 
 
 func _toggle_ready() -> void:

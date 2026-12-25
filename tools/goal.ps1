@@ -30,7 +30,7 @@ try{
     if($Check -eq "build"){
         & ./tools/build_windows.ps1 *>> $log
         $rc=$LASTEXITCODE
-        foreach($step in "import","export","verify","boot"){
+        foreach($step in "import","export","verify","fps","boot"){
             Copy-Item -LiteralPath ".build/$step.log" -Destination "$stem-$step.log"
             Get-Content -LiteralPath "$stem-$step.log" | Add-Content -LiteralPath $log
         }

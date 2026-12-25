@@ -64,12 +64,14 @@ func _draw() -> void:
 			_pressure(state.shelf,state.footwork)
 	if state.focus_uv.x >= 0. and role != 2 and not (role == 1 and state.arms_tucked):
 		var center: Vector2 = state.focus_uv * size
-		var tint: Color = UI.MINT if state.marks == 5 else UI.COLORS[role]
+		var tint: Color = UI.COLORS[role]
 		var radius := 53.+pulse*4.
 		for i in 4:
 			var angle := PI*.5*i + PI*.25
 			draw_arc(center,radius,angle-.19,angle+.19,12,UI.INK,7.,true)
 			draw_arc(center,radius,angle-.19,angle+.19,12,tint,3.5,true)
+		if role == 1 and state.touch > 0.:
+			_contact_ring(center,state.touch)
 	if state.holding:
 		_balance_meter()
 	if state.suspicion >= 68.:
@@ -85,6 +87,17 @@ func _draw() -> void:
 			draw_set_transform(p,dir.angle(),Vector2.ONE*maxf(.05,1.-t))
 			draw_colored_polygon(PackedVector2Array([Vector2(14,0),Vector2(0,5),Vector2(-14,0),Vector2(0,-5)]),Color(_accent if i%2 else UI.PAPER,1.-t))
 		draw_set_transform(Vector2.ZERO)
+
+
+func _contact_ring(center: Vector2, progress: float) -> void:
+	# The sweep times the hold only. The grip does not identify a pack.
+	var end := -PI*.5+TAU*clampf(progress,0.,1.)
+	draw_circle(center,46.,UI.INK,false,8.,true)
+	draw_circle(center,46.,Color("79698b"),false,4.,true)
+	draw_arc(center,46.,-PI*.5,end,72,UI.YELLOW,4.,true)
+	var tip := center+Vector2.RIGHT.rotated(end)*46.
+	draw_circle(tip,6.,UI.INK,true,-1.,true)
+	draw_circle(tip,4.,UI.PAPER,true,-1.,true)
 
 
 func _pill(center: Vector2,span: float,height: float,color: Color) -> void:
@@ -125,52 +138,63 @@ func _opinion(at: Vector2,op: int,color: Color) -> void:
 				draw_line(at+Vector2(-5,5*d),at+Vector2(5,-5*d),UI.INK,3.,true)
 
 
+func pin_rect() -> Rect2:
+	if state.is_empty() or state.shelf.notes.is_empty():
+		return Rect2()
+	var top := 144. if state.role == 2 and state.shelf.bay >= 0 else 103.
+	return Rect2(19,top,416,36+30*state.shelf.notes.size())
+
+
 func _team_signals(s: Dictionary) -> void:
-	var y := 160. if state.role == 2 and s.bay >= 0 else 116.
-	for note in s.notes:
-		var center := Vector2(107,y)
-		if note.active:
-			_pill(center,178.,40.,UI.COLORS[note.who])
-		_pill(center,174.,36.,TRAY)
-		_caption(center-Vector2(48,0),note.tag)
+	var panel := pin_rect()
+	if panel.has_area():
+		# A stable column for each role keeps opinions separate from the
+		# stamps that unlock grabbing. Empty votes have no implied answer.
+		var y := panel.position.y
+		var title_x := panel.position.x+82
+		var first_x := panel.position.x+202
+		draw_style_box(UI.box(TRAY,16,2,0,2),panel)
+		_caption(Vector2(title_x,y+17),tr("팀 의견"),UI.PAPER,18)
 		for role in 3:
-			_opinion(center+Vector2(-3+30*role,0),note.votes[role],UI.COLORS[role])
-		if note.uv.x >= 0. and s.choice < 0:
-			var pos: Vector2 = note.uv*size - Vector2(0,68 if note.active else 29)
-			draw_circle(pos,15.,UI.INK,true,-1.,true)
-			_opinion(pos,note.votes[note.who],UI.COLORS[note.who])
-		y += 46.
+			_caption(Vector2(first_x+83*role,y+17),tr(NetworkManager.ROLE_SHORT[role]),UI.COLORS[role],18,82)
+		y += 47.
+		for note in s.notes:
+			if note.active:
+				draw_style_box(UI.box(Color("#524369"),11,0,0),Rect2(panel.position.x+5,y-14,panel.size.x-10,28))
+			_caption(Vector2(title_x,y),note.tag,UI.PAPER,17,154)
+			for role in 3:
+				var vote: int = note.votes[role]
+				var word := tr(Team.TOKENS[vote]) if vote >= 0 else "–"
+				_caption(Vector2(first_x+83*role,y),word,UI.PAPER if vote >= 0 else Color("#a997b5"),17,82)
+			if note.uv.x >= 0. and s.choice < 0:
+				var pos: Vector2 = note.uv*size - Vector2(0,68 if note.active else 29)
+				draw_circle(pos,15.,UI.INK,true,-1.,true)
+				_opinion(pos,note.votes[note.who],UI.COLORS[note.who])
+			y += 30.
 	if s.choice > 0:
 		var mid := size*Vector2(.5,.70)
-		_pill(mid,342,58,TRAY)
-		_keycap(mid-Vector2(141,0),"A")
-		_keycap(mid+Vector2(141,0),"D")
-		var x := -114.
+		_pill(mid-Vector2(0,43),244,36,TRAY)
+		_caption(mid-Vector2(0,44),tr("Z 놓기  ·  의견 보내기"),UI.PAPER,18,226)
+		_pill(mid,528,58,TRAY)
+		_keycap(mid-Vector2(231,0),"A")
+		_keycap(mid+Vector2(231,0),"D")
 		for i in 3:
 			var selected: bool = s.choice == i+1
 			var hue: Color = [UI.MINT,UI.YELLOW,UI.CORAL][i]
-			var p := mid+Vector2(x+22.,0)
+			var p := mid+Vector2((i-1)*138.,0)
 			if selected:
-				_pill(p+Vector2(48,0),140,42,UI.PAPER)
-				_caption(p+Vector2(62,0),tr(["후보","재확인","제외"][i]),UI.INK,18,102)
-			_opinion(p,i+1,hue)
-			x += 140. if selected else 44.
+				_pill(p,135,42,UI.PAPER)
+			_opinion(p-Vector2(46,0),i+1,hue)
+			_caption(p+Vector2(14,0),tr(Team.TOKENS[i+1]),UI.INK if selected else UI.PAPER,18,100)
 
 
 func _pressure(s: Dictionary,foot: Dictionary) -> void:
 	var c := size*Vector2(.5,.45)
-	if s.bay >= 0:
-		var pos := Vector2(108,112)
-		_pill(pos,178,38,TRAY)
-		_icon("foot_plate",pos-Vector2(65,0),32.)
-		if s.row < 0:
-			_caption(pos-Vector2(37,0),Team.RACKS[s.bay],UI.PAPER,18,22)
-		var start := pos-Vector2(21,0)
-		for i in 3:
-			var blank: bool = s.pattern < 0 or s.listening > .87-i*.28
-			var length := 15. if blank or ((s.pattern+1) & (4 >> i)) == 0 else 34.
-			_pill(start+Vector2(length*.5,0),length,15.,Color("786786") if blank else UI.SKY)
-			start.x += length+5.
+	if s.bay >= 0 and s.row < 0:
+		var pos := Vector2(61,120)
+		_pill(pos,84,35,TRAY)
+		_icon("foot_plate",pos-Vector2(18,0),30.)
+		_caption(pos+Vector2(18,0),Team.RACKS[s.bay],UI.PAPER,18,22)
 	# A hazard takes priority over shelf alignment. Never stack both cues.
 	if foot.warning == Ground.STUMBLE:
 		_pill(c,196.,52.,TRAY)

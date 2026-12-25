@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MODELS = """
     cast_trim crew_berry crew_citrus crew_clerk disguise dressing_room
     mart_clerk mart_penguin mart_scanner mart_soda mart_staff mart_toast
-    mystery_cloud orbit_sneaker picker_hand trench_trio
+    mishap_props mystery_cloud orbit_sneaker picker_hand trench_trio
     prop_alien_hand prop_basket prop_can prop_carton prop_crate prop_flatbox prop_register prop_tree
     snack_can snack_carton snack_flatbox
     grocery_bag grocery_bar grocery_bottle grocery_butter grocery_carton grocery_cereal
@@ -17,13 +17,14 @@ MODELS = """
     grocery_pouch grocery_pudding grocery_soda grocery_tea grocery_tin grocery_tub
 """
 SHADERS = """
-    alien_finish cartoon_paint coat_peephole conveyor_belt ghost_glow grocery_print
+    alien_finish cartoon_paint coat_peephole conveyor_belt ghost_glow grocery_contact grocery_print
     inspect_focus lobby mystery portrait_ink shelf_signal sonar_floor sonar_horizon
     sonar_shell stylized_outline sunbeam toon_cel
 """
 TRACKS = "lounge tailor sneak till jury depot orbit pulse chase"
 SUIT = {"Overcoat", "BootL", "BootR", "Captain", "CaptainEyes", "Fedora", "Carry", "Wave", "Shopping list"}
 PARTS = {
+    "mishap_props": {"Melon", "Cooler", "Duck"},
     "cast_trim": {"Trim" + part for part in
                   "Captain Picker Scout Hat Sleeve Heel Clerk Citrus Berry Scanner Soda Toast Penguin".split()},
     "trench_trio": SUIT | {"CaptainBody", "PickerBody", "Picker", "PickerEyes", "ScoutBody", "Scout", "ScoutEyes"},
@@ -72,7 +73,7 @@ def inspect_model(path):
         if not mesh["primitives"]:
             raise ValueError(f"{path.name} empty geometry")
         for primitive in mesh["primitives"]:
-            if path.stem == "cast_trim" and "COLOR_0" not in primitive["attributes"]:
+            if path.stem in {"cast_trim", "mishap_props"} and "COLOR_0" not in primitive["attributes"]:
                 raise ValueError(f"{path.name} missing enamel paint")
             position = doc["accessors"][primitive["attributes"]["POSITION"]]
             indices = doc["accessors"][primitive["indices"]]

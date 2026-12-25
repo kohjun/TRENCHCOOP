@@ -36,6 +36,12 @@ func _disc(p: Vector2, r: float, fill: Color) -> void:
 	draw_circle(p,r,fill,true,-1.,true)
 
 
+func _grip_ring(p: Vector2, radius: float) -> void:
+	var stroke := mission.grip_progress()
+	if stroke > 0.:
+		draw_arc(p,radius,-PI*.5,TAU*stroke-PI*.5,40,UI.MINT,5.,true)
+
+
 func _draw() -> void:
 	var m := mission
 	if not m or not m.active:
@@ -67,16 +73,22 @@ func _draw() -> void:
 	else:
 		_route()
 	_systems()
-	if m.game.hud._speech_left > 0. or m.game.lobby.chat_visible():
+	if m.game.hud._speech_left > 0. or m.game.lobby.chat_visible() or m.game.hud._bot.visible:
 		return
 	var hint := _hint()
 	var role := m.operator_role() if m.inside() else seat
-	var width := GameProfile.font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,22).x+82.
-	var y := size.y-43.
-	_plate(Vector2(x,y),width,50)
-	_disc(Vector2(x-width*.5+29,y),17.,UI.COLORS[role])
-	_icon(Vector2(x-width*.5+29,y),UI.ROLES[role],25.)
-	_text(Vector2(x+18,y),hint)
+	_action_strip(hint,role)
+
+
+func _action_strip(hint: String, role: int) -> void:
+	var width := GameProfile.font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x+98.
+	var x := size.x*.5
+	var y := size.y-49.
+	_plate(Vector2(x,y),width,58,UI.INK)
+	var center := Vector2(x-width*.5+33,y)
+	_disc(center,20.,UI.COLORS[role])
+	_icon(center,UI.PORTRAITS[role],38.)
+	_text(Vector2(x+21,y),hint,26)
 
 
 func _systems() -> void:
@@ -87,13 +99,14 @@ func _systems() -> void:
 		_icon(Vector2(x-57,43),"feel_warm",29.)
 		draw_line(Vector2(x-34,44),Vector2(x+62,44),UI.SOFT,12.)
 		draw_line(Vector2(x-34,44),Vector2(x-34+96.*m.heat,44),UI.CORAL if m.heat>.68 else UI.SKY,12.)
-	if seat == 1 or m.shield>0. or (NetworkManager.is_solo and m.cold and m.heat>.62):
+	var switches := NetworkManager.is_solo and not NetworkManager.bot_test
+	if seat == 1 or m.shield>0. or (switches and m.cold and m.heat>.62):
 		var p := Vector2(x,96. if m.cold and m.step>0 else 43.)
 		var key := "냉각" if m.cold else "보호막"
 		var cooldown := m.shield if m.shield>0. else m.charge
 		_plate(p,169,43,UI.MINT if m.shield>0. else DARK)
 		_text(p,("G   "+tr(key)) if cooldown<=0. else (tr(key)+"   %.1f" % cooldown),20,UI.INK if m.shield>0. else UI.MINT)
-	if NetworkManager.is_solo:
+	if switches:
 		for i in 3:
 			var p := Vector2(129+i*68,49)
 			_plate(p,63,38,UI.COLORS[i] if seat==i else UI.PAPER)
@@ -187,6 +200,8 @@ func _hydraulics() -> void:
 		var pt := p+Vector2((i-(count-1)*.5)*73.,0.)
 		var chosen := selected == i
 		_disc(pt,30. if chosen else 25.,UI.YELLOW if chosen else UI.PAPER)
+		if chosen and seat == 1:
+			_grip_ring(pt,35.)
 		if seat==2:
 			_icon(pt,["height_low","height_mid","height_high"][i],38.)
 		else:
@@ -212,6 +227,8 @@ func _receiver() -> void:
 		for i in 8:
 			var q := p+Vector2.UP.rotated(i*TAU/8.)*116.
 			_disc(q,32. if i==m.setting else 28.,UI.YELLOW if i==m.setting else UI.PAPER)
+			if i == m.setting:
+				_grip_ring(q,37.)
 			_icon(q,GLYPHS[m.symbols[i]],46.)
 		_text(p,tr(m.STARS[m.symbols[m.setting]]),24,UI.MINT)
 		return
@@ -236,7 +253,7 @@ func _hint() -> String:
 			return tr("G로 화물 냉각   ·   분출 전 사용" if m.cold else "G로 3초간 분사 보호막 켜기")
 		return tr("다리에게 다음 회전과 장애물을 알려요")
 	if m.operator_role()!=seat:
-		if NetworkManager.is_solo:
+		if NetworkManager.is_solo and not NetworkManager.bot_test:
 			var next := m.operator_role()
 			if m.source_role() >= 0 and seat != m.source_role() and m.game.hud._ping_left <= 0.:
 				next = m.source_role()
@@ -249,5 +266,5 @@ func _hint() -> String:
 			return tr(["배관 연결 대기","압력 조절 대기","승강기 제동 대기"][m.operator_role()])
 		return tr(["머리의 신호 대기","몸통이 별을 찾고 있어요","다리의 추진 신호 대기"][m.operator_role()])
 	if m.cold:
-		return tr(["Q E 배관 선택   R 가동","J L 압력 조절   F 잠그기","C 아래   기본 가운데   Space 위   F 제동"][seat])
-	return tr(["초록 구간에서 R로 신호 포착","J L로 별 선택   F 조준","초록 구간에서 F로 추진"][seat])
+		return tr(["Q E 배관 선택   R 가동","F나 좌클릭을 꾹 누르고 원하는 압력에서 놓아요","C 아래   기본 가운데   Space 위   F 제동"][seat])
+	return tr(["초록 구간에서 R로 신호 포착","F나 좌클릭을 꾹 누르고 원하는 별에서 놓아요","초록 구간에서 F로 추진"][seat])

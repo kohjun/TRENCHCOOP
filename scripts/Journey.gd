@@ -54,45 +54,68 @@ func _arrive(round_id: int) -> void:
 
 # Read only this seat's HUD snapshot. These cues can suggest the next
 # conversation without ever querying the SKU, answer or other seats' clues.
-func guide(s: Dictionary) -> String:
-	if not s.training or s.shelf.choice >= 0:
+func guide(s: Dictionary, heard_shake := false) -> String:
+	if s.shelf.choice >= 0 or NetworkManager.bot_test:
 		return ""
+	var en := GameProfile.language == "en"
+	var solo := NetworkManager.is_solo
+	var steer := NetworkManager.can_control_role(2)
+	if not s.training:
+		if s.departed:
+			return ""
+		if steer:
+			return "Walk to a shelf with W / S. Turn with A / D." if en else "W / S로 진열대까지 걸어가요. 방향은 A / D로 돌려요."
+		if solo:
+			return "Press 3 to walk as Legs." if en else "3을 눌러 다리로 바꿔야 걸을 수 있어요."
+		return ["Pick an aisle and guide Legs to it.","Ask Legs to stop close enough to reach."][s.role] if en else ["통로를 고르고 다리에게 길을 알려 주세요.","손이 닿게 진열대 가까이 세워 달라고 해요."][s.role]
 	if s.paid:
-		return "초록 화살표를 따라 1단계 문으로 가요"
+		return "Follow the green arrow to the market." if en else "초록 화살표를 따라 마트로 나가요."
 	if s.item_on_belt:
-		if not s.near_checkout:
-			return "계산대 앞으로 돌아오세요"
 		if not s.belt_scanned:
-			return "점원이 바코드를 읽고 있어요"
+			return "Give the clerk a moment to scan it." if en else "점원이 바코드를 읽고 있어요. 잠깐만요!"
+		if not s.near_checkout:
+			return ""
+		if solo:
+			if not s.tuned and s.role != 2:
+				return "Press 3, then F to stop the belt." if en else "3으로 다리가 된 뒤 F로 벨트를 멈춰요."
+			if s.tuned and not s.face_clear and s.role != 0:
+				return "Press 1 to fix the disguise." if en else "1을 눌러 머리로 바꾸고 변장을 고쳐요."
+			if s.tuned and s.face_clear and s.role != 1:
+				return "Press 2, then F to hand it over." if en else "2로 몸통이 된 뒤 F로 점원에게 건네요."
 		if s.role == 0 and not s.face_clear:
-			return "Q 콧수염   E 눈   F 입   ·   빨간 표정을 고쳐요"
-		if s.solved:
-			return "몸통이 F로 결제를 요청해요" if s.face_clear else "머리가 빨간 표정을 고쳐요"
-		if not s.tuned:
-			return "다리가 F로 계산대의 두 번호를 읽어요"
-		return ["두 번호에 해당하는 문양을 순서대로 불러요","머리가 부른 문양 두 개를 J K L로 입력해요","두 번호를 순서대로 머리에게 알려 줘요"][s.role]
+			return "Fix the red parts. Q for moustache, E for eyes, F for lips." if en else "빨간 곳을 고쳐요. 콧수염은 Q, 눈은 E, 입은 F예요."
+		return ""
 	if s.holding:
 		if s.near_checkout:
-			return "몸통이 G로 벨트에 올려요"
-		return ["노란 화살표를 따라 계산대로 안내해요","계산대에 도착할 때까지 꼭 쥐고 있어요","바늘을 따라 천천히 가요   ·   A D 회전"][s.role]
+			if solo and s.role != 1:
+				return "Press 2, then G to put it on the belt." if en else "2로 몸통이 된 뒤 G로 벨트에 올려요."
+			return ""
+		if s.role == 2:
+			if solo and not heard_shake:
+				return "Press 2 to shake it as Arms, then 3 to listen." if en else "2로 몸통이 돼서 흔든 다음 3을 눌러 들어 봐요."
+			if solo:
+				return "Compare with X. Sounds right? Follow the yellow arrow." if en else "X로 주문 소리와 비교해요. 맞는 것 같으면 노란 화살표를 따라가요."
+			return "Ask Arms to shake it. Compare it with the sound on X." if en else "몸통에게 흔들어 달라고 해요. X로 주문 소리와 비교해 봐요."
+		if s.role == 0:
+			return "Guide the crew to the yellow checkout sign." if en else "노란 계산대 표시를 보고 길을 알려 줘요."
+		return ""
 	if s.role == 1 and s.arms_tucked:
-		return "Shift 놓기"
-	if not s.at_shelf:
-		if s.shelf.bay >= 0:
-			return "선반을 정면으로 보고 칸 중앙에 서요"
-		return ["다리에게 A 또는 B 발판까지 길을 알려 줘요","구름이 보이면 촉감을 주문과 비교해요","W S 이동   A D 회전   ·   발판에 서요"][s.role]
+		return "Let go of Shift to reach out." if en else "Shift를 놓고 손을 꺼내요."
+	if s.at_shelf:
+		# The shelf prompt is anchored to the reachable item.
+		return ""
+	if s.shelf.bay >= 0:
+		if s.role == 2 and not s.shelf.sampled:
+			return "Press F to feel where you’re standing." if en else "F로 발을 굴려 지금 서 있는 위치를 확인해요."
+		if solo and s.role != 2:
+			return "Switch to Legs with 3. Use Q / E to line up." if en else "3을 눌러 다리로 바꾸고 Q / E로 칸을 맞춰요."
+		if steer:
+			return "Face the shelf. Sidestep with Q / E to line up." if en else "진열대를 정면으로 보고 Q / E로 옆 칸에 맞춰요."
+		return "Ask Legs to face the shelf and step closer." if en else "다리에게 진열대를 보고 한 걸음 다가가 달라고 해요."
+	if steer:
+		return "Walk to pad A or B with W / S. Turn with A / D." if en else "W / S로 A나 B 발판까지 걸어가요. 방향은 A / D로 돌려요."
+	if solo:
+		return "Press 3 to walk to pad A or B." if en else "3을 눌러 다리로 바꾼 뒤 A나 B 발판으로 가요."
 	if s.role == 0:
-		return "Z로 후보를 짚고 촉감과 리듬을 물어봐요" if (s.marks & 1) else "X를 눌러 포장을 돌려 봐요   ·   주문과 같으면 R"
-	if s.role == 1:
-		if s.marks == game.Relay.PAIR:
-			return "촉감이 맞으면 F로 집어요"
-		return "촉감을 비교하고 머리와 다리에게 R을 부탁해요"
-	if not s.shelf.sampled:
-		return "F로 발판을 읽고 주문과 리듬을 비교해요"
-	if s.shelf.listening > 0.:
-		return "잠시 멈춰서 리듬을 들어요"
-	if s.marks & 4:
-		return "발을 고정하고 몸통에게 집으라고 알려 줘요"
-	if not s.shelf.braced:
-		return "Q E로 칸 가운데 맞추기   ·   잠시 멈춰요"
-	return "Q E 옆걸음   C 아래   Space 위   ·   R로 고정"
+		return "Guide Legs to pad A or B." if en else "다리에게 A나 B 발판까지 길을 알려 줘요."
+	return "Ask Legs to stop close to a shelf." if en else "진열대에 손이 닿게 가까이 세워 달라고 해요."

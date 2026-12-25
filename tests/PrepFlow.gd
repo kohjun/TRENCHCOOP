@@ -2,6 +2,7 @@ extends Node
 
 ## Three real ENet clients. Files synchronize the test cameras, never the game.
 ## Only connection setup and the first loss are staged. Use tests/prep.ps1.
+const Grip = preload("res://tests/MouseGrip.gd")
 const SEATS := ["host", "guest2", "guest3"]
 const NICKS := ["별사탕", "구름", "우주먼지"]
 const MainScene := preload("res://scenes/Main.tscn")
@@ -69,7 +70,7 @@ func _barrier(tag: String) -> void:
 
 func _capture(tag: String) -> void:
 	phase = tag
-	# Let the .42 s climb, coat pop or receipt animation settle on every GPU.
+	# Let the climb, coat pop or receipt animation settle on every GPU.
 	await get_tree().create_timer(.59).timeout
 	if camera:
 		await RenderingServer.frame_post_draw
@@ -77,6 +78,18 @@ func _capture(tag: String) -> void:
 			var prep = main.lobby._prep
 			_check(prep._people.size() == 3 and is_instance_valid(prep._disguise), "all stage models loaded")
 			_check(prep._disguise.visible == NetworkManager.buckled, "correct outer disguise")
+			_check(prep._elbows.size() == 4, "both carriers have two independent elbows")
+			for i in 2:
+				var loaded := NetworkManager.stack_ids.size() > i+1
+				var right: Node3D = prep._elbows[i*2]
+				var left: Node3D = prep._elbows[i*2+1]
+				_check(right.get_parent().get_parent() == prep._people[i], "own right arm")
+				_check(left.get_parent().get_parent() == prep._people[i], "own left arm")
+				var a: Vector3 = prep._people[i].to_local(right.to_global(Vector3(0,.166,.045)))
+				var b: Vector3 = prep._people[i].to_local(left.to_global(Vector3(0,.166,.045)))
+				_check(a.distance_to(b*Vector3(-1,1,1)) < .002, "mirrored wrists")
+				var pad: float = prep.RISE[i+1]-prep.RISE[i]
+				_check(a.y >= pad if loaded else a.y < pad-.18, "support only the next passenger")
 			for alien in prep._people:
 				_check(alien.visible != NetworkManager.buckled, "inner models follow coat")
 		var img := get_viewport().get_texture().get_image()
@@ -86,7 +99,7 @@ func _capture(tag: String) -> void:
 	await _barrier(tag)
 
 
-func _click(caption: String) -> void:
+func _click(caption: String, events := [true, false]) -> void:
 	phase = caption
 	await get_tree().create_timer(.3).timeout
 	var hit: Button
@@ -105,7 +118,7 @@ func _click(caption: String) -> void:
 	motion.position = pos
 	get_viewport().push_input(motion, true)
 	_check(get_viewport().gui_get_hovered_control() == hit, "button obscured at " + str(pos))
-	for down in [true, false]:
+	for down in events:
 		var e := InputEventMouseButton.new()
 		e.position = pos
 		e.global_position = pos
@@ -157,23 +170,77 @@ func _run() -> void:
 	get_tree().quit()
 
 
+func _shuffle_and_reset() -> void:
+	var previous := [0,0,0]
+	for draw in 2:
+		if seat == 0:
+			await _click("RoleShuffle")
+		await _wait_for(func(): return not NetworkManager.role_plan.has(0) and NetworkManager.role_plan != previous, "new shuffle")
+		var proposal := NetworkManager.role_plan.duplicate()
+		for id in NetworkManager.peer_names:
+			_check(proposal.count(id) == 1, "one seat per player")
+		_check(NetworkManager.role_votes.is_empty() and NetworkManager.stack_ids.is_empty(), "shuffle requires fresh consent")
+		var tag := "shuffle-%d" % draw
+		if seat == 0:
+			_write(tag,JSON.stringify(proposal))
+		await _barrier(tag)
+		_check(FileAccess.get_file_as_string(folder+tag) == JSON.stringify(proposal), "same shuffled seats on all peers")
+		previous = proposal
+		if draw == 0:
+			if seat == 0:
+				await _click("RoleConfirm")
+			await _wait_for(func(): return NetworkManager.role_votes == [1], "host approves first shuffle")
+			if seat == 1:
+				await _click("RoleConfirm", [true])
+			await _barrier("first-vote")
+		else:
+			if seat == 1:
+				await _click("RoleConfirm", [false])
+			await _barrier("released-after-reroll")
+			await get_tree().create_timer(.4).timeout
+			_check(NetworkManager.role_votes.is_empty(), "releasing a held mouse cannot accept a reroll")
+			await _barrier("no-stale-vote")
+	if seat == 0:
+		await _click("RoleReset")
+	await _wait_for(func(): return NetworkManager.role_plan == [0,0,0], "return to manual picks")
+	await _barrier("manual-again")
+
+
 func _assemble(prefix: String, order: Array, style: int) -> void:
 	await _wait_for(func(): return NetworkManager.preparing, "dressing room")
 	_check(not main.playing and not main.hud._result.is_visible_in_tree(), "results hidden")
 	_check(main.lobby._prep.is_visible_in_tree() and NetworkManager.stack_ids.is_empty(), "empty stage")
+	_check(NetworkManager.role_plan == [0,0,0] and NetworkManager.role_votes.is_empty(), "manual selection by default")
 	if seat == 0:
 		await _click("Coat%d" % style)
 	await _wait_for(func(): return NetworkManager.coat_style == style, "team coat")
 	await _capture(prefix + "-0-empty")
-	var expected := []
+	if prefix == "01":
+		await _shuffle_and_reset()
+	# Pick Head first to prove that succession is independent of click order.
+	var expected := [0,0,0]
 	for i in 3:
-		var actor: int = order[i]
-		expected.append(NetworkManager.peer_names.find_key(NICKS[actor]))
+		var slot: int = [2,0,1][i]
+		var actor: int = order[slot]
+		expected[slot] = NetworkManager.peer_names.find_key(NICKS[actor])
 		if seat == actor:
-			await _click("자리 잡기" if i == 0 else "올라가기")
-		await _wait_for(func(): return NetworkManager.stack_ids == expected, "stack " + str(expected))
+			await _click("Role%d" % NetworkManager.STACK_ORDER[slot])
+		await _wait_for(func(): return NetworkManager.role_plan == expected, "role plan " + str(expected))
+		_check(NetworkManager.stack_ids.is_empty() and NetworkManager.role_votes.is_empty(), "choice does not automatically confirm")
 		_check(not NetworkManager.buckled and not NetworkManager.match_active, "no early entry")
-		await _capture(prefix + "-" + str(i+1) + "-stack")
+		if i < 2:
+			await _capture(prefix + "-" + str(i+1) + "-stack")
+	await _barrier(prefix+"-picked")
+	if seat != 0:
+		await _click("RoleConfirm")
+	await _wait_for(func(): return NetworkManager.role_votes.size() == 2, "both guests agree")
+	_check(NetworkManager.stack_ids.is_empty() and not NetworkManager.buckled, "two votes cannot start stacking")
+	await _barrier(prefix+"-guests")
+	if seat == 0:
+		await _click("RoleConfirm")
+	await _wait_for(func(): return NetworkManager.stack_ids == expected, "stack by unanimous agreement")
+	await get_tree().create_timer(.95).timeout
+	await _capture(prefix+"-3-stack")
 	_check(not main.playing and NetworkManager.local_role == -1,"no assignment before host opens door")
 	if seat == order.back():
 		await _click("코트 조이기")
@@ -245,9 +312,9 @@ func _training() -> void:
 	for product in main.mart.shop_items:
 		if product.trap_kind == "target":
 			item = product
-		if product.trap_kind == "trap_zone":
+		if product.trap_kind == "trap_sound":
 			decoy = product
-	_check(item != null and decoy != null and item.bay_id != decoy.bay_id, "both plate clues matter")
+	_check(item != null and decoy != null and item.bay_id != decoy.bay_id, "a decoy misses the sound clue")
 	if seat == 0:
 		await _walk(main.mart.stand_for(item))
 		await _turn(0.)
@@ -257,27 +324,23 @@ func _training() -> void:
 	await _capture("01-6-shelf")
 	if seat == 2:
 		_key(KEY_X,true)
+	if seat == 1:
+		await Grip.hold(get_tree(),.2)
 	if seat == 0:
 		_tap(KEY_F)
 	await _wait_for(func(): return main.team.sampled_bay(item.bay_id) and main.team._sample_lock <= 0., "plate read")
-	_check(main.team.reads.has(item.bay_id) == (seat == 0), "only Legs hear the rhythm")
+	_check(main.held_item_node == null and main.relay.stamps == 0, "short click leaves the product on the shelf")
+	_check(main._build_hud_state(item).target_spec.has("echo_id") == (seat == 0), "only Legs get the listening reference")
 	_check(main.hud.inspection.visible == (seat == 2), "only Head examines package")
 	await _capture("01-7-inspection")
 	if seat == 2:
 		_key(KEY_X,false)
-		_tap(KEY_R)
-	await _wait_for(func(): return main.relay.stamps == 1,"head stamp")
+	await _barrier("inspection-done")
 	if seat == 1:
-		_tap(KEY_F)
-	await get_tree().create_timer(.3).timeout
-	_check(main.held_item_node == null,"no grab before Legs brace")
-	await _barrier("one-stamp")
-	if seat == 0:
-		_tap(KEY_R)
-	await _wait_for(func(): return main.relay.stamps == 5,"both stamps")
+		Grip.edge(get_viewport(),true)
+	await _wait_for(func(): return main.held_item_node == item,"Arms pick up without waiting for confirmations")
 	if seat == 1:
-		_tap(KEY_F)
-	await _wait_for(func(): return main.held_item_node == item,"Arms pick up")
+		Grip.edge(get_viewport(),false)
 	if seat == 0:
 		_key(KEY_SPACE,false)
 		_key(KEY_C,false)
@@ -298,7 +361,7 @@ func _training() -> void:
 	await _wait_for(func(): return main.belt_scanned,"cashier scans")
 	_check(main.item_on_belt and not main.paid and not main.reviewing,"scan conceals verdict")
 	await _capture("01-9-scanned")
-	await _solve()
+	await _handoff()
 	await _wait_for(func(): return main.reviewing,"review begins")
 	_check(not main.paid and not main.rig.active,"wait for robot")
 	await _capture("01-a-review")
@@ -323,9 +386,8 @@ func _training() -> void:
 	await _capture("01-d-arrival")
 
 
-func _solve() -> void:
-	# Read each player's private clue and talk through actual team chat. The
-	# third peer can enter a code only after receiving both halves over ENet.
+func _handoff() -> void:
+	# Report readiness over team chat. Only the final handoff starts review.
 	if seat == 0:
 		_tap(KEY_F)
 	if seat == 2:
@@ -333,28 +395,13 @@ func _solve() -> void:
 			_tap(key)
 	await _wait_for(func(): return main.relay.tuned and main.relay.face_clear(main.rig), "Legs tune, Head repairs disguise")
 	if seat == 0:
-		var slots: Array = main.relay.slots
-		_say("번호 %d %d" % [slots[0]+1,slots[1]+1])
+		_say("진동 확인")
 	if seat == 2:
-		_check(main.relay.slots.is_empty(),"Head cannot see numbers")
-		var symbols: Array = main.relay.symbols
-		var letters := ["J","K","L"]
-		_say("기호 %s %s %s" % [letters[symbols[0]],letters[symbols[1]],letters[symbols[2]]])
-	await _wait_for(func(): return main.lobby._chat.history.size() == 2,"share both private clues")
-	if seat == 1:
-		_check(main.relay.symbols.is_empty() and main.relay.slots.is_empty(),"Arms need both callers")
-		var numbers := PackedStringArray()
-		var glyphs := PackedStringArray()
-		for line in main.lobby._chat.history:
-			if line.contains("번호 "):
-				numbers = line.get_slice("번호 ",1).split(" ")
-			if line.contains("기호 "):
-				glyphs = line.get_slice("기호 ",1).split(" ")
-		_check(numbers.size()==2 and glyphs.size()==3,"chat clues intact")
-		for number in numbers:
-			_tap(OS.find_keycode_from_string(glyphs[number.to_int()-1]))
-	await _wait_for(func(): return main.relay.solved,"Arms key sequence")
-	_check(not main.paid and not main.reviewing,"no automatic submission")
-	await _barrier("solved")
+		_say("변장 완료")
+	await _wait_for(func(): return main.lobby._chat.history.size() == 2,"both readiness messages")
+	var messages := str(main.lobby._chat.history)
+	_check(messages.contains("진동 확인") and messages.contains("변장 완료"),"ready messages delivered")
+	_check(not main.relay.solved and not main.paid and not main.reviewing,"no automatic submission")
+	await _barrier("ready-to-submit")
 	if seat == 1:
 		_tap(KEY_F)

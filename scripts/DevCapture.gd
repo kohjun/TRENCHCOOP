@@ -91,8 +91,6 @@ func _run() -> void:
 				for feature in ["mustache","eyes","mouth"]:
 					main.rig.trigger_head_fix_face(feature)
 				NetworkManager.local_role = 1
-				for glyph in main.relay.answer():
-					main._team_input(glyph)
 				main.rig.trigger_arms_grab_or_pay()
 				assert(main.reviewing and not main.paid)
 				await _wait(3.0)
@@ -114,6 +112,7 @@ func _dev_grab_target() -> void:
 		if bool(it.is_overlord_target):
 			main.relay.mark(it.item_id,0)
 			main.relay.mark(it.item_id,2)
+			main.relay.felt_id = it.item_id
 			main.held_item_node = it
 			it.pick_up()
 			main.rig.set_held_item_visual(it.get_spec_dict())
@@ -176,7 +175,18 @@ func _selftest() -> void:
 			if role != 1:
 				main._team_input(-1)
 		assert(main.relay.stamps == 5)
-		rig.trigger_arms_grab_or_pay()
+		var event := InputEventMouseButton.new()
+		event.position = get_viewport().get_visible_rect().get_center()
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = true
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+		await _wait(1.32)
+		event = event.duplicate()
+		event.pressed = false
+		Input.parse_input_event(event)
+		Input.flush_buffered_events()
+		assert(main.held_item_node == attempt)
 		await _wait(0.4)
 		print("[selftest] holding=", main.held_item_node != null, " stance=", rig.height_stance, " want=", tier)
 		assert(main.held_item_node == attempt)
@@ -191,21 +201,10 @@ func _selftest() -> void:
 		assert(not main.paid and not main.reviewing and main.wrong_count == prior)
 		await _wait(2.4)
 		assert(main.belt_scanned and main.wrong_count == prior)
-		main._team_input(0)
 		rig.trigger_arms_grab_or_pay()
-		assert(main.relay.entered.is_empty() and not main.reviewing and not main.paid)
+		assert(not main.reviewing and not main.paid)
 		_read_pulses()
-		if attempt == trap:
-			var old_code: Array = main.relay.answer()
-			main._team_input(old_code[0])
-			main._team_input(old_code[0])
-			assert(main.relay.errors == 1 and not main.relay.tuned and not main.reviewing)
-			assert(main.wrong_count == prior and main.relay.entered.is_empty())
-			_read_pulses()
-			assert(main.relay.answer() != old_code)
-		for glyph in main.relay.answer():
-			main._team_input(glyph)
-		assert(main.relay.solved)
+		assert(main.relay.tuned and not main.relay.solved)
 		rig.trigger_arms_grab_or_pay()
 		assert(not main.reviewing and not main.paid)
 		NetworkManager.local_role = 0
@@ -221,14 +220,12 @@ func _selftest() -> void:
 		var meter: float = main.suspicion
 		await _wait(0.5)
 		rig.trigger_arms_grab_or_pay()
-		main._team_input(0)
 		await _wait(2.0)
 		assert(main.reviewing and not main.paid and main.wrong_count == prior)
 		assert(main.elapsed_sec == elapsed and main.suspicion == meter)
 		await _wait(0.55)
 		assert(not main.reviewing and rig.active and main.paid == (attempt == target))
 		assert(main.wrong_count == 1)
-		assert(main.relay.errors == 1)
 		if attempt == trap:
 			assert(not main.item_on_belt and not main.belt_scanned and main.belt_item_node == null)
 			assert(main.relay.revision > version and not main.relay.tuned and not main.relay.solved)

@@ -122,7 +122,9 @@ func M(name: String) -> Material:
 		"cloud": m = VisualAssets.toon(Color(1.0, 1.0, 1.0), 0.5, {"emit": 0.25, "shadow": 0.85})
 		"wood": m = VisualAssets.toon(Color(1.0, 0.96, 0.90), 0.5, {"tex": "res://assets/textures/wood_shelf.png", "uv": Vector2(0.55, 0.55), "triplanar": true})
 		"wood_dark": m = VisualAssets.toon(Color(0.74, 0.64, 0.58), 0.5, {"tex": "res://assets/textures/wood_shelf.png", "uv": Vector2(0.55, 0.55), "triplanar": true})
-		"floor": m = VisualAssets.toon(Color("ede6d7"), 0.75, {"tex": "res://assets/textures/mart_floor.png", "uv": Vector2(0.5, 0.5), "triplanar": true, "rim": 0.0})
+		"floor":
+			m = VisualAssets.toon(Color("ede6d7"), 0.57, {"tex": "res://assets/textures/mart_floor.png", "uv": Vector2(0.5, 0.5), "triplanar": true, "rim": 0.0})
+			m.set_shader_parameter("finish", 1)
 		"wall": m = VisualAssets.toon(Color("ffd08c"), 0.7, {"tex": "res://assets/textures/mart_wallpaper.png", "uv": Vector2(5.0, 1.0), "rim": 0.0})
 		"ceiling": m = VisualAssets.toon(Color("f0e3ce"), 0.8, {"rim": 0.0, "shadow": 0.70})
 		"bulb": m = VisualAssets.glow(Color(1.0, 0.93, 0.72), 1.55)
@@ -143,7 +145,9 @@ func prim(mesh: Mesh, pos: Vector3, m: Material, rot_deg: Vector3 = Vector3.ZERO
 	mi.position = pos
 	mi.rotation_degrees = rot_deg
 	mi.scale = sc
-	mi.layers = 1
+	# Transparent geometry is drawn after the ink lens, so glass and glows
+	# must not put their full-colour edges back over the closed lining.
+	mi.layers = 16 if m is StandardMaterial3D and m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED else 1
 	mi.material_override = m
 	(parent if parent != null else b).add_child(mi)
 	if parent == null:
@@ -156,11 +160,12 @@ func box(pos: Vector3, size: Vector3, m: Material, r: float = 0.03, rot_deg: Vec
 
 
 func cyl(pos: Vector3, radius: float, height: float, m: Material, rot_deg: Vector3 = Vector3.ZERO, top_radius: float = -1.0, parent: Node3D = null) -> MeshInstance3D:
-	return prim(MeshKit.cyl(radius, height, 14, top_radius), pos, m, rot_deg, Vector3.ONE, parent)
+	var sides := 32 if maxf(radius, top_radius) >= .18 else 14
+	return prim(MeshKit.cyl(radius, height, sides, top_radius), pos, m, rot_deg, Vector3.ONE, parent)
 
 
 func ball(pos: Vector3, radius: float, m: Material, sc: Vector3 = Vector3.ONE, parent: Node3D = null) -> MeshInstance3D:
-	return prim(MeshKit.sphere(radius, 14), pos, m, Vector3.ZERO, sc, parent)
+	return prim(MeshKit.sphere(radius, 24 if radius >= .16 else 14), pos, m, Vector3.ZERO, sc, parent)
 
 
 func collide(pos: Vector3, size: Vector3) -> StaticBody3D:
@@ -192,6 +197,7 @@ func icon_quad(tex_path: String, pos: Vector3, size: float, yaw: float = 0.0, pa
 	qm.size = Vector2(size, size)
 	var mi: MeshInstance3D = prim(qm, pos, VisualAssets.icon_mat(tex_path), Vector3(0.0, yaw, 0.0), Vector3.ONE, parent)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.layers = 16
 	if not double_sided:
 		(mi.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_BACK
 	return mi
@@ -207,9 +213,9 @@ class SignLabel extends Label3D:
 	func fit_text() -> void:
 		# Keep long English translations within the same physical sign.
 		var face := font if font != null else ThemeDB.fallback_font
-		var width := face.get_string_size(tr(text),HORIZONTAL_ALIGNMENT_LEFT,-1,100).x
+		var width := face.get_string_size(tr(text),HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x
 		var max_width := maxf(2.96,float(text.length())*1.15) * cap_height
-		pixel_size = minf(cap_height/90.,max_width/maxf(width,1.))
+		pixel_size = minf(cap_height/(font_size*.9),max_width/maxf(width,1.))
 
 
 func _lettering(parent: Node3D, pos: Vector3, caption: String, cap_height: float, ink: Color = Color("362033")) -> Label3D:
@@ -223,10 +229,11 @@ func _lettering(parent: Node3D, pos: Vector3, caption: String, cap_height: float
 	label.position = pos
 	if GameProfile.font:
 		label.font = GameProfile.font
-	label.font_size = 100
+	label.font_size = 200
+	label.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	label.cap_height = cap_height
 	label.fit_text()
-	label.outline_size = 2
+	label.outline_size = 4
 	label.modulate = ink
 	label.outline_modulate = ink
 	label.double_sided = false
@@ -386,7 +393,7 @@ func pile(center: Vector3, radius: float, count: int, kind: String, pal: Array, 
 func _flush_stock() -> void:
 	var bands := {
 		"bottle": [0.055, 0.135], "jar": [0.04, 0.10], "bag": [0.07, 0.15], "tub": [0.03, 0.065],
-		"pouch": [0.045, 0.105], "tall": [0.08, 0.19],
+		"pouch": [0.045, 0.105], "tall": [0.08, 0.19], "loaf": [.017, .084],
 	}
 	for kind in _stock.keys():
 		var xfs: Array = _stock[kind]["xf"]
@@ -405,10 +412,10 @@ func _flush_stock() -> void:
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		var opts: Dictionary = {"vcol": true}
 		if bands.has(kind):
-			opts["band"] = [bands[kind][0], bands[kind][1], Color("cbc4c0")]
+			opts["band"] = [bands[kind][0], bands[kind][1], Color("fce9bc")]
 		mmi.material_override = VisualAssets.toon(Color("efe9df"), 0.68, opts)
 		b.add_child(mmi)
-		# The buttonhole sees banks of mist in place of the shop stock.
+		# The lining diffuses distant stock into a soft, anonymous mass.
 		# Reserve bright clouds for the 72 interactive items in front.
 		var bank := MultiMesh.new()
 		bank.transform_format = MultiMesh.TRANSFORM_3D
@@ -484,7 +491,7 @@ func _ceiling() -> void:
 	var shade_mesh: ArrayMesh = MeshKit.lathe(PackedVector2Array([
 		Vector2(0.05, 0.30), Vector2(0.10, 0.27), Vector2(0.30, 0.10), Vector2(0.46, 0.0), Vector2(0.48, -0.02), Vector2(0.44, -0.01),
 		Vector2(0.28, 0.08), Vector2(0.09, 0.24), Vector2(0.0, 0.26),
-	]), 18)
+	]), 32)
 	for rz in [-7.6, -1.2, 5.2]:
 		box(Vector3(0.0, 4.50, rz), Vector3(21.2, 0.26, 0.32), M("wood"), 0.05)
 		var lift := .30 if rz == -1.2 else 0.
@@ -527,7 +534,7 @@ func _sun_shaft(top_center: Vector3, radius: float, intensity: float) -> void:
 	var x_axis: Vector3 = y_axis.cross(Vector3.FORWARD).normalized()
 	var z_axis: Vector3 = x_axis.cross(y_axis).normalized()
 	mi.transform = Transform3D(Basis(x_axis, y_axis, z_axis), top_center + sun_dir * (length * 0.5))
-	mi.layers = 1
+	mi.layers = 16
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.material_override = mat
 	b.add_child(mi)
@@ -592,7 +599,7 @@ func _storefront() -> void:
 	em.size = Vector3(3.4, 0.02, 1.7)
 	eb.mesh = em
 	eb.position = b.exit_pos + Vector3(0.0, 0.03, 0.0)
-	eb.layers = 1
+	eb.layers = 16
 	eb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	eb.material_override = VisualAssets.make_sonar_mat(Color(0.26, 0.96, 0.62), 0.0, 0.4)
 	b.add_child(eb)
@@ -753,6 +760,10 @@ func _gondolas() -> void:
 		var ux: float = (ui-1)*5.8
 		var accent := M(["sky","teal","lav"][ui])
 		var trim := M(["marine","pine","plum"][ui])
+		var backing := trim.duplicate() as ShaderMaterial
+		backing.set_shader_parameter("finish", 2)
+		var rail := accent.duplicate() as ShaderMaterial
+		rail.set_shader_parameter("finish", 3)
 		var c := Vector3(ux,0,-4.1)
 		collide(c + Vector3(0,.95,0),Vector3(1.56,1.9,5.5))
 		box(c + Vector3(0,.11,0),Vector3(1.5,.22,5.44),trim,.06)
@@ -780,18 +791,21 @@ func _gondolas() -> void:
 			for sx in [-1.,1.]:
 				var front: float = depth if sx<0 else .775
 				var edge := c+Vector3(sx*front,y,0)
-				box(edge,Vector3(.038,.107,5.28),accent,.016)
+				box(edge,Vector3(.038,.107,5.28),rail,.016)
 				box(edge+Vector3(sx*.006,-.054,0),Vector3(.04,.021,5.28),trim,.009)
 				if ui>0 and sx<0:
 					# Contrasting inset panels with under-shelf light strips.
 					for sz in [-1.,1.]:
 						var mid := c + Vector3(-.069,y+.35,sz*1.29)
 						box(mid,Vector3(.05,.58,2.48),accent,.022)
-						box(mid+Vector3(-.032,0,0),Vector3(.035,.48,2.41),trim,.017)
+						box(mid+Vector3(-.032,0,0),Vector3(.035,.48,2.41),backing,.017)
 						box(mid+Vector3(-.058,.199,0),Vector3(.022,.024,2.21),M("bulb"),.01)
 					box(c+Vector3(-.26,y+.35,0),Vector3(.405,.60,.045),M("mustard"),.022)
 					continue
-				# Curate each bay as one small cluster instead of a continuous wall of bottles.
+				# Stepped trays fill the deep, non-interactive side of each aisle.
+				box(c+Vector3(sx*.068,y+.35,0),Vector3(.035,.52,5.24),backing,.014)
+				box(edge+Vector3(-sx*.424,.109,0),Vector3(.272,.126,5.16),trim,.016)
+				box(edge+Vector3(-sx*.305,.145,0),Vector3(.05,.03,5.15),accent,.013)
 				for j in 6:
 					var z := (j-2.5)*.85
 					var kind: String = [["jar","tub","pouch"],["bag","loaf","tub"],["bottle","tub","jar"]][ui][(j+ti)%3]
@@ -801,6 +815,9 @@ func _gondolas() -> void:
 					for k in n:
 						var pos := edge + Vector3(-sx*.159,.088,z+(k-(n-1)*.5)*pitch)
 						put(kind,pos,dye,sx*90.,.9 + float(j%3)*.078)
+						if k < n-1:
+							var refill := "tall" if ti == 0 or j%2 else "bottle"
+							put(refill,pos+Vector3(-sx*.266,.084,pitch*.5),dye,sx*90.,1.22)
 					box(edge+Vector3(-sx*.146,.063,z),Vector3(.245,.048,.74),trim,.018)
 					box(edge+Vector3(sx*.023,.001,z),Vector3(.012,.047,.16),M("cream"),.006)
 		collide(Vector3(ux,.36,-.86),Vector3(1.2,.72,.94))
@@ -819,6 +836,8 @@ func _gondolas() -> void:
 
 func _cooler() -> void:
 	var cx := -4.5
+	var rail := M("sky").duplicate() as ShaderMaterial
+	rail.set_shader_parameter("finish", 3)
 	collide(Vector3(cx,1.4,-10.25),Vector3(6.9,2.8,2.5))
 	box(Vector3(cx,.16,-10.2),Vector3(6.9,.32,2.42),M("steel_dark"),.06)
 	box(Vector3(cx,.10,-8.96),Vector3(6.7,.14,.10),M("mustard"),.03)
@@ -835,7 +854,7 @@ func _cooler() -> void:
 		var edge: float = -8.89+Stock.ROW_STEP[row]
 		var depth := edge+11.2
 		box(Vector3(cx,sy,edge-depth*.5),Vector3(6.54,.092,depth),M("white"),.02)
-		box(Vector3(cx,sy,edge),Vector3(6.58,.107,.038),M("sky"),.016)
+		box(Vector3(cx,sy,edge),Vector3(6.58,.107,.038),rail,.016)
 		box(Vector3(cx,sy-.054,edge+.006),Vector3(6.58,.021,.04),M("marine"),.009)
 		box(Vector3(cx,sy-.061,edge-.075),Vector3(6.40,.033,.071),M("cool_glow"),.014)
 		# Recessed pale reserve stock, separated from the bright playable row.
@@ -1000,7 +1019,7 @@ func _checkout() -> void:
 	# register, card reader, bagging shelf
 	b.register_node = glb("res://assets/models/prop_register.glb", Vector3(7.50, 1.13, 6.92), -90.0, 1.22)
 	cyl(Vector3(6.88, 1.26, 6.72), 0.02, 0.26, M("steel_dark"))
-	box(Vector3(6.88, 1.42, 6.72), Vector3(0.16, 0.22, 0.05), M("ink"), 0.03, Vector3(-25.0, 90.0, 0.0))
+	box(Vector3(6.88, 1.42, 6.72), Vector3(0.16, 0.22, 0.05), M("ink"), 0.03, Vector3(-25.0, -90.0, 0.0))
 	box(Vector3(7.15, 1.14, 3.02), Vector3(0.9, 0.03, 0.14), M("coral"), 0.012)
 
 	# lane beacon
@@ -1064,6 +1083,7 @@ func _checkout() -> void:
 	var cbm := BoxMesh.new()
 	cbm.size = Vector3(1.8, 0.012, 3.1)
 	cb.mesh = cbm
+	cb.layers = 16
 	cb.position = b.checkout_pos + Vector3(-0.05, 0.045, 0.0)
 	cb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cb.material_override = VisualAssets.make_sonar_mat(Color(1.0, 0.84, 0.26), 0.0, 0.6)
@@ -1148,7 +1168,7 @@ func _vibration_plate(bay: int) -> void:
 			var ridge_x: float = side*(.63+index*.127)
 			box(Vector3(ridge_x,.03,0),Vector3(.073,.012,size.y*.45),edge,.006,Vector3.ZERO,holder)
 	# Repeat the same A–F address used on feedback pins. The concentric
-	# rings are identical everywhere, independent of the leg-only pattern.
+	# rings are identical everywhere and mark safe footing.
 	cyl(Vector3(0,.033,0),.438,.016,edge,Vector3.ZERO,-1.,holder)
 	cyl(Vector3(0,.042,0),.393,.016,M("cream"),Vector3.ZERO,-1.,holder)
 	cyl(Vector3(0,.051,0),.329,.016,edge,Vector3.ZERO,-1.,holder)

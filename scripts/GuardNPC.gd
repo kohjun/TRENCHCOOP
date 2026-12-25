@@ -21,6 +21,9 @@ var is_looking: bool = false
 var alert_level: float = 0.0
 
 var _wp_idx: int = 0
+var _greet_left := 0.
+var _yield_left := 0.
+var _duck_side := 0.
 var _wait_timer: float = 0.0
 var _time: float = 0.0
 var _step_pulse_timer: float = 0.0
@@ -42,6 +45,8 @@ var _variant: String
 var _review_reach := 0.0
 var _review_reject := 0.0
 var _serving := false
+var _glance_left := 0.
+var _glance_side := 1.
 
 
 func setup(p_name: String, p_is_clerk: bool, p_waypoints: Array, variant: String) -> void:
@@ -101,6 +106,7 @@ func _build_visual() -> void:
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(1.51, 1.1)
 	pad.mesh = plane
+	pad.layers = 16
 	pad.position.y = 0.036
 	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	var shadow := StandardMaterial3D.new()
@@ -116,6 +122,7 @@ func _build_visual() -> void:
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.52, 0.52)
 	_badge.mesh = qm
+	_badge.layers = 16
 	var bm: StandardMaterial3D = VisualAssets.icon_mat("res://assets/icons/alert_eye.svg")
 	bm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	bm.billboard_keep_scale = true
@@ -134,7 +141,7 @@ func _build_visual() -> void:
 	_status_label.outline_size = 20
 	_status_label.outline_modulate = Color(0.16, 0.13, 0.11)
 	_status_label.position = Vector3(0.42, 2.52, 0.0)
-	_status_label.layers = 1
+	_status_label.layers = 16
 	add_child(_status_label)
 
 
@@ -148,6 +155,28 @@ func _bind_crew(model: Node3D) -> void:
 			return
 		_parts[key] = joint
 	_parts.Gasp.visible = false
+
+
+# Keep a patroller from walking between the coat and an incoming melon.
+# The actual sight cone, alert accumulation and route stay intact.
+func notice_crossing(player: Vector3, crossing: Vector3) -> void:
+	if is_clerk or alert_level > .25:
+		return
+	var gap := global_position.distance_to(player)
+	if gap > 3.72 or global_position.distance_to(crossing) > 4.7:
+		return
+	var eye := global_position+Vector3.UP*1.55
+	for obstacle in sight_blockers:
+		if obstacle.intersects_segment(eye,player+Vector3.UP*1.55) != null \
+				or obstacle.intersects_segment(eye,crossing+Vector3.UP*.5) != null:
+			return
+	_yield_left = .75
+	_duck_side = clampf(to_local(crossing).x*.46,-1.,1.)
+
+
+func greet() -> void:
+	if not is_clerk:
+		_greet_left = 1.16
 
 
 func _animate_crew(delta: float) -> void:
@@ -170,6 +199,37 @@ func _animate_crew(delta: float) -> void:
 	_parts.ArmRight.rotation.x = _stride * 0.72 + _hop * 1.9
 	_parts.ArmLeft.rotation.z = -surprise * 0.49
 	_parts.ArmRight.rotation.z = surprise * 0.49
+	if not is_clerk:
+		_greet_left = maxf(0.,_greet_left-delta)
+		var nod := smoothstep(.0,.38,_greet_left)*(1.-smoothstep(.56,.93,_greet_left))
+		if _greet_left > 0.:
+			_parts.Gasp.hide()
+			_parts.Smile.show()
+			_parts.Eyes.scale.y = minf(_parts.Eyes.scale.y,1.-nod*.84)
+		if GameProfile.setting("reduce_motion",false):
+			nod = 0.
+		var duck := smoothstep(0.,.6,_yield_left) if not GameProfile.setting("reduce_motion",false) else 0.
+		_parts.Head.rotation.y -= _duck_side*duck*.53
+		_parts.Head.rotation.x = nod*.43+duck*.21
+		_parts.ArmLeft.rotation.z -= duck*.54
+		_parts.ArmRight.rotation.z += duck*.54
+		_parts.ArmRight.rotation.z += nod*1.78
+		_parts.ArmRight.rotation.x += nod*(1.04+sin(_greet_left*22.)*.35)
+	# A short look away, then a much faster look back. Only the neck and
+	# brows animate, so the authoritative cone does not swing with the gag.
+	if _glance_left > 0.:
+		if _serving or GameProfile.setting("reduce_motion",false):
+			_glance_left = 0.
+		else:
+			_glance_left = maxf(0.,_glance_left-delta)
+			var age := .72-_glance_left
+			var look := smoothstep(.06,.25,age) - smoothstep(.26,.37,age)
+			var check := sin(clampf((age-.37)/.35,0.,1.)*TAU)*_glance_left
+			_parts.Head.rotation.y += _glance_side*(look*.49-check*.60)
+			_parts.Head.rotation.z += _glance_side*(look*.12+check*.28)
+			_parts.Brows.position.y += .034*look
+			_parts.Eyes.scale.y *= 1.-.84*smoothstep(.84,1.,look)
+			_parts.ArmRight.rotation.x += .49*look
 	if is_clerk:
 		var shake := sin((1.0 - _review_reject) * TAU * 2.5) * _review_reject
 		_parts.Head.rotation.y += 0.25 * _review_reach + 0.29 * shake
@@ -244,7 +304,7 @@ void fragment() {
 	var fan := MeshInstance3D.new()
 	fan.mesh = mesh
 	fan.position = Vector3(0.0, 0.05, 0.0)
-	fan.layers = 1
+	fan.layers = 16
 	fan.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	fan.material_override = _fan_mat
 	add_child(fan)
@@ -270,6 +330,7 @@ func evaluate_player(player_pos: Vector3, face_weirdness: float, suspicious_hand
 	if not is_clerk:
 		_time += delta
 	_spark_cd = maxf(0.0, _spark_cd - delta)
+	_yield_left = maxf(0.,_yield_left-delta)
 	_update_patrol(delta)
 
 	_step_pulse_timer -= delta
@@ -325,6 +386,8 @@ func evaluate_player(player_pos: Vector3, face_weirdness: float, suspicious_hand
 	if now_alert and not _was_alert:
 		if not _serving:
 			_hop = 1.0
+			_glance_left = .72
+			_glance_side = -1. if to_player.dot(global_basis.x) > 0. else 1.
 		became_alert.emit(self)
 	_was_alert = now_alert
 
@@ -344,8 +407,8 @@ func _update_patrol(delta: float) -> void:
 	_is_walking = false
 	if is_clerk or waypoints.size() < 2:
 		return
-	# freeze and stare while suspicious
-	if alert_level > 0.25:
+	# Stop while suspicious or letting a rolling melon pass.
+	if alert_level > 0.25 or _yield_left > 0.:
 		return
 
 	if _wait_timer > 0.0:

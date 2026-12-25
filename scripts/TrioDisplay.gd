@@ -13,6 +13,12 @@ var uncovered := false
 const COVER := ["Overcoat","Wave","Carry","Fedora"]
 var _inspection_yaw := -.32
 var _dragging := false
+var _balance := preload("res://scripts/ComicPose.gd").new()
+var _flick := 0.
+
+
+func _fit_portrait() -> void:
+	_viewport.size = VisualAssets.stage_pixels(true)
 
 
 func _ready() -> void:
@@ -20,7 +26,8 @@ func _ready() -> void:
 	stretch_mode = STRETCH_KEEP_ASPECT_CENTERED
 	mouse_default_cursor_shape = CURSOR_POINTING_HAND
 	_viewport = SubViewport.new()
-	_viewport.size = Vector2i(960, 1080)
+	_fit_portrait()
+	get_window().size_changed.connect(_fit_portrait)
 	_viewport.transparent_bg = true
 	_viewport.own_world_3d = true
 	_viewport.msaa_3d = Viewport.MSAA_4X
@@ -78,32 +85,43 @@ func _gui_input(event: InputEvent) -> void:
 			_jump = 1.0
 			SoundFX.play_wobble()
 	elif event is InputEventMouseMotion and _dragging:
-		_inspection_yaw = wrapf(_inspection_yaw + TAU*event.relative.x/maxf(1,size.x),-PI,PI)
+		var turn: float = TAU*event.relative.x/maxf(1,size.x)
+		_inspection_yaw = wrapf(_inspection_yaw + turn,-PI,PI)
+		_flick = clampf(_flick+turn,-1.,1.)
 
 
 func _process(delta: float) -> void:
 	if _model == null or not is_visible_in_tree():
 		return
 	_time += delta
+	var was_up := _jump > 0.
 	_jump = maxf(0, _jump - delta * 1.85)
+	if was_up and _jump == 0. and not reduce_motion:
+		_balance.start("brace")
+	_balance.advance(delta,Vector2(-_flick,0.),Vector2.ZERO,0.)
+	_flick = move_toward(_flick,0.,delta*4.)
 	var hop := 0.0 if reduce_motion else sin(_jump * PI)
-	var beat := sin(_time * 2.25)
+	var motion := 0. if reduce_motion else 1.
+	var beat := sin(_time * 2.25)*motion
+	var squish := _balance.squash*motion
+	var tip := _balance.top.x*motion
+	var hips := _balance.hips.x*motion
 	var tilt := clampf((get_local_mouse_position().x / maxf(1,size.x)) - .5, -1, 1)
 	# Leave room for the lifted hat at the apex of the jump.
 	_model.position.y = .035 + hop * .18
-	_model.scale = Vector3(1. + hop*.036, 1. - hop*.071, 1.)
+	_model.scale = Vector3(1. + hop*.036 + squish*.06, 1. - hop*.071 - squish*.105, 1.+squish*.06)
 	var target_yaw := -.13 if reduce_motion else -.13 + sin(_time*1.15)*.12 + tilt*.135
 	if uncovered:
 		target_yaw = _inspection_yaw
 	_model.rotation.y = lerp_angle(_model.rotation.y, target_yaw, 1. if reduce_motion else minf(1,delta*(16 if uncovered else 7)))
-	_parts.Coat.rotation.z = beat*.016 + hop*.074
-	_parts.Coat.scale.y = 1.0 + cos(_time*3.4)*.012
-	_parts.Captain.rotation.z = .08 + cos(_time*1.6)*.09
-	_parts.Picker.rotation.z = -.09 + sin(_time*2.25)*.096
-	_parts.Scout.rotation.z = .11 - beat*.09
-	_parts.Wave.rotation.z = .15 + sin(_time*5)*.16 + hop*.43
-	_parts.Carry.rotation.x = sin(_time*2.25)*.1
+	_parts.Coat.rotation.z = beat*.016 + hop*.074 + hips*.082
+	_parts.Coat.scale.y = 1.0 + cos(_time*3.4)*.012*motion
+	_parts.Captain.rotation.z = .08 + cos(_time*1.6)*.09*motion + tip*.26
+	_parts.Picker.rotation.z = -.09 + beat*.096 + hips*.16
+	_parts.Scout.rotation.z = .11 - beat*.09 - hips*.19
+	_parts.Wave.rotation.z = .15 + sin(_time*5)*.16*motion + hop*.43
+	_parts.Carry.rotation.x = beat*.1
 	_parts.Fedora.position.y = .292 + pow(hop,3.0)*.072
 	for i in 3:
 		var t := fmod(_time + i*.37, 3.9)
-		_parts[["CaptainEyes","PickerEyes","ScoutEyes"][i]].scale.y = clampf(absf(t-.15)*12, .09, 1)
+		_parts[["CaptainEyes","PickerEyes","ScoutEyes"][i]].scale.y = clampf(absf(t-.15)*12, .09, 1)*(1.-squish*.85)

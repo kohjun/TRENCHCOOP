@@ -21,7 +21,12 @@ void fragment() {
 	float side = abs(wpos.x - center_x) / half_width;
 	float stripe = smoothstep(0.84, 0.87, side);
 	vec3 col = mix(belt_base, tread_col, slat);
+	// Fine raised rubber ribs move with the belt and fade at grazing angles.
+	float t = (wpos.z * 5.5 - TIME * scroll_speed * 1.9) * 10.;
+	float relief = 1. - smoothstep(.16,.27,abs(fract(t)-.5));
+	col *= 1. + .23*relief*(1.-smoothstep(.18,.52,fwidth(t)));
 	col = mix(col, vec3(0.97, 0.76, 0.22), stripe * 0.9);
+	col *= 1.-.65*smoothstep(.94,1.,side);
 	ALBEDO = col;
 	ROUGHNESS = mix(0.75, 0.5, slat);
 	SPECULAR = 0.3;

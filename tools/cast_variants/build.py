@@ -72,6 +72,9 @@ def build(role):
         prepare_staff(scene)
     else:
         rebase_joint(scene.objects['Fedora'],.292)
+        if textured:
+            from tower import runtime_supports
+            runtime_supports(scene)
     bpy.context.view_layer.update()
     joints = [o for o in scene.objects if o.type=='EMPTY']
     for joint in joints:

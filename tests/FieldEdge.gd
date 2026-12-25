@@ -1,6 +1,16 @@
 extends "res://tests/FieldWalk.gd"
 
 ## Stage abnormal states explicitly. FieldWalk covers normal physical routes.
+func _mouse(down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = get_viewport().get_visible_rect().get_center()
+	event.global_position = event.position
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+
 func _run() -> void:
 	if DisplayServer.get_name() != "headless" or not GameProfile.temporary:
 		get_tree().quit(1)
@@ -27,16 +37,24 @@ func _run() -> void:
 	_check(field.phase==1,"braked")
 	var saved: int = field.pressure
 	for args in [[734,0,1,1],[735,1,1,1],[735,0,0,1],[735,0,1,2]]:
-		field._accept(args[0],args[1],args[2],args[3],KEY_L)
-	_check(field.pressure==saved and main.wrong_count==0,"reject stale round, station, operation and role")
+		field._accept(args[0],args[1],args[2],args[3],KEY_F)
+	_check(not field.gripping and field.pressure==saved and main.wrong_count==0,"reject stale round, station, operation and role")
+	_press(KEY_2)
+	_press(KEY_L)
+	_check(field.pressure == saved and not field.gripping,"legacy key does not operate valve")
+	_key(KEY_F,true)
+	_press(KEY_1)
+	await _wait(.12)
+	_key(KEY_F,false)
+	_check(not field.gripping and field.phase == 1 and main.wrong_count == 0,"switching roles cancels grip")
 	_press(KEY_2)
 	var started: float = main.elapsed_sec
 	_press(KEY_F)
 	_press(KEY_F)
-	_check(field.phase==1 and main.wrong_count==1 and absf(main.elapsed_sec-started-3.)<.02,"single pressure penalty")
+	await _wait(.05)
+	_check(field.phase==1 and main.wrong_count==1 and absf(main.elapsed_sec-started-3.)<.12,"single pressure penalty")
 	await _wait(.62)
-	_adjust(field.pressure,field.clue(2),5,KEY_J,KEY_L)
-	_press(KEY_F)
+	await _grip_to(field.clue(2))
 	_press(KEY_1)
 	_press(KEY_R)
 	_check(field.phase==2 and main.wrong_count==2,"wrong pipe")
@@ -68,8 +86,14 @@ func _run() -> void:
 	rig.position = field.target()+Vector3.UP*.1
 	await _wait(.22)
 	_press(KEY_2)
-	_adjust(field.setting,field.sector(),8,KEY_J,KEY_L)
-	_press(KEY_F)
+	_mouse(true)
+	await _wait(.21)
+	_check(field.gripping and field.grip_progress() > 0.,"left mouse builds pressure")
+	await _until(func(): return field.setting == field.sector(),"mouse reaches star")
+	_check(field.phase == 0,"holding on the star does not auto-lock")
+	_mouse(false)
+	await _wait(.06)
+	_check(field.phase == 1 and not field.gripping,"left mouse release locks star")
 	for role in [0,2]:
 		_press(KEY_1 if role==0 else KEY_3)
 		var key := KEY_R if role==0 else KEY_F

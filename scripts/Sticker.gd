@@ -11,6 +11,10 @@ const PURPLE := Color("#784ec8")
 const ROLES := ["role_head", "role_torso", "role_legs"]
 const PORTRAITS := ["talk_head", "talk_torso", "talk_legs"]
 const COLORS := [YELLOW, MINT, SKY]
+const FEEL_WORDS := {
+	"cold":"차가움", "warm":"따뜻함", "stiff":"빳빳함", "smooth":"매끈함",
+	"light":"가벼움", "heavy":"묵직함"
+}
 
 
 static func box(bg: Color, radius := 16, border := 3, pad := 10, depth := 0) -> StyleBoxFlat:

@@ -3,7 +3,7 @@ extends Node
 ## Stylised comic VFX toolkit (GPUParticles3D billboards + pooled meshes, zero external sprites).
 ## Sprites are generated procedurally by MeshKit.sprite_tex(): star, spark, flake, puff, ring, drop...
 ##
-## Layers: 1 = world, 2 = masked world sonar, 4 = TORSO-only tactile sense.
+## Layers: 1 = world, 2 = masked world sonar.
 
 const MeshKit = preload("res://scripts/MeshKit.gd")
 
@@ -226,7 +226,7 @@ func _process_mat(spread: float, v_min: float, v_max: float, grav: Vector3, scal
 # ---------------------------------------------------------------- ambient
 
 func spawn_ambient_sun_dust(parent: Node3D) -> void:
-	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 2.3, 1.0), 1, true)
+	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 2.3, 1.0), 16, true)
 	p.amount = 260
 	p.lifetime = 9.0
 	p.preprocess = 9.0
@@ -244,7 +244,7 @@ func spawn_ambient_sun_dust(parent: Node3D) -> void:
 
 
 func spawn_cooler_mist(parent: Node3D, pos: Vector3, width: float) -> void:
-	var p: GPUParticles3D = _emitter(parent, pos, 1, true)
+	var p: GPUParticles3D = _emitter(parent, pos, 16, true)
 	p.amount = 46
 	p.lifetime = 3.4
 	p.preprocess = 3.4
@@ -256,92 +256,6 @@ func spawn_cooler_mist(parent: Node3D, pos: Vector3, width: float) -> void:
 	pm.scale_curve = _grow_curve
 	p.process_material = pm
 	p.draw_pass_1 = _sprite_quad("puff", 0.75)
-
-
-# ---------------------------------------------------------------- TORSO tactile sense (layer 4)
-
-func attach_item_tactile_vfx(parent: Node3D, temp_key: String) -> Array:
-	var out: Array = []
-	if temp_key == "cold":
-		var flakes: GPUParticles3D = _emitter(parent, Vector3(0.0, 0.34, 0.0), 4, true)
-		flakes.amount = 14
-		flakes.lifetime = 1.9
-		var pm: ParticleProcessMaterial = _process_mat(70.0, 0.05, 0.22, Vector3(0.0, -0.32, 0.0), 0.5, 1.2, Color(0.62, 0.92, 1.0, 1.0))
-		pm.direction = Vector3(0.0, -1.0, 0.0)
-		pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		pm.emission_sphere_radius = 0.26
-		pm.angular_velocity_min = -90.0
-		pm.angular_velocity_max = 90.0
-		flakes.process_material = pm
-		flakes.draw_pass_1 = _sprite_quad("flake", 0.11, true)
-		out.append(flakes)
-
-		var mist: GPUParticles3D = _emitter(parent, Vector3(0.0, 0.06, 0.0), 4, true)
-		mist.amount = 9
-		mist.lifetime = 2.2
-		var mm: ParticleProcessMaterial = _process_mat(80.0, 0.04, 0.14, Vector3(0.0, -0.12, 0.0), 0.8, 1.5, Color(0.70, 0.92, 1.0, 0.34))
-		mm.direction = Vector3(0.0, -0.2, 1.0)
-		mm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		mm.emission_sphere_radius = 0.2
-		mm.scale_curve = _grow_curve
-		mist.process_material = mm
-		mist.draw_pass_1 = _sprite_quad("puff", 0.42)
-		out.append(mist)
-	else:
-		var steam: GPUParticles3D = _emitter(parent, Vector3(0.0, 0.30, 0.0), 4, true)
-		steam.amount = 10
-		steam.lifetime = 1.7
-		var sm: ParticleProcessMaterial = _process_mat(16.0, 0.22, 0.46, Vector3(0.0, 0.18, 0.0), 0.6, 1.3, Color(1.0, 0.66, 0.34, 0.50))
-		sm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		sm.emission_sphere_radius = 0.16
-		sm.scale_curve = _grow_curve
-		sm.turbulence_enabled = true
-		sm.turbulence_noise_strength = 0.6
-		sm.turbulence_noise_scale = 1.6
-		sm.turbulence_influence_min = 0.05
-		sm.turbulence_influence_max = 0.18
-		steam.process_material = sm
-		steam.draw_pass_1 = _sprite_quad("puff", 0.30)
-		out.append(steam)
-
-		var embers: GPUParticles3D = _emitter(parent, Vector3(0.0, 0.2, 0.0), 4, true)
-		embers.amount = 8
-		embers.lifetime = 1.3
-		var em: ParticleProcessMaterial = _process_mat(30.0, 0.3, 0.7, Vector3(0.0, 0.3, 0.0), 0.4, 1.0, Color(1.0, 0.78, 0.30, 1.0))
-		em.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
-		em.emission_sphere_radius = 0.2
-		embers.process_material = em
-		embers.draw_pass_1 = _sprite_quad("spark", 0.07, true)
-		out.append(embers)
-	return out
-
-
-## Rotating dashed scan ring that hugs whatever TORSO's hands are sensing (layer 4).
-func make_scan_ring(parent: Node3D) -> MeshInstance3D:
-	var ring := MeshInstance3D.new()
-	var tm := TorusMesh.new()
-	tm.inner_radius = 0.31
-	tm.outer_radius = 0.322
-	tm.rings = 48
-	tm.ring_segments = 6
-	ring.mesh = tm
-	ring.layers = 4
-	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var sh := Shader.new()
-	sh.code = """shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
-uniform vec3 col : source_color = vec3(0.5, 0.95, 1.0);
-uniform float power = 1.0;
-void fragment() {
-	float dash = step(0.45, fract(UV.x * 14.0 - TIME * 0.9));
-	ALBEDO = col * (0.25 + 0.55 * dash) * power;
-	ALPHA = (0.15 + 0.6 * dash) * power;
-}"""
-	var sm := ShaderMaterial.new()
-	sm.shader = sh
-	ring.material_override = sm
-	parent.add_child(ring)
-	return ring
 
 
 # ---------------------------------------------------------------- bursts
@@ -412,15 +326,6 @@ func spawn_face_fix(parent: Node3D, world_pos: Vector3) -> void:
 	burst(parent, world_pos, Color(0.50, 1.0, 0.74), 16, "star", 0.10, 1.6, 1, 0.6, -1.5)
 	burst(parent, world_pos, Color(1.0, 0.96, 0.7), 8, "spark", 0.14, 1.0, 1, 0.45, 0.0, true)
 	ring_pop(parent, world_pos, Color(0.6, 1.0, 0.8), 0.36, 0.3)
-
-
-func spawn_temp_puff(parent: Node3D, world_pos: Vector3, temp_key: String) -> void:
-	if temp_key == "cold":
-		burst(parent, world_pos, Color(0.70, 0.94, 1.0), 18, "flake", 0.15, 2.0, 4, 0.9, -1.2, true)
-		ring_pop(parent, world_pos, Color(0.6, 0.9, 1.0), 0.6, 0.4, 4)
-	else:
-		burst(parent, world_pos, Color(1.0, 0.70, 0.36, 0.7), 14, "puff", 0.30, 1.4, 4, 0.9, 1.6)
-		ring_pop(parent, world_pos, Color(1.0, 0.7, 0.3), 0.6, 0.4, 4)
 
 
 func spawn_dust_puff(parent: Node3D, world_pos: Vector3, amount: int = 6) -> void:

@@ -1,0 +1,222 @@
+extends Control
+
+## An interior view of the soles. Only movement, impacts, footing and the
+## checkout belt affect this overlay.
+const UI = preload("res://scripts/Sticker.gd")
+const CYAN := Color("5be9ff")
+const FOAM := Color("b8fff6")
+var _rig
+var _round := -1
+var _field := false
+var _quiet := false
+var _plate := false
+var _planted := false
+var _belt_steady := false
+var _age := 9.
+var _movement := Vector2.ZERO
+var _previous := Vector3.ZERO
+var _time := 0.
+var _wave := 0.
+var _landed := [1.,1.]
+var _hit := 1.
+var _side := Vector2.ZERO
+var _sprint := false
+
+
+func setup(rig) -> void:
+	name = "BootPressure"
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rig = rig
+	_rig.footstep_vibration.connect(_step)
+	_rig.bump_vibration.connect(_bump)
+	hide()
+
+
+func _reset() -> void:
+	_plate = false
+	_planted = false
+	_belt_steady = false
+	_age = 9.
+	_movement = Vector2.ZERO
+	_previous = _rig.global_position
+	_landed.fill(1.)
+	_hit = 1.
+	_sprint = false
+	_round = _rig.round_id
+
+
+func _can_see() -> bool:
+	return _rig.active and _rig.active_role_view == 2 and NetworkManager.local_role == 2
+
+
+func read_sole(s: Dictionary) -> void:
+	if s.role != 2 or not _can_see():
+		return
+	if _round != _rig.round_id:
+		_reset()
+	_plate = s.shelf.bay >= 0
+	_planted = _plate and s.shelf.sampled
+	var steady: bool = s.item_on_belt and s.tuned and not s.solved and not s.paid
+	if steady and not _belt_steady:
+		_age = 0.
+	_belt_steady = steady
+
+
+func _step(_at: Vector3, loud: bool, _yaw: float, side: float) -> void:
+	if _can_see():
+		_landed[int(side>0.)] = 0.
+		_sprint = loud or _movement.length() > 4.65
+
+
+func _bump(at: Vector3) -> void:
+	if not _can_see():
+		return
+	var v: Vector3 = _rig.to_local(at)
+	_side = Vector2(v.x,v.z).normalized()
+	_hit = 0.
+
+
+func _process(dt: float) -> void:
+	if not _can_see():
+		if visible:
+			hide()
+			_reset()
+		return
+	if _round != _rig.round_id:
+		_reset()
+	show()
+	_quiet = _rig.reduce_motion
+	_field = _rig.get_parent().mission.active
+	_time += dt
+	_wave += dt*(1.8+clampf(_movement.length()/5.5,0.,1.)*7.)
+	if _belt_steady:
+		_age += dt
+	_hit += dt
+	for i in 2:
+		_landed[i] += dt
+	queue_redraw()
+
+
+func _physics_process(dt: float) -> void:
+	if not _can_see() or _round != _rig.round_id:
+		return
+	# Use actual displacement, including slides, remote strides and impulses.
+	# Read it on motor ticks so a fast screen cannot dilute a sprint.
+	var d: Vector3 = _rig.global_basis.transposed()*(_rig.global_position-_previous)
+	_previous = _rig.global_position
+	var speed := Vector2(d.x,d.z)/maxf(dt,.0001)
+	if d.length_squared() > 1.:
+		speed = Vector2.ZERO
+	_movement = _movement.lerp(speed.limit_length(7.),1.-exp(-dt*14.))
+
+
+func _toe(i: int) -> Vector2:
+	# Project the shoe's own front pivot using the canvas height. Screen
+	# pixels and canvas units differ under window stretch.
+	var shoe: Node3D = _rig._left_foot if i==0 else _rig._right_foot
+	var cam: Camera3D = _rig.cam_legs
+	var local := cam.to_local(shoe.to_global(Vector3(0,.18,-.23)))
+	var scale_px := size.y/(-2.*local.z*tan(deg_to_rad(cam.fov)*.5))
+	return size*.5+Vector2(local.x,-local.y)*scale_px
+
+
+func _draw() -> void:
+	if not _can_see() or size.y < 1.:
+		return
+	var k := minf(size.x/1366.,size.y/768.)
+	var center := Vector2(size.x*.5,size.y*.618)
+	var load := clampf(_movement.length()/5.5,0.,1.)
+	var color := UI.MINT if _plate and not _field else CYAN
+	if _sprint and load>.79:
+		color = UI.YELLOW
+	for i in 2:
+		_sole(i,k,load,color)
+	if not _field:
+		draw_set_transform(center,0.,Vector2.ONE*k)
+		if _belt_steady:
+			_checkout()
+		elif not _plate or load >= .08:
+			_drift(load,color)
+		draw_set_transform(Vector2.ZERO)
+	if _hit < .36:
+		var weight := 1.-smoothstep(.08,.36,_hit)
+		var n := _side if not _side.is_zero_approx() else Vector2.UP
+		var pos := size*.5+Vector2(n.x*size.x*.29,n.y*size.y*.28)
+		draw_set_transform(pos,n.angle()+PI*.5,Vector2.ONE*k)
+		_burst(UI.CORAL,weight,0. if _quiet else _hit*80.)
+		draw_set_transform(Vector2.ZERO)
+
+
+func _sole(i: int,k: float,load: float,color: Color) -> void:
+	var p := _toe(i)
+	var phase: float = _landed[i]
+	var stamp: bool = _rig._stomp_side==(1. if i==1 else -1.) and _rig._stomp_time<.66
+	if stamp:
+		phase = maxf(0.,_rig._stomp_time-.16)
+	var touch := 1.-smoothstep(.01,.43 if stamp else .22,phase)
+	var pressure := maxf(touch,float(_rig._impact_weight))
+	var tone := color.lerp(UI.CORAL,clampf(_rig._impact_weight,0.,1.))
+	# Elliptical contact shadows hug the projected toes. Leave a notch for
+	# the sneakers; only the front edge and their outer flanks are painted.
+	draw_set_transform(p,0.,Vector2(k,k*.60))
+	var r := 112. if _quiet else 112.+load*7.+pressure*9.
+	draw_arc(Vector2.ZERO,r,3.1,6.32,42,Color(tone,.08+.13*pressure),24.,true)
+	draw_arc(Vector2.ZERO,r,3.17,6.25,42,Color(tone,.4+.5*pressure),4.,true)
+	draw_arc(Vector2.ZERO,r+11.,3.65,5.78,32,Color(tone,.2+.5*pressure),3.,true)
+	if _planted and not _field and load < .08:
+		draw_arc(Vector2.ZERO,112.,3.65,5.78,32,Color(FOAM,.85),5.,true)
+	if pressure>.01 and not _quiet:
+		draw_arc(Vector2.ZERO,r+20.+26.*(1.-pressure),3.24,6.18,34,Color(FOAM,pressure*.75),4.,true)
+	if stamp and _rig._stomp_time>=.16 and not _quiet:
+		_burst(tone,touch,40.*(1.-touch))
+	draw_set_transform(Vector2.ZERO)
+
+
+func _burst(tone: Color,alpha: float,dist: float) -> void:
+	for i in range(-3,4):
+		var n := Vector2.UP.rotated(i*.33)
+		var p := n*(92.+dist)
+		draw_line(p,p+n*(23. if i%2 else 44.),Color(tone,alpha),8.,true)
+		draw_circle(p+n*58.,4.,Color(UI.PAPER,alpha),true,-1.,true)
+
+
+func _drift(load: float,tone: Color) -> void:
+	# A tactile velocity trace, not a waypoint. No graphic points towards
+	# a shelf or gives away a safe route. It settles to a low hum at rest.
+	var path := PackedVector2Array()
+	var travel := 0. if _quiet else _wave
+	for i in range(-42,43):
+		var u := i/42.
+		var envelope := (1.-u*u)*(1.-u*u)
+		var v := sin(u*19.+travel)*sin(u*9.-travel*.35)
+		path.append(Vector2(u*164.,(7.+34.*load)*envelope*v))
+	draw_polyline(path,Color(tone,.09),12.,true)
+	draw_polyline(path,Color(tone,.36+.4*load),3.,true)
+	if load<.08:
+		return
+	var n := _movement.normalized()
+	draw_set_transform(Vector2(size.x*.5,size.y*.618),n.angle()+PI*.5,Vector2.ONE*minf(size.x/1366.,size.y/768.))
+	for i in 3:
+		var u := float(i) if _quiet else fposmod(i+_time*3.,3.)
+		var c := Vector2(0.,-46.-u*25.)
+		var alpha := load*(.78 if _quiet else sin(u*PI/3.))
+		var points := PackedVector2Array([c+Vector2(-24,8),c+Vector2(0,-6),c+Vector2(24,8)])
+		draw_polyline(points,Color(tone,alpha),7.,true)
+
+
+func _checkout() -> void:
+	# The roller hum settles between two planted boots. A later sonar
+	# pulse must not look like the belt has started moving again.
+	var motion := 0. if _quiet else 1.-smoothstep(.04,.54,_age)
+	var path := PackedVector2Array()
+	for i in range(-36,37):
+		var u := i/36.
+		path.append(Vector2(u*124.,motion*20.*(1.-u*u)*sin(u*20.-_wave*2.)))
+	draw_polyline(path,Color(CYAN,.15),13.,true)
+	draw_polyline(path,CYAN,3.,true)
+	for side in [-1,1]:
+		var pos := Vector2(side*124.,0.)
+		draw_circle(pos,16.,Color("304165"),true,-1.,true)
+		draw_circle(pos,10.,UI.SKY,false,4.,true)
+		draw_circle(pos,3.,FOAM,true,-1.,true)

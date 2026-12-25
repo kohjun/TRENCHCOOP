@@ -38,12 +38,13 @@ func configure(main) -> void:
 			for i in int(span/.32):
 				_box(panel,Vector3(.2+i*.32-span*.5,.017,side*1.),Vector3(.16,.005,.139),"ffce54",.5)
 	cart.name = "RestockCart"
+	preload("res://scripts/LocationDetails.gd").new().install(cart,"cart")
 	_box(cart,Vector3(0,.26,0),Vector3(1.46,.12,.77),"3a3153")
 	for x in [-.53,.53]:
 		for z in [-.31,.31]:
 			var tire := MeshInstance3D.new()
 			cart.add_child(tire)
-			tire.mesh = Kit.cyl(.137,.08,16)
+			tire.mesh = Kit.cyl(.137,.08,28)
 			tire.rotation.x = PI*.5
 			tire.position = Vector3(x,.156,z)
 			tire.material_override = VisualAssets.cartoon_paint(Color("292539"))

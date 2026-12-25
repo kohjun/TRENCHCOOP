@@ -1,9 +1,10 @@
 extends Node
 
-## Launch with tests/coop.ps1. The solo tour uses ordinary key events for every
+## Launch with tests/coop.ps1. The solo tour uses keyboard and mouse events for every
 ## movement and interaction, including the high and low shelf posture changes.
 ## The multi-process tests stage positions on the host to isolate ENet actions.
 
+const Grip = preload("res://tests/MouseGrip.gd")
 @onready var main = $Main
 @onready var rig = main.rig
 var players: int
@@ -11,15 +12,12 @@ var finished := false
 var acknowledgements := {}
 var auto_fix := false
 var _fix_cd := 0.0
-var symbols_from_head: Array = []
-var slots_from_legs: Array = []
-var _mistakes_before_scan := 0
 var _wrong_before_scan := 0
 var _rejected_round := -1
 var _rejected_version := -1
 var _staged_tier := ""
 var _staged_id := ""
-const SYMBOL_KEYS := [KEY_J, KEY_K, KEY_L]
+var _parcel_cues := []
 
 
 func _ready() -> void:
@@ -27,6 +25,8 @@ func _ready() -> void:
 		get_tree().quit(1)
 		return
 	get_tree().create_timer(135).timeout.connect(func(): _check(false, "deadline"))
+	main.parcel.foley.triggered.connect(func(action,started):
+		_parcel_cues.append([action,started]))
 	_run.call_deferred()
 
 
@@ -108,35 +108,43 @@ func _repair() -> void:
 		_press(key)
 
 
-func _decode(slots: Array, symbols: Array) -> Array:
-	var sorted := symbols.duplicate()
-	sorted.sort()
-	_check(sorted == [0, 1, 2], "three distinct symbols")
-	_check(slots.size() == 2 and slots[0] != slots[1] and slots[0] in sorted and slots[1] in sorted, "two distinct slots")
-	return [symbols[slots[0]], symbols[slots[1]]]
+func _pick_item(id: String) -> void:
+	_check(NetworkManager.local_role == NetworkManager.Role.ARMS, "only Arms grab a product")
+	_check(main.team._focus_id == id and main.held_item_node == null, "reachable cloud")
+	var item: Node3D = main.team._cache[id]
+	var scan: Dictionary = main._build_hud_state(item).tactile_scan
+	_check(scan == {"mode":"ready"}, "looking does not reveal properties")
+	Grip.edge(get_viewport(),true)
+	await _wait(.28)
+	scan = main._build_hud_state(item).tactile_scan
+	_check(scan == {"mode":"grip"} and main.held_item_node == null, "partial hold gives no property or pickup")
+	await _until(func(): return main.held_item_node == item, "mouse hold picks up the item", 3)
+	Grip.edge(get_viewport(),false)
+	await _wait(.1)
+	scan = main._build_hud_state(null).tactile_scan
+	_check(scan.size() == 1 and scan.has("mode"), "no property readout while carrying")
+	_check(main.held_item_node == item, "release keeps the cloud in hand")
 
 
-func _enter(code: Array) -> void:
-	for symbol in code:
-		_press(SYMBOL_KEYS[symbol])
+func _ignore_old_keys() -> void:
+	var version: int = main.relay.revision
+	for key in [KEY_J, KEY_K, KEY_L]:
+		_press(key)
+	_check(main.relay.revision == version and not main.relay.solved and not main.reviewing, "legacy keys have no effect")
 
 
-func _solo_read_pulses() -> Array:
+func _solo_read_pulses() -> void:
 	_check(main.belt_scanned and not main.reviewing and not main.relay.tuned and main.stomp_cooldown <= 0.0, "fresh pulse reading required")
-	var errors: int = main.relay.errors
 	_press(KEY_2)
-	_enter([0, 1])
+	_ignore_old_keys()
 	_press(KEY_F)
 	_check(not main.paid and not main.reviewing and not main.relay.tuned and not main.relay.solved, "body cannot tune")
-	_check(main.relay.entered.is_empty() and main.relay.errors == errors, "symbols ignored until tuned")
 	_press(KEY_3)
 	_press(KEY_F)
 	_check(main.relay.tuned, "legs read pulses")
-	var code := _decode(main.relay.slots, main.relay.symbols)
-	_enter(code)
-	_check(main.relay.entered.is_empty() and not main.relay.solved, "legs cannot input payment")
+	_check(not main.relay.solved and not main.reviewing, "legs cannot submit payment")
 	_press(KEY_2)
-	return code
+	_ignore_old_keys()
 
 
 func _submit_for_review(expect_payment: bool) -> void:
@@ -145,13 +153,12 @@ func _submit_for_review(expect_payment: bool) -> void:
 	var item: Node3D = main.belt_item_node
 	var wrong: int = main.wrong_count
 	var version: int = main.relay.revision
-	var errors: int = main.relay.errors
-	_check(item != null and main.item_on_belt and main.belt_scanned and main.relay.solved, "ready for submission")
+	_check(item != null and main.item_on_belt and main.belt_scanned and main.relay.tuned, "ready for submission")
 	_check(not main.paid, "submission required")
 	if NetworkManager.local_role == NetworkManager.Role.ARMS:
 		# The other seats may already have received this peer's submission.
-		_check(not main.reviewing, "no automatic submission")
-		_check(SoundFX.score.scene_name() == "till", "cipher solved without disclosing the result")
+		_check(not main.reviewing and not main.relay.solved, "no automatic submission")
+		_check(SoundFX.score.scene_name() == "till", "waiting for the handoff without disclosing the result")
 		_press(KEY_F)
 	await _until(func(): return main.reviewing, "cashier starts review", 2)
 	if finished:
@@ -176,19 +183,18 @@ func _submit_for_review(expect_payment: bool) -> void:
 		_press(KEY_F)
 		_press(KEY_F)
 		_press(KEY_G)
-		_enter([0, 0])
 	await _wait(2.05)
 	_check(main.reviewing and not main.match_ended and not main.paid and main.wrong_count == wrong, "no early verdict")
 	_check(SoundFX.score.scene_name() == "jury", "stale verdict and repeated inputs cannot change the cue")
 	_check(main.belt_item_node == item and main.item_on_belt and main.belt_scanned, "same product pending")
-	_check(main.relay.solved and main.relay.revision == version and main.relay.errors == errors, "review ignores duplicate inputs")
+	_check(main.relay.solved and main.relay.revision == version, "review ignores duplicate inputs")
 	_check(absf(main.elapsed_sec - elapsed) < .01 and absf(main.suspicion - meter) < .01, "timer and suspicion frozen")
 	await _until(func(): return not main.reviewing, "cashier verdict", 2)
 	var seconds := float(Engine.get_physics_frames() - start_frame) / Engine.physics_ticks_per_second
 	_check(absf(seconds - 2.8) < .17, "review lasts 2.8 seconds (got %.2f)" % seconds)
 	_check(rig.active and not main.match_ended and main.paid == expect_payment, "review restores controls")
 	_check(SoundFX.score.scene_name() == ("escape" if expect_payment else "sneak"), "music resolves with the robot announcement")
-	_check(main.wrong_count == wrong + int(not expect_payment) and main.relay.errors == errors, "single verdict, separate error totals")
+	_check(main.wrong_count == wrong + int(not expect_payment), "one verdict per submission")
 	if expect_payment:
 		_check(main.belt_scanned and main.relay.solved, "correct offering paid automatically")
 		return
@@ -198,7 +204,7 @@ func _submit_for_review(expect_payment: bool) -> void:
 	_check(item.in_world and not item.on_belt and item.global_position == item.home_pos, "rejected product back on shelf")
 	_check(main.relay.stamps == 0 and main.relay.candidate.is_empty(), "rejection clears both confirmations")
 	_check(not main.relay.solved and not main.relay.tuned and main.relay.revision > version, "rejected challenge invalidated")
-	_check(main.relay.entered.is_empty() and main.relay.slots.is_empty() and main.relay.symbols.is_empty(), "rejected clues cleared")
+	_check(main.relay.felt_id.is_empty(), "rejection clears tactile confirmation")
 	if NetworkManager.is_host_or_solo():
 		_check(absf(main.suspicion - meter - 18.) < .75, "rejection adds 18 suspicion once")
 
@@ -229,11 +235,26 @@ func _position() -> Vector2:
 	return Vector2(rig.global_position.x, rig.global_position.z)
 
 
+func _steady_coat() -> void:
+	# The longer tactile check changes when a moving hazard crosses the route.
+	# Use the ordinary reaction controls rather than moving the player back.
+	if not NetworkManager.is_solo or NetworkManager.bot_test or main.mishaps.card < 0:
+		return
+	var previous := NetworkManager.local_role
+	var keys := [KEY_1,KEY_2,KEY_3]
+	for role in main.mishaps.seat_order:
+		if main.mishaps.can_press(role):
+			_press(keys[role])
+			_press(KEY_B)
+	_press(keys[previous])
+
+
 func _turn(yaw: float) -> void:
 	var diff := wrapf(yaw - rig.rotation.y, -PI, PI)
 	var key := KEY_A if diff > 0 else KEY_D
 	_key(key, true)
 	while absf(wrapf(yaw - rig.rotation.y, -PI, PI)) > 0.021 and not main.match_ended:
+		_steady_coat()
 		await get_tree().physics_frame
 	_key(key, false)
 
@@ -247,6 +268,7 @@ func _walk(destination: Vector2) -> void:
 	_key(KEY_W, true)
 	while (destination - _position()).dot(diff.normalized()) > 0.36 and not main.match_ended:
 		_check(Time.get_ticks_msec() - start < 7000, "walk to %s" % destination)
+		_steady_coat()
 		await get_tree().physics_frame
 	_key(KEY_W, false)
 	await _wait(0.42)
@@ -405,13 +427,14 @@ func _solo_tour() -> void:
 		await _wait(.35)
 		_check(main.team._focus_id == item.item_id and rig.height_stance == item.height_tier, "centered on target row")
 		_press(KEY_R)
-		_check(main.relay.stamps == 0, "legs must read first")
+		_check(main.relay.stamps == 0, "legs must plant feet before bracing")
 		_press(KEY_F)
 		await _wait(.25)
 		_press(KEY_R)
-		_check(main.relay.stamps == 0 and main.team._sample_lock > 0., "cannot stamp during reading")
+		_check(main.relay.stamps == 0 and main.team._sample_lock > 0., "cannot stamp while feet settle")
 		await _wait(.85)
-		_check(main.team.can_brace(item) and main.team.reads[item.bay_id] == item.pattern_id, "slot pressure and rhythm")
+		_check(main.team.can_brace(item) and main.team.sampled_bay(item.bay_id), "stable footing")
+		_check(not main.team.state(item,2).has("pattern"), "no floor rhythm")
 		_press(KEY_1)
 		_key(KEY_J, true)
 		await _wait(.57)
@@ -422,10 +445,15 @@ func _solo_tour() -> void:
 		await _wait(.25)
 		_press(KEY_R)
 		_check(main.relay.stamps == 1, "head confirms product")
+		if zone == "fridge":
+			_press(KEY_2)
+			await Grip.hold(get_tree(),.2)
+			_check(main.held_item_node == null, "short press cancels without pickup")
 		_press(KEY_3)
 		_key(posture, zone == "center")
 		await _wait(.35)
 		_check(main.team._focus_id != item.item_id and main.relay.stamps == 0, "changing rows clears approval")
+		_check(main.probe.progress(item) == 0., "no lingering input after a row change")
 		_key(posture, zone != "center")
 		await _wait(.35)
 		_press(KEY_1)
@@ -441,7 +469,7 @@ func _solo_tour() -> void:
 		_check(count == 1, "only one highlight")
 		_press(KEY_R)
 		_press(KEY_F)
-		_check(main.held_item_node == null and main.relay.stamps == 1, "arms cannot confirm or skip legs")
+		_check(main.held_item_node == null and main.relay.stamps == 1, "Arms cannot select with keyboard shortcuts")
 		_press(KEY_3)
 		_press(KEY_R)
 		_check(main.relay.stamps == 5, "both confirm same item")
@@ -451,13 +479,20 @@ func _solo_tour() -> void:
 		_press(KEY_2)
 		_key(KEY_SHIFT, true)
 		await _wait(.35)
-		_press(KEY_F)
+		await Grip.hold(get_tree())
 		_check(rig.arms_tucked and main.held_item_node == null, "tucked hands cannot grab")
 		_key(KEY_SHIFT, false)
 		await _wait(.1)
 		_check(main.relay.stamps == 5 and rig.height_stance == item.height_tier, "tucking preserves stationary confirmations")
-		_press(KEY_F)
-		_check(main.held_item_node == item, "grab")
+		_key(KEY_F,true)
+		await _wait(.85)
+		_key(KEY_F,false)
+		await _wait(.1)
+		_check(main.held_item_node == null, "F cannot grab even after both teammates mark the item")
+		await _pick_item(item.item_id)
+		_press(KEY_1)
+		_press(KEY_2)
+		_check(main.held_item_node == item, "pickup persists across role changes")
 		_key(KEY_SHIFT, true)
 		await _wait(0.1)
 		_press(KEY_G)
@@ -466,6 +501,7 @@ func _solo_tour() -> void:
 		await _wait(0.1)
 		_press(KEY_G)
 		_check(item.in_world and item.global_position == item.home_pos and main.relay.stamps == 0, "return clears stamps")
+		_check(main.relay.felt_id.is_empty(), "return clears previous grip")
 		_press(KEY_F)
 		_check(main.held_item_node == null, "return invalidates pickup")
 		await _wait(0.4)
@@ -474,13 +510,11 @@ func _solo_tour() -> void:
 		if zone != "center":
 			_key(posture, true)
 			await _wait(0.35)
-		_press(KEY_R)
-		_check(main.relay.stamps == 4, "legs can confirm first")
-		_press(KEY_1)
-		_press(KEY_R)
+		_check(main.relay.stamps == 0,"no teammate marks on the returned item")
 		_press(KEY_2)
-		_press(KEY_F)
-		_check(main.held_item_node == item, "regrab")
+		await _wait(.1)
+		await _pick_item(item.item_id)
+		_check(main.held_item_node == item, "regrab without any teammate marks")
 		_key(posture, false)
 		_press(KEY_TAB)
 		_press(KEY_1)
@@ -498,31 +532,16 @@ func _solo_tour() -> void:
 		_press(KEY_2)
 		_press(KEY_G)
 		_press(KEY_F)
-		_enter([0, 1])
 		_check(main.item_on_belt and not main.belt_scanned and not main.relay.solved and not main.reviewing and not main.paid, "scan lock")
 		_check(SoundFX.score.scene_name() == "till", "counter starts on placement")
 		_press(KEY_1)
 		await _wait(2.1)
 		if auto_fix:
 			_repair()
-		var code := _solo_read_pulses()
-		_press(KEY_F)
-		_check(not main.reviewing and not main.paid, "checkout needs code")
-		if zone == "center":
-			var prior: float = main.suspicion
-			_enter([code[1], code[0]])
-			_check(not main.relay.solved and main.suspicion > prior and main.relay.errors == 1, "wrong order penalty")
-			var previous := code
-			code = _solo_read_pulses()
-			_check(code != previous, "old code invalid")
-		_press(SYMBOL_KEYS[code[0]])
-		_press(KEY_F)
-		_check(not main.relay.solved and not main.reviewing, "one symbol insufficient")
-		_press(SYMBOL_KEYS[code[1]])
-		_check(main.relay.solved and not main.paid, "correct sequence unlocks payment")
+		_solo_read_pulses()
 		if not auto_fix:
 			_press(KEY_F)
-			_check(not main.paid and not main.reviewing and not main.relay.face_clear(rig), "face blocks submission even with solved code")
+			_check(not main.paid and not main.reviewing and not main.relay.face_clear(rig), "a broken disguise blocks handoff")
 			_press(KEY_1)
 			_repair()
 			_press(KEY_2)
@@ -589,6 +608,7 @@ func _host() -> void:
 	await _step("legs_only")
 	await _step("locked")
 	await _step("head_second")
+	await _step("short_click")
 	await _step("grab")
 	_check(main.held_item_node == _item("trap_tactile"), "wrong item available")
 	await _team_checkout(false)
@@ -616,7 +636,7 @@ func _host() -> void:
 	await _assemble(["guest2", "guest3", "host"], 3)
 	await _step("rejoined")
 	await _step("sidestep")
-	# Verify the same checkout with a remote legs player receiving the slots.
+	# Verify the same checkout with a remote legs player reading the counter.
 	await _checkout()
 	await _step("leave")
 	await _until(func(): return not main.playing, "team member quit")
@@ -624,18 +644,24 @@ func _host() -> void:
 
 
 func _assemble(names: Array, style: int) -> void:
-	# No role is assigned by the test. Each peer claims its own position
-	# through the same RPC as the preparation screen, then observes the result.
+	var order := await _plan_and_buckle(names, style)
+	NetworkManager.enter_mart()
+	await _step("entry", order)
+
+
+func _plan_and_buckle(names: Array, style: int) -> Array:
+	# Each peer proposes their own role and accepts the complete plan.
+	# The same steps are shared by the encore and campaign tours.
 	await _step("prep")
 	NetworkManager.choose_coat(style)
 	var order := []
 	for nickname in names:
 		var id: int = NetworkManager.peer_names.find_key(nickname)
 		order.append(id)
-		await _step("climb", [id, order.duplicate(), style])
+	await _step("roles", [order, style])
+	await _step("confirm_roles", order)
 	await _step("buckle", order)
-	NetworkManager.enter_mart()
-	await _step("entry", order)
+	return order
 
 
 func _checkout() -> void:
@@ -646,28 +672,20 @@ func _checkout() -> void:
 	await _step("locked")
 	await _step("read_plate")
 	await _step("legs_second")
+	await _step("short_click")
 	await _step("grab")
 	_check(main.held_item_node == _item("target"), "remote pickup")
-	await _team_checkout(true, true)
+	await _team_checkout(true)
 
 
-func _team_checkout(expect_payment: bool, retry_code := false) -> void:
+func _team_checkout(expect_payment: bool) -> void:
+	await _step("shake")
 	rig.global_position = main.mart.checkout_pos + Vector3.UP * 0.1
 	await _step("place")
 	await _step("pay_early")
 	await _until(func(): return main.belt_scanned, "barcode")
 	await _step("scan")
 	await _step("tune")
-	var code := _decode(slots_from_legs, symbols_from_head)
-	if retry_code:
-		var prior := code
-		await _step("wrong_code", [code[1], code[0]])
-		await _step("relock")
-		await _step("retune")
-		code = _decode(slots_from_legs, symbols_from_head)
-		_check(code != prior, "network code regenerated")
-		await _step("stale", prior)
-	await _step("solve", code)
 	await _step("submit", [expect_payment])
 
 
@@ -680,13 +698,10 @@ func _stage(item: Node3D) -> void:
 
 func _step(action: String, code: Array = []) -> void:
 	acknowledgements.clear()
-	if action in ["stance", "note", "reply", "read_plate"]:
+	if action in ["stance", "note", "reply", "read_plate", "grab"]:
 		code = [_staged_tier, _staged_id]
 		if action == "read_plate":
 			code.append(not main.team.sampled_bay(main.mart.plate_at(rig.global_position)))
-	if action in ["tune", "retune"]:
-		slots_from_legs = []
-		symbols_from_head = []
 	_execute.rpc(action, code)
 	await _until(func(): return acknowledgements.size() == players, action, 6)
 	if not finished:
@@ -708,10 +723,16 @@ func _execute(action: String, code: Array) -> void:
 			_check(NetworkManager.preparing and not NetworkManager.match_active and not main.playing, "no play before entry")
 			_check(not rig.active and main.lobby._page == "prep" and main.lobby._prep.is_visible_in_tree(), "preparation visible")
 			_check(NetworkManager.stack_ids.is_empty() and not NetworkManager.buckled, "fresh tower")
+			_check(NetworkManager.role_plan == [0,0,0] and NetworkManager.role_votes.is_empty(), "fresh role plan")
 			_check(NetworkManager.peer_roles.values().count(-1) == 3 and NetworkManager.local_role == -1, "roles unassigned")
-		"climb":
-			if multiplayer.get_unique_id() == code[0]:
-				NetworkManager.climb()
+		"roles":
+			var slot: int = code[0].find(multiplayer.get_unique_id())
+			_check(slot >= 0, "player in proposed lineup")
+			NetworkManager.choose_role(NetworkManager.STACK_ORDER[slot])
+			await _until(func(): return NetworkManager.role_plan == code[0], "synchronized proposal", 2)
+		"confirm_roles":
+			NetworkManager.confirm_roles()
+			await _until(func(): return NetworkManager.stack_ids == code, "unanimous team", 2)
 		"buckle":
 			if multiplayer.get_unique_id() == code[2]:
 				NetworkManager.buckle()
@@ -785,12 +806,11 @@ func _execute(action: String, code: Array) -> void:
 					_press(KEY_F)
 					_press(KEY_R)
 				await _wait(.3)
-				_check((main.relay.stamps & 4) == 0 and main.team._sample_lock > 0., "cannot brace before reading completes")
-				await _until(func(): return main.team._sample_lock <= 0., "read lock", 2)
-			_check(main.team.sampled_bay(bay) and main.team._sample_lock <= 0., "plate read")
-			_check(main.team.reads.has(bay) == legs, "only legs receive the rhythm")
-			if legs:
-				_check(main.team.reads[bay] == main.mart.pattern_for_bay(bay), "right plate rhythm")
+				_check((main.relay.stamps & 4) == 0 and main.team._sample_lock > 0., "cannot brace before boots settle")
+				await _until(func(): return main.team._sample_lock <= 0., "brace delay", 2)
+			_check(main.team.sampled_bay(bay) and main.team._sample_lock <= 0., "footing synced")
+			var footing: Dictionary = main.team.state(null,NetworkManager.local_role)
+			_check(footing.sampled and not footing.has("pattern") and not footing.has("listening"), "no rhythm sent to any seat")
 		"head", "head_second":
 			if head:
 				_press(KEY_R)
@@ -804,57 +824,74 @@ func _execute(action: String, code: Array) -> void:
 				var missing := NetworkManager.Role.HEAD if main.relay.stamps == 4 else NetworkManager.Role.LEGS
 				main._request_input.rpc_id(1, main.match_seed, missing, main.relay.candidate, -1, main.relay.revision)
 				_press(KEY_F)
-		"grab", "pay_early":
+		"short_click":
 			if arms:
 				_press(KEY_F)
-				if action == "pay_early":
-					_enter([0, 1])
+				# A remote pickup request cannot replace the host's hold timer.
+				rig.trigger_arms_grab_or_pay()
+				await Grip.hold(get_tree(),.18)
+		"grab":
+			if arms:
+				await _pick_item(code[1])
+			else:
+				await _until(func(): return main.held_item_node == main.team._cache[code[1]], "remote mouse pickup", 4)
+				var state: Dictionary = main._build_hud_state(null)
+				_check(state.tactile_scan == {"mode":"empty"}, "no property readout on other seats")
+		"shake":
+			_parcel_cues.clear()
+			await _wait(.12)
+			if arms:
+				Grip.edge(get_viewport(),true)
+				for x in [75.,-80.]:
+					var motion := InputEventMouseMotion.new()
+					motion.button_mask = MOUSE_BUTTON_MASK_LEFT
+					motion.relative = Vector2(x,0.)
+					Input.parse_input_event(motion)
+					Input.flush_buffered_events()
+					await _wait(.04)
+				Grip.edge(get_viewport(),false)
+				_check(rig._touch.flutter>0.,"physical stroke reversal")
+			await _wait(.4)
+		"pay_early":
+			if arms:
+				_press(KEY_F)
 		"place":
-			_mistakes_before_scan = main.relay.errors
 			_wrong_before_scan = main.wrong_count
 			if legs:
 				_key(KEY_SPACE, false)
 				_key(KEY_C, false)
 			if arms:
 				_press(KEY_G)
-		"scan", "relock":
+		"scan":
 			if head:
 				_repair()
 			elif arms:
-				_enter([0, 1])
+				_ignore_old_keys()
 				_press(KEY_F)
-				main._request_input.rpc_id(1, main.match_seed, NetworkManager.Role.ARMS, "", 0, main.relay.revision)
-		"tune", "retune":
+		"tune":
 			if legs:
 				_press(KEY_F)
-		"wrong_code", "solve":
-			if arms:
-				_enter(code)
-		"stale":
-			if arms:
-				# Simulate a delayed symbol arriving after a new code was issued.
-				main._request_input.rpc_id(1, main.match_seed, NetworkManager.Role.ARMS, "", code[0], main.relay.revision - 1)
+			elif arms:
+				await _until(func(): return main.relay.tuned, "remote counter ready", 2)
+				_ignore_old_keys()
 		"submit":
 			await _submit_for_review(code[0])
 	await _wait(0.25)
-	if action == "tune" and _rejected_round == main.match_seed:
-		# A belated packet from the rejected product cannot be the first
-		# symbol of the replacement product, even in the same round.
-		if arms:
-			main._request_input.rpc_id(1, main.match_seed, NetworkManager.Role.ARMS, "", 0, _rejected_version)
-		await _wait(.18)
-	if action in ["place", "pay_early", "scan", "tune", "wrong_code", "relock", "retune", "stale", "solve"]:
+	if action in ["place", "pay_early", "scan", "tune"]:
 		_check(main.wrong_count == _wrong_before_scan and not main.paid and not main.reviewing, "no verdict before F")
-		_check(SoundFX.score.scene_name() == "till", "counter music through scan, errors and retries")
+		_check(SoundFX.score.scene_name() == "till", "counter music until the handoff")
 	match action:
 		"ready":
 			for id in NetworkManager.peer_roles:
 				_check(NetworkManager.peer_ready.get(id, false), "ready synced")
 		"two_blocked":
 			_check(not main.playing and not NetworkManager.match_active and not NetworkManager.preparing and not NetworkManager.can_start_match(), "two ready still blocked")
-		"climb":
-			_check(NetworkManager.stack_ids == code[1] and NetworkManager.coat_style == code[2], "tower and coat synchronized")
-			_check(not NetworkManager.buckled and not main.playing and not rig.active, "climb does not start play")
+		"roles":
+			_check(NetworkManager.role_plan == code[0] and NetworkManager.coat_style == code[1], "proposal and coat synchronized")
+			_check(NetworkManager.stack_ids.is_empty() and NetworkManager.role_votes.is_empty(), "proposal alone cannot stack")
+		"confirm_roles":
+			_check(NetworkManager.stack_ids == code, "stack after unanimous consent")
+			_check(not NetworkManager.buckled and not main.playing and not rig.active, "agreement does not start play")
 		"buckle":
 			_check(NetworkManager.stack_ids == code and NetworkManager.buckled and not main.playing, "head seals coat, waits for host")
 			_check(SoundFX.score.scene_name() == "tailor", "no premature mart music")
@@ -880,27 +917,26 @@ func _execute(action: String, code: Array) -> void:
 		"head_second", "legs_second":
 			_check(main.relay.stamps == 5, "both stamps synced")
 		"locked":
-			_check(main.held_item_node == null and main.relay.stamps != 5, "arms cannot bypass missing stamp")
+			_check(main.held_item_node == null and main.relay.stamps != 5, "no forged teammate input or keyboard pickup")
+		"short_click":
+			_check(main.held_item_node == null and main.relay.felt_id.is_empty(), "short click and keyboard do not grab")
 		"grab":
 			_check(main.held_item_node != null, "held item synced")
 			_check(not main.hud.inspection.visible and main.held_item_node._mesh_root.get_child_count()==1,"remote grab ends inspection and restores mesh")
 			_key(KEY_X, false)
+		"shake":
+			if legs:
+				_check(["shake",true] in _parcel_cues,"hear actual remote shake")
+			else:
+				_check(_parcel_cues.is_empty(),"no product audio sent to Head or Arms")
+			print("PARCEL role=",NetworkManager.local_role," received=",_parcel_cues)
 		"place":
 			_check(main.held_item_node == null and main.item_on_belt and not main.belt_scanned, "place synced")
 		"pay_early":
 			_check(main.item_on_belt and not main.belt_scanned and not main.paid and main.belt_item_node.position.z > 4.35, "belt moving")
-		"scan", "wrong_code", "relock", "tune", "retune", "stale":
-			var tuned := action in ["tune", "retune", "stale"]
-			_check(main.relay.tuned == tuned, "pulse lock synced")
-			_check(main.belt_scanned and not main.relay.solved and not main.paid, "code lock")
-			var expected_errors := _mistakes_before_scan + int(action not in ["scan", "tune"])
-			_check(main.relay.errors == expected_errors and main.relay.entered.is_empty(), "fresh code state")
-			if not multiplayer.is_server():
-				if tuned or not legs:
-					_check(main.relay.slots.size() == (2 if legs else 0), "only legs receive slots")
-				_check(main.relay.symbols.size() == (3 if head else 0), "only head receives symbols")
-		"solve":
-			_check(main.relay.solved and not main.paid, "solve synced")
+		"scan", "tune":
+			_check(main.relay.tuned == (action == "tune"), "counter pulse synced")
+			_check(main.belt_scanned and not main.relay.solved and not main.paid, "wait for handoff")
 		"submit":
 			_check(not main.reviewing and main.paid == code[0] and main.wrong_count == _wrong_before_scan + int(not code[0]), "verdict stable")
 		"won":
@@ -921,24 +957,13 @@ func _execute(action: String, code: Array) -> void:
 			_check(SoundFX.score.scene_name() == ["sneak","sneak","depot","orbit"][main.run_stage], "retry resets the score")
 			_check(not main.relay.tuned and not main.relay.solved and main.relay.stamps == 0 and not main.belt_scanned, "checkout reset")
 			_check(main.lobby._chat.history.is_empty(), "chat reset")
-			_check(main.team.sampled == 0 and main.team.reads.is_empty() and main.team.notes.is_empty(), "plate reads and pins reset")
-	var clues: Array = []
-	if action in ["tune", "retune"]:
-		if head:
-			clues.assign(main.relay.symbols)
-		if legs:
-			clues.assign(main.relay.slots)
-	_ack.rpc_id(1, clues)
+			_check(main.team.sampled == 0 and main.team.notes.is_empty(), "footing and pins reset")
+	_ack.rpc_id(1, [])
 	if action == "leave" and arms:
 		await _wait(0.6)
 		main._return_to_lobby()
 
 
 @rpc("any_peer", "call_local", "reliable")
-func _ack(clues: Array) -> void:
-	var sender := multiplayer.get_remote_sender_id()
-	if NetworkManager.peer_roles.get(sender) == NetworkManager.Role.HEAD and not clues.is_empty():
-		symbols_from_head = clues
-	if NetworkManager.peer_roles.get(sender) == NetworkManager.Role.LEGS and not clues.is_empty():
-		slots_from_legs = clues
-	acknowledgements[sender] = true
+func _ack(_payload: Array) -> void:
+	acknowledgements[multiplayer.get_remote_sender_id()] = true

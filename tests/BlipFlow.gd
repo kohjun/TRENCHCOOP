@@ -24,7 +24,7 @@ func run() -> void:
 			while story._line.visible_characters < story._line.text.length():
 				await get_tree().process_frame
 			await wait(.72)
-			press(KEY_T)
+			press(KEY_SPACE)
 		await wait(.35)
 		finish()
 		return
@@ -44,9 +44,23 @@ func run() -> void:
 	await wait(.08)
 	check(story._line.text==tr(story.OPENINGS[0][0][1]) and absf(story._line.visible_ratio-progress)<.2,"language change keeps progress")
 	await shot("translated")
+	check(story._next.text.begins_with("Space"),"dialogue key prompt")
 	press(KEY_T)
+	check(story._index==0,"old T shortcut is inactive")
+	edge(KEY_SPACE,true)
 	check(story._index==1 and voice._letters==0 and not voice.playing,"advance cuts voice, no replay")
-	story.clear()
+	await wait(.2)
+	check(story._index==1 and rig.height_stance=="mid","holding skip does not reach high")
+	edge(KEY_SPACE,false)
+	press(KEY_SPACE)
+	edge(KEY_SPACE,true)
+	await wait(.2)
+	check(not story._active and rig.height_stance=="mid","last skip consumed until release")
+	edge(KEY_SPACE,false)
+	edge(KEY_SPACE,true)
+	await wait(.2)
+	check(rig.height_stance=="high","fresh Space still reaches the top shelf")
+	edge(KEY_SPACE,false)
 	# Test all generated buffers, including silence at both ends of each one.
 	for speaker in story.SPEAKERS:
 		for sample: AudioStreamWAV in voice._bank[speaker]:

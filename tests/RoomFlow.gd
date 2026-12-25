@@ -57,8 +57,49 @@ func _run() -> void:
 			await _guest(invite, code)
 	_check(net.is_solo and net.peer_roles.is_empty() and net.peer_ready.is_empty(), "cleanup")
 	_check(not net.preparing and net.stack_ids.is_empty() and not net.buckled, "clear preparation")
+	_check(net.role_plan == [0,0,0] and net.role_votes.is_empty(), "clear draft on leave")
 	print("PASS ", seat)
 	get_tree().quit()
+
+
+func _shuffle_test() -> void:
+	_check(net.role_plan == [0,0,0] and net.role_votes.is_empty(), "manual selection by default")
+	net.shuffle_roles()
+	var initial := net.role_plan.duplicate()
+	var stale := net._stack_revision
+	net.confirm_roles()
+	_check(net.role_votes == [1], "one vote per player")
+	net.shuffle_roles()
+	var shuffled := net.role_plan.duplicate()
+	_check(initial != shuffled and net.role_votes.is_empty(), "reroll changes plan and clears consent")
+	for id in net.peer_roles:
+		_check(initial.count(id) == 1 and shuffled.count(id) == 1, "each player gets one seat")
+	var mine: int = net.STACK_ORDER[shuffled.find(1)]
+	net._rpc_stack_action.rpc_id(1, stale, net.StackAction.CONFIRM, mine)
+	net._rpc_stack_action.rpc_id(1, net._stack_revision, net.StackAction.CONFIRM, (mine+1)%3)
+	_check(net.role_votes.is_empty(), "stale and mismatched votes rejected")
+	net.confirm_roles()
+	net.confirm_roles()
+	_check(net.role_votes == [1], "repeated approval is idempotent")
+	net.confirm_roles(false)
+	_check(net.role_votes.is_empty(), "approval can be withdrawn")
+	_mark("assembling", str(net._stack_revision))
+	await _wait("locked")
+	var first: int = net.peer_names.find_key("조르곤 2")
+	while not net.role_votes.has(first):
+		await get_tree().process_frame
+	_check(net.role_plan == shuffled and net.role_votes == [first], "guest cannot change host shuffle")
+	net.confirm_roles()
+	net.buckle()
+	net.enter_mart()
+	_check(net.role_votes.size() == 2 and net.stack_ids.is_empty() and not net.buckled and starts == 0, "two votes cannot start")
+	net._rpc_preparation.rpc(net._stack_revision+1, shuffled, net.coat_style, true, net.role_votes, true)
+	_check(net.stack_ids.is_empty() and not net.buckled, "reject a sealed snapshot without unanimous votes")
+	_mark("last_vote")
+	while net.stack_ids.is_empty():
+		await get_tree().process_frame
+	_check(net.stack_ids == shuffled and not net.buckled, "approved shuffle uses exact order")
+	await _wait("saw_tower")
 
 
 func _host() -> void:
@@ -92,14 +133,12 @@ func _host() -> void:
 		await get_tree().process_frame
 	var original := net.room_code
 	net.start_multiplayer_match()
-	net.climb()
-	_mark("assembling")
-	await _wait("locked")
-	await _wait("saw_tower")
+	await _shuffle_test()
 	_mark("interrupt")
 	while net.peer_roles.size() != 2:
 		await get_tree().process_frame
 	_check(not net.preparing and net.stack_ids.is_empty() and not net.peer_ready.values().has(true), "abandoned tower cleared")
+	_check(net.role_plan == [0,0,0] and net.role_votes.is_empty(), "interruption clears shuffled agreement")
 	_check(net.room_code == original and starts == 0, "room preserved on interruption")
 	_mark("reopen")
 	while net.peer_roles.size() != 3:
@@ -112,38 +151,61 @@ func _host() -> void:
 	net.set_ready(true)
 	while not net.can_start_match():
 		await get_tree().process_frame
-	net.climb()
+	net.choose_role(net.Role.HEAD)
+	net.shuffle_roles()
+	net.confirm_roles()
 	net.buckle()
 	net.enter_mart()
-	_check(net.stack_ids.is_empty() and not net.match_active and not net.buckled, "no climbing in room")
+	_check(net.stack_ids.is_empty() and net.role_plan == [0,0,0] and not net.match_active and not net.buckled, "no choosing in room")
 	net.start_multiplayer_match()
 	_check(net.preparing and starts == 0 and not net.match_active, "all ready opens preparation only")
+	net.shuffle_roles()
+	net.confirm_roles()
+	net.reset_roles()
+	_check(not net.role_shuffled and net.role_plan == [0,0,0] and net.role_votes.is_empty(), "return to manual selection")
 	net.choose_coat(3)
 	net.choose_coat(-1)
 	net.choose_coat(4)
 	_check(net.coat_style == 3, "invalid coat ignored")
+	var first: int = net.peer_names.find_key("조르곤 2")
+	var second: int = net.peer_names.find_key("복귀")
+	net.choose_role(net.Role.ARMS)
+	net.choose_role(net.Role.ARMS)
+	_check(net.role_plan == [0,0,0], "release a provisional role")
+	_mark("manual", str(net._stack_revision))
+	while net.role_plan[2] != second:
+		await get_tree().process_frame
+	net.choose_role(net.Role.HEAD)
+	net.choose_role(-1)
+	net.choose_role(3)
+	net.confirm_roles()
+	_check(net.role_plan == [0,0,second] and net.role_votes.is_empty(), "no stealing, invalid seats or partial votes")
+	net.choose_role(net.Role.LEGS)
 	var stale := net._stack_revision
-	net.climb()
-	net.climb()
-	net._rpc_stack_action.rpc_id(1, stale, net.StackAction.STEP_DOWN)
 	net.buckle()
 	net.enter_mart()
-	_check(net.stack_ids == [1] and not net.buckled and starts == 0, "one slot each, no early buckle")
-	_mark("assembled_base")
+	_check(net.stack_ids.is_empty() and not net.buckled and starts == 0, "no early buckle")
+	while net.role_plan != [1,first,second]:
+		await get_tree().process_frame
+	net.confirm_roles()
 	await _wait("tried_entry")
 	while not net.buckled:
 		await get_tree().process_frame
-	_check(net.stack_ids == [1, net.peer_names.find_key("조르곤 2"), net.peer_names.find_key("복귀")], "order of arrival")
+	net._rpc_stack_action.rpc_id(1, stale, net.StackAction.STEP_DOWN)
+	_check(net.stack_ids == [1,first,second] and net.buckled, "manual roles independent of order, stale release rejected")
 	_check(starts == 0 and net.preparing and net.coat_style == 3, "guest cannot enter or recolour")
 	_mark("step_down")
-	while net.stack_ids.size() != 1:
+	while not net.stack_ids.is_empty():
 		await get_tree().process_frame
 	net.enter_mart()
-	_check(net.stack_ids == [1] and not net.buckled and not net.match_active, "remove middle and top, undo buckle")
+	_check(net.role_plan == [1,0,second] and net.role_votes.is_empty() and not net.buckled and not net.match_active, "step down clears consent and frees only own slot")
 	_mark("rebuild")
+	while net.role_plan != [1,second,first]:
+		await get_tree().process_frame
+	net.confirm_roles()
 	while not net.buckled:
 		await get_tree().process_frame
-	_check(net.stack_ids == [1, net.peer_names.find_key("복귀"), net.peer_names.find_key("조르곤 2")], "changed roles")
+	_check(net.stack_ids == [1,second,first], "changed roles")
 	net.enter_mart()
 	_check(starts == 1 and net.match_active and not net.preparing and net.local_role == net.Role.LEGS, "host entry")
 	_mark("started")
@@ -176,8 +238,23 @@ func _guest(invite: String, code: String) -> void:
 	while net.difficulty != 2 or net.peer_roles.size() != 3:
 		await get_tree().process_frame
 	net.set_ready(true)
-	while not net.preparing or net.stack_ids.is_empty():
+	await _wait("assembling")
+	var revision := FileAccess.get_file_as_string(directory + "assembling").to_int()
+	while not net.preparing or net._stack_revision < revision:
 		await get_tree().process_frame
+	_check(not net.role_plan.has(0) and net.stack_ids.is_empty(), "shuffle is only a proposal")
+	var shuffled := net.role_plan.duplicate()
+	if seat == "first":
+		net.shuffle_roles()
+		net.reset_roles()
+	else:
+		await _wait("last_vote")
+		while net.role_votes.size() != 2:
+			await get_tree().process_frame
+	net.confirm_roles()
+	while net.stack_ids.is_empty():
+		await get_tree().process_frame
+	_check(net.stack_ids == shuffled and not net.buckled, "shuffled proposal agreed")
 	if seat == "first":
 		_mark("saw_tower")
 	await _wait("interrupt")
@@ -195,22 +272,28 @@ func _guest(invite: String, code: String) -> void:
 	while net.difficulty != 0:
 		await get_tree().process_frame
 	net.set_ready(true)
-	await _wait("assembled_base")
-	while net.stack_ids.size() != 1:
+	await _wait("manual")
+	revision = FileAccess.get_file_as_string(directory + "manual").to_int()
+	while not net.preparing or net._stack_revision < revision:
 		await get_tree().process_frame
-	_check(net.preparing and starts == 0 and net.coat_style == 3, "preparation synced")
+	_check(starts == 0 and net.coat_style == 3 and net.stack_ids.is_empty(), "preparation synced")
 	if seat == "first":
 		net.choose_coat(1)
-		net.climb()
-		net.climb()
-		net.buckle()
-	else:
-		while net.stack_ids.size() != 2:
+		while net.role_plan[0] != 1:
 			await get_tree().process_frame
-		net.climb()
+		net.choose_role(net.Role.ARMS)
+	else:
+		net.choose_role(net.Role.HEAD)
+	while net.role_plan.has(0):
+		await get_tree().process_frame
+	net.confirm_roles()
 	while net.stack_ids.size() != 3:
 		await get_tree().process_frame
-	if seat == "second":
+	if seat == "first":
+		net.buckle()
+		_mark("arms_tried")
+	else:
+		await _wait("arms_tried")
 		_check(not net.buckled, "arms cannot fasten coat")
 		net.buckle()
 		while not net.buckled:
@@ -221,18 +304,23 @@ func _guest(invite: String, code: String) -> void:
 	if seat == "first":
 		net.step_down()
 	await _wait("rebuild")
+	while not net.stack_ids.is_empty():
+		await get_tree().process_frame
 	if seat == "second":
-		while net.stack_ids.size() != 1 or net.buckled:
-			await get_tree().process_frame
-		net.climb()
+		net.choose_role(net.Role.ARMS)
 	else:
-		while net.stack_ids.size() != 2:
+		while net.role_plan[2] != 0:
 			await get_tree().process_frame
-		net.climb()
+		net.choose_role(net.Role.HEAD)
+	while net.role_plan.has(0):
+		await get_tree().process_frame
+	net.confirm_roles()
+	if seat == "first":
 		while net.stack_ids.size() != 3:
 			await get_tree().process_frame
 		net.buckle()
-	await net.game_started
+	while not net.match_active:
+		await get_tree().process_frame
 	_check(starts == 1 and net.room_code == code and net.match_active and not net.preparing, "authority start")
 	_check(net.local_role == (net.Role.HEAD if seat == "first" else net.Role.ARMS), "role after rebuild")
 	while net.match_active:

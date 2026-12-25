@@ -9,7 +9,7 @@ const Relay = preload("res://scripts/CrewRelay.gd")
 const SEEDS := 1200
 const LOOK := ["recipe"]
 const FEEL := ["temp_key", "texture_key", "weight_key"]
-const PLACE := ["pattern_id"]
+const SOUND := ["echo_id"]
 const Stock = preload("res://scripts/StockPlan.gd")
 
 class Sample:
@@ -80,7 +80,7 @@ func _test_practice(orders: Sample) -> void:
 
 func _test_orders(orders: Sample) -> void:
 	var signatures := {}
-	var plate_codes := {}
+	var sound_codes := {}
 	var target_slots := {}
 	var target_recipes := {}
 	var runs_by_sku := {}
@@ -126,6 +126,7 @@ func _test_orders(orders: Sample) -> void:
 		var occupied := {}
 		var per_row := {}
 		var pair_hits := [0,0,0]
+		var shelf_sounds := {}
 		for i in sample.size():
 			var entry: Dictionary = sample[i]
 			var spot: Vector3 = positions[i]
@@ -140,7 +141,9 @@ func _test_orders(orders: Sample) -> void:
 			_check(entry.id == "slot_%02d" % i and i == bay*12+entry.row_idx*4+entry.column_idx, "unique address")
 			_check(entry.zone_key == Stock.ZONES[floori(bay/2.)], "zone for %s" % entry.id)
 			_check(entry.height_tier == Stock.TIERS[entry.row_idx], "tier for %s" % entry.id)
-			_check(entry.pattern_id == orders.pattern_for_bay(bay) and entry.pattern_id in range(6), "plate code")
+			_check(not entry.has("pattern_id") and not target.has("pattern_id"), "order has no plate clue")
+			var signature := Vector2i(bay,entry.echo_id)
+			shelf_sounds[signature] = shelf_sounds.get(signature,0)+1
 			_check(spot == Stock.slot(bay,entry.row_idx,entry.column_idx) and not occupied.has(spot), "unique shelf slot")
 			occupied[spot] = true
 			var kind: String = entry.trap_kind
@@ -164,19 +167,20 @@ func _test_orders(orders: Sample) -> void:
 				var row := floori(i/4.)
 				_check(not per_row.has(row),"one visual candidate per row")
 				per_row[row] = true
-			for key in FEEL+PLACE:
+			for key in FEEL+SOUND:
 				if entry[key] != target[key]:
 					mismatch.append(key)
 			var feel: String = entry.temp_key+entry.texture_key+entry.weight_key
 			visible_touches[feel] = visible_touches.get(feel,0)+1
-			var matches := [included, entry.temp_key==target.temp_key and entry.texture_key==target.texture_key and entry.weight_key==target.weight_key, entry.pattern_id==target.pattern_id]
+			var matches := [included, entry.temp_key==target.temp_key and entry.texture_key==target.texture_key and entry.weight_key==target.weight_key, entry.echo_id==target.echo_id]
+			_check(entry.echo_id in range(6) and sample[i^1].echo_id==entry.echo_id,"audible twins")
 			for role in 3:
 				if matches[role]:
 					singles[role] += 1
 				if matches[(role+1)%3] and matches[(role+2)%3]:
 					pair_hits[role] += 1
 			if included and matches[1]:
-				_check(not rack_candidates.has(bay),"Head + Arms require a rhythm to choose among three racks")
+				_check(not rack_candidates.has(bay),"Head + Arms leave a choice of products")
 				rack_candidates[bay] = true
 			if included:
 				var neighbor: Dictionary = sample[i^1]
@@ -190,12 +194,12 @@ func _test_orders(orders: Sample) -> void:
 			_check(entry.is_target == (kind == "target"), "seed %d target flag" % n)
 			# Test the till with just the three private observations.
 			var anonymous := {}
-			for k in LOOK+FEEL+PLACE:
+			for k in LOOK+FEEL+SOUND:
 				anonymous[k] = entry[k]
 			var result := Relay.discrepancy(target,anonymous)
 			_check((result == -1) == entry.is_target, "seed %d robot decision" % n)
-			if kind in ["trap_tactile","trap_appearance","trap_zone"]:
-				_check(result == ["trap_appearance","trap_tactile","trap_zone"].find(kind), "role-specific retry")
+			if kind in ["trap_tactile","trap_appearance","trap_sound"]:
+				_check(result == ["trap_appearance","trap_tactile","trap_sound"].find(kind), "role-specific retry")
 			if kind == "trap_tactile":
 				_check(mismatch.size()==1 and mismatch[0] in FEEL,"one tactile difference")
 			if kind == "trap_appearance":
@@ -203,8 +207,8 @@ func _test_orders(orders: Sample) -> void:
 				if entry.shape_key == target.shape_key:
 					_check(Stock.partner(entry.sku) == target.sku and (entry.column_idx^1)==target.column_idx,"closest recipe differs only on one detail")
 					twin = true
-			if kind == "trap_zone":
-				_check(mismatch == PLACE,"only the vibration differs")
+			if kind == "trap_sound":
+				_check(mismatch.size()==1 and mismatch.front() in SOUND,"one leg clue differs")
 			if failed:
 				return
 		_check(twin and inventory.size()==72,"same-brand visual near miss and full stock")
@@ -221,20 +225,23 @@ func _test_orders(orders: Sample) -> void:
 				if entry[key] != target[key]:
 					changes += 1
 			_check(changes<=1,"each plausible rack also has two single-touch decoys")
+		_check(shelf_sounds.size()==36,"all six sounds present on every shelf")
+		for amount in shelf_sounds.values():
+			_check(amount==2,"each sound twice per shelf")
 		_check(pair_hits == [3,3,3],"any two clues leave three candidates")
-		var counts := {"target":1,"trap_tactile":2,"trap_appearance":2,"trap_zone":2,"extra":65}
+		var counts := {"target":1,"trap_tactile":2,"trap_appearance":2,"trap_sound":2,"extra":65}
 		_check(by_type==counts,"seed %d trap counts" % n)
 		if not signatures.has(target.name):
 			signatures[target.name] = {}
 		signatures[target.name][target.zone_key+target.temp_key+target.weight_key+target.texture_key] = true
-		plate_codes[Vector2i(target.bay_id,target.pattern_id)] = true
+		sound_codes[Vector2i(target.bay_id,target.echo_id)] = true
 		target_slots[target.id] = true
 	_check(signatures.size()==72 and target_recipes.size()==72 and listed_indices.size()==3 and near_misses.size()==2,"both types of twins, all orders and shuffled clue positions")
 	for options in runs_by_sku.values():
 		_check(options.size()==4,"front flavor cannot predict a fixed side or lot")
 	for key in signatures:
 		_check(signatures[key].size()>=2, "recipes cannot predict feel for %s" % key)
-	_check(plate_codes.size()==36 and target_slots.size()==72,"all stands and plate codes vary")
+	_check(sound_codes.size()==36 and target_slots.size()==72,"all sounds can be ordered on any shelf")
 
 
 func _check_stance(mart: Mart, query: PhysicsShapeQueryParameters3D, pos: Vector3, bay: int) -> void:
@@ -300,7 +307,7 @@ func _test_scene(mart: Mart) -> void:
 		npc.apply_patrol_snapshot(state)
 		_check(npc.position.x == state[0], "restore patrol")
 	_check(mart.shop_items.size()==72,"live stock count")
-	_check(mart.plate_at(Vector3.ZERO)==-1 and mart.pattern_for_bay(-1)==-1,"outside plates")
+	_check(mart.plate_at(Vector3.ZERO)==-1,"outside plates")
 	var query := PhysicsShapeQueryParameters3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.height = 2.12
@@ -344,7 +351,7 @@ func _test_scene(mart: Mart) -> void:
 		_check_stance(mart,query,stand,item.bay_id)
 		_check(item.is_accessible_from(stand),"front reach")
 		var spec: Dictionary = item.get_spec_dict()
-		_check(spec.pattern_id == mart.pattern_for_bay(spec.bay_id),"item plate signature")
+		_check(spec.echo_id == item.echo_id and spec.echo_id in range(6),"item-only sound")
 		_check(spec.is_target == (Relay.discrepancy(mart.target_spec,spec)==-1),"live till result")
 		for bay in Stock.NUM_BAYS:
 			_check(item.is_accessible_from(mart.plate_center(bay)) == (bay == item.bay_id),"no cross-plate reach")
@@ -359,11 +366,11 @@ func _test_scene(mart: Mart) -> void:
 			for part in parts:
 				_check(part.layers == layers, "exclusive product layer %s" % part.name)
 				_check(part.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF, "no silhouette")
-		_check(item._tactile_vfx.is_empty(),"no passive temperature leak")
 		item.set_highlighted(true)
-		_check(not item._tactile_vfx.is_empty(),"focused temperature feedback")
+		item._process(.1)
+		_check(item.get_child_count() == 3 and item._beacon.visible,"focus adds no temperature effects")
 		item.pick_up()
-		_check(not item.is_accessible_from(stand) and item._tactile_vfx.is_empty(),"no duplicates")
+		_check(not item.is_accessible_from(stand) and not item.visible,"no duplicate after pickup")
 		item.place_at(mart.belt_drop_pos,"mid",true)
 		_check(not item.is_accessible_from(stand) and item.on_belt and not item._beacon.visible,"belt state")
 		item.place_at(item.home_pos,item.home_tier)

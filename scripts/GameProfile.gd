@@ -4,6 +4,8 @@ extends Node
 const FONT_PATH := "res://assets/fonts/Jua-Regular.ttf"
 const English = preload("res://scripts/English.gd")
 const LANGUAGES := ["en","ko"]
+const FPS_LIMITS := [60,120]
+const DEFAULT_FPS := 60
 # A comment keeps old ConfigFile readers working. It also distinguishes a
 # valid empty profile from a torn write that happens to parse as an empty CFG.
 const STAMP := "; trio-v1 sha256 "
@@ -33,6 +35,8 @@ func _ready() -> void:
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		if file.has_section_key("options","vsync"):
 			apply_vsync(setting("vsync",true))
+	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_args().has("--max-fps"):
+		apply_fps_limit(setting("fps_limit",DEFAULT_FPS),false)
 
 	English.install()
 	var preferred: String = setting("language","en")
@@ -52,6 +56,13 @@ func _ready() -> void:
 		font = raw
 	ui_theme.default_font = font
 	ui_theme.default_font_size = 20
+
+
+func apply_fps_limit(limit: int, persist := true) -> void:
+	# Limit rendering only. Physics and network ticks keep their existing rates.
+	Engine.max_fps = limit if limit in FPS_LIMITS else DEFAULT_FPS
+	if persist:
+		set_option("fps_limit",Engine.max_fps)
 
 
 func apply_vsync(enabled: bool) -> void:
@@ -203,6 +214,39 @@ func record_field(stage: int, elapsed: float, solo: bool, total := 0.) -> bool:
 	file.set_value("career","wins",wins()+1)
 	save()
 	return best_time
+
+
+func mishap_stickers() -> int:
+	var bits: Variant = file.get_value("career","mishaps",0)
+	return bits if bits is int and bits >= 0 and bits < 512 else 0
+
+
+func collect_mishap(card: int) -> void:
+	if card < 0 or card >= 9 or mishap_stickers() & (1<<card):
+		return
+	file.set_value("career","mishaps",mishap_stickers() | (1<<card))
+	save()
+
+
+func encore_unlocked() -> bool:
+	return run_best(true) > 0. or run_best(false) > 0. or _time("laundry","solo") > 0. or _time("laundry","team") > 0.
+
+
+func encore_best(solo: bool) -> float:
+	return _time("laundry","solo" if solo else "team")
+
+
+func record_encore(elapsed: float, solo: bool) -> bool:
+	if elapsed <= 0. or not is_finite(elapsed):
+		return false
+	var key := "solo" if solo else "team"
+	var prior := _time("laundry",key)
+	var pb := prior <= 0. or elapsed < prior
+	if pb:
+		file.set_value("laundry",key,elapsed)
+	file.set_value("career","wins",wins()+1)
+	save()
+	return pb
 
 
 func run_best(solo: bool) -> float:

@@ -15,10 +15,11 @@ func run() -> void:
 	await wait()
 	var twin := OS.get_cmdline_user_args().has("--twin")
 	for item in main.mart.shop_items:
-		if (item.sku == main.mart.Stock.partner(main.target_spec.sku) if twin else item.trap_kind == "trap_zone"):
-			check(not twin or (item.trap_kind=="trap_appearance" and item.shape_key == main.target_spec.shape_key and item.pattern_id == main.target_spec.pattern_id),"same-brand lookalike")
+		if (item.sku == main.mart.Stock.partner(main.target_spec.sku) if twin else item.trap_kind == "trap_sound"):
+			check(not twin or (item.trap_kind=="trap_appearance" and item.shape_key == main.target_spec.shape_key and item.echo_id == main.target_spec.echo_id),"same-brand lookalike")
 			main.relay.mark(item.item_id,0)
 			main.relay.mark(item.item_id,2)
+			main.relay.felt_id = item.item_id
 			main._move_item(item,main.ItemAction.TAKE)
 			break
 	press(KEY_G)
@@ -30,9 +31,7 @@ func run() -> void:
 	press(KEY_1)
 	for key in [KEY_Q, KEY_E, KEY_F]:
 		press(key)
-	press(KEY_2)
-	for glyph in main.relay.answer():
-		press([KEY_J,KEY_K,KEY_L][glyph])
+	check(main.relay.tuned and main.relay.face_clear(rig) and not main.reviewing,"ready for handoff")
 	# Simulate the host receiving a submission from their torso teammate.
 	var legs := OS.get_cmdline_user_args().has("--legs")
 	press(KEY_3 if legs else KEY_1)
@@ -50,7 +49,7 @@ func run() -> void:
 	check(main.wrong_count == 1 and main.suspicion == 100. and main._caught_left > 0., "threshold")
 	check(main.hud.review.detail.text.contains("18%"),"live orders still show the penalty")
 	check(not main.match_ended and not rig.active and main.hud.review.title.text == "주문 불일치", "rejection before receipt")
-	check(main.hud.review.detail.text.contains(tr("포장") if twin else tr("진동 리듬")), "mismatch attributed to the right role")
+	check(main.hud.review.detail.text.contains(tr("포장") if twin else tr("상품 소리")), "mismatch attributed to the right role")
 	await wait(1.7)
 	check(main.match_ended and not main.paid and not rig.active, "caught after verdict")
 	check(SoundFX.score.scene_name()=="loss","loss cue after the robot verdict")

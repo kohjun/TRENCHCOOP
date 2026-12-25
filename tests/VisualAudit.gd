@@ -136,6 +136,8 @@ func _camera(key: String, viewport: Viewport, kind: String) -> void:
 			check(lens.shader.code.contains("uniform bool tactile_view = false;"),"default view")
 			tactile = false
 		check(tactile != head, "tactile shader " + key)
+		if not head:
+			check(not main.hud._peep.visible and lens.get_shader_parameter("coat_lining") is Texture2D, "closed lining " + key)
 		check(env == main.grade.environment and env.tonemap_mode == Environment.TONE_MAPPER_FILMIC and env.adjustment_enabled and env.ssao_enabled and env.glow_enabled,"world stack " + key)
 		print("LIGHT ",key," sun=",main.grade.sun.light_color," key=",main.grade.sun.light_energy,
 			" ambient=",env.ambient_light_color," glow=",env.glow_intensity," accent_count=",main.grade._accents.size(),
@@ -194,10 +196,13 @@ func _staging() -> void:
 		_measure("alien/" + prep.FACES[i],prep._people[i])
 		check(prep._eyes[i].is_visible_in_tree() and prep._faces[i].is_visible_in_tree(),"exposed face")
 	await _capture("03_fitting")
-	for peer in [2,3,1]:
-		NetworkManager.stack_ids.append(peer)
+	NetworkManager.role_plan = [2,3,1]
+	for id in NetworkManager.role_plan:
+		NetworkManager.role_votes.append(id)
+		if NetworkManager.role_votes.size() == 3:
+			NetworkManager.stack_ids = NetworkManager.role_plan.duplicate()
 		prep._refresh()
-		await wait(.55)
+		await wait(.24 if NetworkManager.stack_ids.is_empty() else 1.5)
 	await _capture("04_stack")
 	NetworkManager.buckled = true
 	prep._refresh()

@@ -25,7 +25,7 @@ var _zoom: CanvasLayer
 var _source: Button
 
 
-func setup(list: VBoxContainer, items: Array, back: Callable) -> void:
+func setup(list: VBoxContainer, items: Array, back: Callable, scrapbook := Callable()) -> void:
 	name = "GiftAlbum"
 	_catalog = items
 	list.add_child(self)
@@ -82,6 +82,10 @@ func setup(list: VBoxContainer, items: Array, back: Callable) -> void:
 	_folio.custom_minimum_size.x = 112
 	_next = UI.btn(nav,"다음",_turn.bind(1),UI.PAPER,48,22)
 	_next.name = "NextPage"
+	if scrapbook.is_valid():
+		var book := UI.btn(nav,"돌발 스티커",scrapbook,UI.MINT,48,21,"mishap_7")
+		book.name = "MishapBook"
+		book.size_flags_stretch_ratio = 1.55
 	var done := UI.btn(nav,"돌아가기",back,UI.YELLOW,48,22)
 	done.name = "CloseAlbum"
 	done.size_flags_stretch_ratio = 1.45

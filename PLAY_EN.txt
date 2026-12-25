@@ -3,7 +3,7 @@ Three aliens. One coat. Buy a gift, freeze the cargo and dock in orbit.
 
 GET STARTED
   Extract the ZIP and launch Trenchcoop.exe. Keep Trenchcoop.pck beside it.
-  In Settings, choose English or 한국어. Each player keeps their own language.
+  Choose English or 한국어 at the top right of the title screen or in Settings. The game remembers each player’s choice.
   The gear opens Settings. Pick a coat on the right. Click the eye to peek
   inside and drag to rotate the crew.
 
@@ -13,17 +13,36 @@ GET STARTED
   Tab switches between moving from any role and moving only as Legs.
   To start without rehearsing, choose a difficulty and a starting role.
 
+  In Solo practice, choose Test with AI teammates and pick one role.
+  The bots handle the other two. Test runs do not count toward your records.
+  At Earth Mart, Head and Legs can press N to try another candidate.
+  Head presses R to select a pack. As Legs, press F at the shelf to get
+  your bearings. Line up with the slot and hold still. AI Arms will
+  shake the pack for you.
+  Compare it with the order sound on X before pressing R to select it.
+  As Arms, hold the left mouse button for 0.65 seconds to reach out
+  and grab the cloud.
+  Press G to put it back and the bots will take you to the next candidate.
+  N is disabled for Arms. To keep the gift, click the mouse wheel and
+  the bots will walk you to checkout. Press G there to put it on the belt.
+
 YOUR FIRST REHEARSAL
   Follow the arrows and your role's prompt. There's no timer or suspicion.
-  Bays A and B hold 24 items. A pack in the wrong bay can match both the
-  label and the feel. Ask Legs to check the floor rhythm before you commit.
+  Bays A and B hold 24 items. Two packs can match the label and feel.
+  Ask Legs to compare the sound of each pack with the order.
 
-  1. Head guides Legs to a plate and holds X to inspect a pack. Arms checks
-     how the cloud feels. Legs presses F to read the plate and lines up.
-     Head and Legs each press R on the same slot. Arms presses F to take it.
+  1. Head guides Legs to a shelf and holds X to inspect a pack. Legs uses F
+     to sense the surroundings and lines up. Through the buttoned coat,
+     Arms sees faint grey shapes. Hold the left mouse button to reach.
+     Only the cloud between your hands sharpens. Keep holding for a total
+     of 0.65 seconds to grab it. It stays in hand after release.
+     Left-drag sideways to rub or up to check the weight. Hold the right
+     button to feel the temperature. Hold the left button and drag quickly
+     back and forth to shake. Legs presses X to compare the order sound.
+     In solo play, shake as Arms and switch to Legs with 3 to hear it.
   2. Follow the yellow arrows. Arms puts the pack on the belt with G.
-     Legs reads two numbers with F. Head calls out the matching symbols.
-     Arms enters them with J/K/L and presses F to submit. If the robot
+     After the scan, Legs presses F to steady the belt. Head fixes any
+     red features with Q, E and F. Arms presses F to submit. If the robot
      rejects the gift, go back and try again. There's no penalty.
   3. After approval, walk through the doors at the green arrows. A short
      scene takes you to Earth Mart. In solo play or as host, press Space
@@ -35,8 +54,8 @@ YOUR FIRST REHEARSAL
 READING THE SCREEN
   Hover or tab through the round menu buttons to see their names.
   Your portrait is in the upper left. The entrance tips clear when you walk.
-  Red face buttons appear when something slips. At checkout, follow the
-  arrows to see who needs your clue. Press F1 for the current stage's guide.
+  Red face buttons appear when something slips. At checkout, watch for the
+  belt to stop and the red buttons to clear. Press F1 for the stage guide.
   Hover over the receipt icons to see what each number counts.
 
 HOST A GAME FOR THREE
@@ -49,16 +68,45 @@ HOST A GAME FOR THREE
      nearby room or a direct IP, enter the room code as well.
   4. Use the ready room to test chat. Once everyone selects Ready, the host
      selects Start. This takes you to the dressing room.
-  5. First to Take position becomes Legs. The next to Climb up becomes Arms.
-     The last becomes Head. Step down lowers you and everyone above you.
+  5. Press Enter to discuss roles. Choose Head, Arms or Legs in any order.
+     Click your card again to release it or another open card to switch.
+     The host can use Shuffle roles to deal or reroll a random lineup.
+     Pick roles clears the draw so everyone can choose again.
+     Once all three roles are filled, each player selects Agree. Use Withdraw
+     to take back your vote. A role change or shuffle clears all votes.
+     When all three agree, Legs, Arms and Head stack up automatically.
+     Even after buckling, Step down separates the team and frees only
+     your role. Your teammates keep their picks.
      The host picks the team coat. Head selects Buckle coat. The host
      selects Rehearse. Everyone plays together in the same room.
   6. Once the host has completed rehearsal, future rooms also offer Depart
      to go straight to the walk to Stage 1. You can still choose Rehearse.
 
-  No dedicated server or internet relay is provided. The game uses UDP 7777
-  and nearby discovery uses UDP 7778. If discovery fails, try the full invite.
-  For play outside the local network, friends need a direct route to the host.
+  Direct rooms run on the host's PC. Gameplay uses UDP 7777 and nearby
+  discovery uses UDP 7778. If discovery fails, try the full invite.
+
+PLAY ACROSS NETWORKS
+  On a router you manage, select Internet invite in the host's ready room.
+  Open temporary port asks the router to forward one external UDP port
+  to the host. Choose Copy internet invite and send it privately to both
+  friends. Each guest must paste the full invite. It contains your public
+  IP and room code. Keep these and any sensitive details out of public chat.
+
+  This requires UPnP, a public IPv4 address and a router that accepts
+  temporary leases. A firewall or a second router can still block access.
+  The game requests a one-hour lease, renews it while hosting and requests
+  removal on Close port or when you leave. Check your router if cleanup
+  fails. A failed request leaves your local room available.
+
+  Host on Steam only appears in Steam-enabled builds with GodotSteam,
+  SteamMultiplayerPeer and the game's configured Steam App ID. All three
+  players need that build and Steam running. Choose Invite Steam friends
+  and select friends in the overlay. Guests accept in Steam, then choose
+  Join in the game. If Steam is unavailable, choose Host room for a new
+  direct room. A direct room has no cloud relay.
+
+  After a timeout or lost host connection, Retry last room attempts to
+  rejoin the same room if it is still open. It cannot resume a lost round.
 
 TALK TO YOUR CREW
   Voice chat starts off. In Settings or the ready room, choose Listen only to
@@ -73,25 +121,50 @@ TALK TO YOUR CREW
   Enter opens team chat. Enter again sends your message. Esc stops typing.
   At a shelf, tap Z to pin the current item. To share an opinion, hold Z,
   choose Candidate, Recheck or Rule out with A/D or Left/Right, then release Z.
-  You can revise your vote. Your team sees up to three recent items.
+  The upper left shows each teammate's opinion on up to three recent items.
+  A dash (–) means they haven't responded. You can change your opinion.
   Away from the shelf, Z sends a short call based on what's happening.
+  You can complete checkout without sending a clue.
 
 STORY DIALOGUE
-  The four speakers chirp as each line appears. Press T or click the arrow
+  The four speakers chirp as each line appears. Press Space or click the arrow
   to advance your own dialogue. The chirps follow the Sound effects slider.
   For instant text without chirps, choose Settings > Dialogue > Captions.
   Reduce motion also shows the full line immediately in the dialogue box.
 
 LISTEN FOR CLUES
   The music changes as you stack up, shop and reach the belt. A low pulse
-  and faster strings warn that suspicion is rising. Music dips during team
-  speech and floor readings. The robot sounds the same for every item until
-  it announces the verdict. Keep Sound effects on to hear the plate rhythm.
+  and faster strings warn that suspicion is rising. Music dips for team
+  speech and sound clues. The robot sounds the same until it announces the
+  verdict. As Legs, keep Sound effects on to hear the order sample and
+  the sounds of Arms handling a pack.
+
+MISHAPS ON THE MOVE
+  Watch the three portraits as you travel. When yours lights up, tap B
+  before the bar runs out. Each role counts once. In solo play without bots, switch
+  with 1/2/3 and tap B separately for each role.
+
+  PASS IT ON      Pepper sneeze / Brain freeze / Space hiccups
+    Follow the arrows from left to right. Call out who's next.
+  DODGE OR BLOCK  Runaway melon / Loose cooler / Duck!
+    Head calls the path. Legs steers clear, or all three tap B in any
+    order before impact to block it.
+  PULL TOGETHER   Sticky tape / Rogue air hose / Tractor beam
+    Head looks away from the pull. Arms holds Shift to tuck in.
+    Legs holds C to resist the pull. All three tap B in any order.
+
+  Brake after a sprint and the coat can tip where Head is looking.
+  Face forward, tuck in or crouch to catch your crewmates.
+
+  Three checks earn that mishap's sticker. A clean dodge keeps you safe
+  but earns no sticker. Miss and the stack can stumble or lose its grip.
+  Mishaps pause on shelf plates, at work pads and during checkout.
+  See your stickers in Gift collection → Mishap stickers.
 
 STAGE 1    EARTH MART
   Plan your route at the entrance. The clock starts when you move away.
-  Each of six bays has three rows of four items. B2·3 means bay B,
-  row 2 counting up from the bottom, column 3 from the left.
+  Each of six shelves has three rows of four items. Read the location aloud,
+  for example “Shelf A  ·  Bottom row  ·  Slot 4”. Count slots from the left.
   Only one item matches all three players' clues. F1 opens the field guide.
 
   HEAD   Guide Legs around carts and spills. Right-drag or use J/L to look
@@ -109,55 +182,84 @@ STAGE 1    EARTH MART
 
          Each new order shuffles which flavor gets each ingredient and lot.
          Release X to put the pack back. Changing roles or moving out of
-         reach also ends inspection. Looking never stamps a pack.
-         Pin a slot with Z. Compare your three candidates with Arms and Legs,
-         then press R on your pick. Arms takes it once both stamps are in.
+         reach also ends inspection. Pin a slot with Z. Compare the packaging
+         with what Arms feels and what Legs hears at the shelf.
 
   LEGS   You cannot see the shop. Use W/S to walk, A/D to turn, Q/E to step
-         sideways and Shift to run. F sends a pulse. Stop to let carts pass.
+         sideways and Shift to run. F sends a pulse to locate nearby staff
+         and obstacles. Stop to let carts pass.
          On slippery ground, release W and step against the lean with Q or E.
-         On a floor plate, press F. Compare the pulse rhythm with your order.
-         Tell your crew whether to keep searching this bay. Line up with the
-         center of a slot. Hold C for low, release for middle, or hold Space
-         for high. After the reading finishes, stand still and press R to brace.
+         Press F at the shelf to get your bearings. Line up with the center
+         of a slot. Hold C for low, release for middle, or hold Space for
+         high. Press R to brace if needed.
 
-  ARMS   Through the coat slit, every item looks like a cloud. Show your hands
-         and ask Legs to adjust height. Check temperature, texture and weight.
-         Tell the others which clues match. After Head and Legs both stamp
-         the same item, press F or left-click to pick it up. Two stamps mean
-         agreement. Only the checkout robot can approve the gift.
+         Only you can hear Arms handling the pack. Press X to hear the
+         order sound. Ask Arms to shake the pack, then pause. Compare
+         what you hear with the sample. A glass ping fades differently
+         from a metallic twang. Each shelf has two packs for each of the
+         six sounds. A new delivery shuffles them.
+
+  ARMS   The coat is buttoned shut. Ask Legs to line up with the shelf
+         and adjust your height. Hold the left mouse button to reach out.
+         Only the cloud between your hands comes into focus. Every pack
+         looks the same. Hold for a total of 0.65 seconds to grab it.
+         Neither teammate has to press R first. Release the mouse button.
+         The pack stays in your hands.
+
+         Your order is at the upper left. Picking up a pack reveals none
+         of its properties. Try these movements and tell your crew what
+         you feel. A connected gamepad with rumble adds vibration.
+
+         RUB      Left-drag sideways. Feel the surface glide or catch.
+                  Scroll the wheel to turn the pack.
+         LIFT     Left-drag up to check the weight. A heavy pack rises a
+                  little, then your wrists sag. A light pack rises high
+                  and settles gently back down.
+         SHAKE    Hold the left button and drag quickly back and forth.
+                  Pause between shakes so Legs can hear the sound fade.
+         TAP      Click the right button briefly to tap the pack.
+         SQUEEZE  Hold the right button for at least 0.25 seconds. Drag up
+                  to squeeze harder, down to ease off. Watch the cloud dent
+                  and spring back. Cold coats your gloves in blue frost
+                  and makes them shiver in quick bursts. Warmth makes
+                  your fingertips pulse slowly with an orange glow.
+
+  In solo play without bots, shake the pack as Arms (2). Keep holding
+  the same pack and switch to Legs (3) to hear the last shake once.
+  Press X to replay the order sound.
 
 CARRY IT TO CHECKOUT
   Head watches for staff. Fix red features with Q for mustache, E for eyes
   and F for mouth. Arms holds Shift to hide hands and grip the gift. Legs
   should slow down on turns and stop when the balance indicator turns red.
-  Outside checkout, G or right-click returns the item to its shelf.
-  In a full stage, dropping it adds 10% suspicion and resets the stamps.
+  Outside checkout, press G to put the item back before taking another.
+  An accidental drop returns the item and adds 10% suspicion outside rehearsal.
   At 100% suspicion, or if the store closes, your cover is blown.
 
-  1. Move to the yellow checkout. Arms releases Shift, then presses G or
-     right-clicks to place the item on the belt. Wait for the barcode scan.
-  2. Legs presses F at checkout and reads the two numbers to Head in order.
-  3. Head fixes any red features and calls the symbols at those positions.
-     If the display shows star, moon, sun and Legs says 3 then 1,
-     Head tells Arms to enter sun then star.
-  4. Arms enters J for star, K for moon or L for sun. In that example,
-     press L then J. A wrong code adds 15% suspicion outside rehearsal.
-     Start at step 2 with fresh numbers and symbols. The item stays
-     on the belt.
-  5. Once the code is solved and the disguise is fixed, Arms presses F or
-     left-clicks to submit. The review pauses time and suspicion. Wait
-     for the robot to announce its verdict.
+  When a patroller spots the parcel, watch for “Act natural!” Head taps R
+  and fixes any loose features. Arms holds Shift while Legs holds C.
+  Stay in sync until the patroller nods to shed up to 14 suspicion points.
+  Each patroller offers one chance per run. You can also keep walking.
+  Playing solo without bots? Switch seats with 1, 2 and 3 to do each part.
+
+  1. Move to the yellow checkout. Arms releases Shift, then presses G to
+     put the item on the belt. Wait for the barcode scan.
+  2. Legs presses F to steady the belt and stays at the counter.
+  3. Head fixes any red features with Q for mustache, E for eyes and F
+     for mouth.
+  4. Once the belt stops and the disguise is fixed, Arms presses F to
+     hand the pack to the clerk. Time and suspicion pause during review.
+     Wait for the robot to announce its verdict.
 
   Approved? The gift is paid for. Walk through the green doors to finish.
   Rejected? Suspicion rises 18% outside rehearsal. The robot tells you
-  which clue to recheck. Find another candidate, stamp it and solve
-  a fresh code.
+  which clue to recheck. Return to the shelf, pick up another candidate
+  and compare all three clues before heading back to checkout.
 
 AFTER EARTH MART
   In Triple Run, choose Next stop. Each new stage has three work pads.
   Head guides Legs to the active pad. On the pad, press Z to share your
-  clue or call it out over voice or team chat. In solo play, switch roles
+  clue or call it out over voice or team chat. Solo without bots? Switch roles
   with 1/2/3 to read each clue. A wrong setting or mistimed lock costs
   3 seconds. Retry that action. The third pad completes the stage.
 
@@ -170,7 +272,8 @@ STAGE 2    FROST DEPOT
   Repeat at each pad with fresh readings.
   1. Head calls the height. Legs holds C for low, releases both height keys
      for middle or holds Space for high. Tap F to brake, then release.
-  2. Legs calls the pressure (1–5). Arms adjusts it with J/L and locks with F.
+  2. Legs calls the pressure (1–5). Arms holds F or the left mouse button
+     to turn the valve and releases it at the requested mark to lock it.
   3. Arms calls the pipe (1–3). Head selects it with Q/E and starts with R.
 
   Once the crane loads the cargo, watch the heat gauge. Arms presses G to
@@ -186,31 +289,51 @@ STAGE 3    ORBITAL PORT
   northern bridges, where low gravity makes the crew glide.
 
   At each antenna and the docking station, use the new signal and dial.
-  1. Head calls the symbol. Arms finds it on the shuffled dial with J/L
-     and presses F to aim.
+  1. Head calls the constellation. Arms holds F or the left mouse button
+     to turn the shuffled dial and releases it on the matching symbol.
   2. Head presses R as the pointer enters the highlighted arc.
   3. Legs watches a pointer moving the other way and presses F inside
      their own arc. Listen for the cue. Each stop has a shorter window.
+
+ENCORE    LUNAR LAUNDRY
+  Finish Triple Run and choose Lunar Laundry on the results screen.
+  Later, choose it in Solo practice or have the host select it in the
+  dressing room after buckling up. You have 240 seconds.
+
+  1. Legs approaches the floating sock. Head uses J/L to center the yellow
+     dot and presses R to reel it in.
+  2. Pick either washer. Legs holds C on suds. Arms uses G to shield the
+     crew from the brush. At the washer, Legs sends the cycle count with Z.
+     Arms holds F or the left mouse button and releases it at the requested
+     count to start the wash.
+  3. At the dryer, Arms sends the height with Z. Legs holds C for low,
+     neither key for middle or Space for high and presses F to anchor.
+     Head tracks the moving opening with J/L and fires with R.
+
+  A missed shot costs 1 second. Aim again. A slip, brush hit, wrong cycle
+  count or wrong height costs 2 seconds. If time runs out, choose
+  Retry stage for the same layout. Laundry times are separate from Triple Run.
 
 PLAY AGAIN
   Triple Run starts on Easy (no time limit), then moves to Rush Hour
   (240 seconds) and Night Shift (150 seconds). Your team's chosen difficulty
   sets the minimum. Choosing Rush Hour gives you 240, 240 and 150 seconds.
   Choose Next stop after a win or Retry stage after a loss.
-  A retry restarts that stage with the same order or mission layout.
+  A retry keeps the order or mission layout and reshuffles the mishaps.
   Failed attempts count toward total time. The host can take the team back to
-  the dressing room to stack in a new order. Buckle up and select Resume
+  the dressing room to agree on roles again. Buckle up and select Resume
   to return to the checkpoint.
   Collect all 72 labels across Dairy, Snacks and Drinks. Click an earned card
   to inspect the artwork. Collection tracks solo and team times separately.
   The Archive keeps your earlier six-item records if you have any.
-  For a store crown, escape without a rejection, dropped gift or code error.
+  For a store crown, escape without a rejection or a dropped gift.
 
   Esc opens the menu. Solo pauses, but teammates keep playing online.
-  T advances story dialogue. Settings lets you switch between a dialogue
+  Space advances story dialogue. Settings lets you switch between a dialogue
   box with captions, captions only and off.
   You can also switch fullscreen, reduce motion and change language there.
   Under Camera, adjust Look speed (25–200%) or Invert Y for Head.
-  Hold the right mouse button and drag to look around. Inspecting a pack
-  still uses the left button. VSync follows the display refresh rate.
+  As Head, right-drag to look around. Inspecting a pack still uses the
+  left button. Under Display & language, set Frame limit to 60 or 120 FPS.
+  With VSync on, your display’s refresh rate can limit FPS.
   Reduce motion also turns off the brief pause and camera kick on impact.

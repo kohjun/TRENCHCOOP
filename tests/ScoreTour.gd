@@ -19,10 +19,13 @@ func run() -> void:
 	NetworkManager.coat_style = 1
 	NetworkManager.preparation_changed.emit()
 	await wait(.84)
-	for id in [2,3,1]:
-		NetworkManager.stack_ids.append(id)
+	NetworkManager.role_plan = [2,3,1]
+	for id in NetworkManager.role_plan:
+		NetworkManager.role_votes.append(id)
+		if NetworkManager.role_votes.size() == 3:
+			NetworkManager.stack_ids = NetworkManager.role_plan.duplicate()
 		NetworkManager.preparation_changed.emit()
-		await wait(1.13)
+		await wait(.94 if NetworkManager.stack_ids.is_empty() else 1.5)
 	NetworkManager.buckled = true
 	NetworkManager.preparation_changed.emit()
 	await wait(1.55)
@@ -72,8 +75,12 @@ func run() -> void:
 	await wait(.58)
 	check(main.relay.stamps==5,"stamps")
 	press(KEY_2)
-	await wait(.9)
-	press(KEY_F)
+	await wait(.2)
+	await Grip.hold(get_tree())
+	check(main.held_item_node == item,"mouse pickup")
+	Grip.edge(get_viewport(),true,MOUSE_BUTTON_RIGHT)
+	await wait(.82)
+	Grip.edge(get_viewport(),false,MOUSE_BUTTON_RIGHT)
 	await wait(.8)
 	check(main.held_item_node==item,"pickup")
 	rig.dev_force_stance = 0
@@ -92,12 +99,8 @@ func run() -> void:
 	for key in [KEY_Q,KEY_E,KEY_F]:
 		press(key)
 		await wait(.31)
-	press(KEY_2)
+	check(main.relay.tuned and main.relay.face_clear(rig),"ready for handoff")
 	await wait(.62)
-	for glyph in main.relay.answer():
-		press([KEY_J,KEY_K,KEY_L][glyph])
-		await wait(.53)
-	press(KEY_1)
 	# Simulate the teammate submitting while this client watches as Head.
 	main._on_grab_or_pay_requested(Vector3.ZERO,"mid")
 	await wait(1.34)

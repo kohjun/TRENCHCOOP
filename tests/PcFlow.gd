@@ -9,6 +9,14 @@ func select_option(id: String) -> void:
 		await tap_button(button)
 
 
+func check_limit(expected: int) -> void:
+	check(Engine.max_fps == expected,"active FPS limit")
+	check(GameProfile.setting("fps_limit",0) == expected,"saved FPS limit")
+	for rate in [60,120]:
+		var button: Button = lobby._sheet.find_child("Fps%d" % rate,true,false)
+		check(button != null and button.button_pressed == (rate == expected),"selected FPS button")
+
+
 func layout(key: String) -> void:
 	await shot("pc_" + key)
 	var card: Control = lobby._sheet.get_child(0)
@@ -51,6 +59,10 @@ func run() -> void:
 	await wait(.5)
 	await click("Settings")
 	await layout("english")
+	var physics := Engine.physics_ticks_per_second
+	await select_option("Fps120")
+	check_limit(120)
+	check(DisplayServer.window_get_vsync_mode() == sync,"frame limit preserves VSync")
 	var slider: HSlider = lobby._sheet.find_child("look_speed",true,false)
 	check(slider.value == 100. and not rig.invert_y,"default camera")
 	slider.value = 25.
@@ -69,6 +81,7 @@ func run() -> void:
 	GameProfile.file = ConfigFile.new()
 	GameProfile._load_profile()
 	rig.load_look_options()
+	check_limit(120)
 	check(GameProfile.setting("vsync",sync != DisplayServer.VSYNC_DISABLED) == (changed != DisplayServer.VSYNC_DISABLED),"display saved")
 	check(rig.invert_y and is_equal_approx(rig.look_speed,1.5),"camera persisted")
 	await select_option("VSync")
@@ -82,6 +95,9 @@ func run() -> void:
 	press(KEY_ESCAPE)
 	await click("설정")
 	check(main.input_blocked and drag_view().is_zero_approx(),"pause blocks look")
+	await select_option("Fps60")
+	check_limit(60)
+	check(Engine.physics_ticks_per_second == physics,"unchanged physics ticks")
 	await select_option("InvertY")
 	await wait(.35)
 	slider = lobby._sheet.find_child("look_speed",true,false)
@@ -96,5 +112,5 @@ func run() -> void:
 	check(drag_view().is_zero_approx(),"legs do not steer head")
 	print("INPUT original=",standard," custom=",custom," sync=",sync," -> ",changed," -> ",DisplayServer.window_get_vsync_mode())
 	main._return_to_lobby()
-	print("PASS PcFlow settings, saved options, mouse input, pause and role isolation")
+	print("PASS PcFlow 120/60 FPS, saved options, mouse input, pause and role isolation")
 	finish()

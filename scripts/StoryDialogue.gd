@@ -45,6 +45,7 @@ const BANTER := {
 var _box: PanelContainer
 var _badge: PanelContainer
 var _icon: TextureRect
+var _words: VBoxContainer
 var _name_tag: Label
 var _line: Label
 var _next: Button
@@ -72,38 +73,65 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_box = PanelContainer.new()
 	add_child(_box)
-	var frame := UI.box(Color("#251a38f8"),24,3,10,4)
-	frame.border_color = Color("#ffefcf")
+	var frame := UI.box(Color("#21172f"),25,3,12,4)
+	frame.border_color = UI.PAPER
+	frame.content_margin_left = 14
+	frame.content_margin_right = 18
 	_box.add_theme_stylebox_override("panel",frame)
-	var row := UI.row(_box,14)
+	var row := UI.row(_box,18)
 	_badge = PanelContainer.new()
+	_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(_badge)
-	_icon = UI.image(_badge,ICONS[0],74)
-	var words := UI.column(row,1)
-	words.alignment = BoxContainer.ALIGNMENT_CENTER
-	words.custom_minimum_size.x = 631
-	_name_tag = UI.label(words,"",19,UI.YELLOW)
-	_line = UI.label(words,"",23,UI.PAPER)
+	_icon = UI.image(_badge,ICONS[0],80)
+	_words = UI.column(row,4)
+	_words.alignment = BoxContainer.ALIGNMENT_CENTER
+	_name_tag = UI.label(_words,"",22,UI.YELLOW)
+	_line = UI.label(_words,"",29,UI.PAPER)
+	_line.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_line.add_theme_constant_override("line_spacing",3)
 	_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	# Shape the entire translation before revealing characters, so words never
 	# jump between rows as the end of the sentence appears.
 	_line.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_line.visible_characters_behavior = TextServer.VC_CHARS_AFTER_SHAPING
-	_next = UI.btn(row,"T  ▶",advance,UI.YELLOW,40,18)
-	_next.custom_minimum_size.x = 66
+	_next = UI.btn(row,"Space  ▶",advance,UI.PAPER,46,21)
+	_next.custom_minimum_size.x = 112
 	_next.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_next.focus_mode = Control.FOCUS_NONE
-	_next.accessibility_name = tr("다음 대사")
 	_subtitle = PanelContainer.new()
 	add_child(_subtitle)
-	_subtitle.add_theme_stylebox_override("panel",UI.box(Color("#170f29ed"),15,0,10))
-	var line := UI.row(_subtitle,13)
-	_speaker = UI.label(line,"",20)
-	_caption = UI.label(line,"",22,UI.PAPER)
+	var strip := UI.box(Color("#1d142dfb"),14,0,11)
+	strip.content_margin_left = 18
+	strip.content_margin_right = 18
+	_subtitle.add_theme_stylebox_override("panel",strip)
+	var line := UI.row(_subtitle,14)
+	_speaker = UI.label(line,"",24)
+	var divider := ColorRect.new()
+	divider.color = Color("#fff8e567")
+	divider.custom_minimum_size = Vector2(2,22)
+	divider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(divider)
+	_caption = UI.label(line,"",28,UI.PAPER)
+	_caption.add_theme_constant_override("line_spacing",3)
+	_caption.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	resized.connect(_fit_lines)
 	for part in find_children("*","Control",true,false):
 		if part != _next:
 			part.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clear()
+
+
+func _fit_lines() -> void:
+	# Keep the portrait and advance button fixed as the line types out. On
+	# overflow, leave enough words for a second line instead of a lone tail.
+	var column := clampf(size.x - 272.,240.,760.)
+	_words.custom_minimum_size.x = column
+	for label: Label in [_line,_caption]:
+		var limit := column if label == _line else clampf(size.x - 260.,240.,840.)
+		var font := label.get_theme_font("font")
+		var px := label.get_theme_font_size("font_size")
+		var width := ceilf(font.get_string_size(_line.text,HORIZONTAL_ALIGNMENT_LEFT,-1,px).x) + 8.
+		label.custom_minimum_size.x = width if width <= limit else minf(limit,ceilf(width * .62))
 
 
 static func preference() -> int:
@@ -155,11 +183,13 @@ func _present(progress := 0.) -> void:
 	_until_letter = .08
 	_name_tag.text = tr(SPEAKERS[who]) + ("   ·   " + tr(NetworkManager.ROLE_SHORT[who]) if who < 3 else "")
 	_name_tag.add_theme_color_override("font_color",COLORS[who])
-	_badge.add_theme_stylebox_override("panel",UI.box(COLORS[who],38,0,1))
+	_badge.add_theme_stylebox_override("panel",UI.box(COLORS[who],42,0,2))
 	_icon.texture = VisualAssets.get_texture("res://assets/icons/"+ICONS[who]+".svg")
 	_speaker.text = SPEAKERS[who]
 	_speaker.add_theme_color_override("font_color",COLORS[who])
 	_caption.text = line
+	_next.accessibility_name = tr("다음 대사")
+	_fit_lines()
 	_refresh()
 
 

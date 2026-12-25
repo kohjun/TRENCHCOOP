@@ -62,6 +62,8 @@ func _summary(label: String, values: PackedFloat64Array) -> Vector2:
 func run() -> void:
 	await wait(.32)
 	check(GameProfile.save_path.ends_with("-qa.cfg") and DisplayServer.get_name() != "headless","rendered QA")
+	# Measure the renderer's headroom without including the frame limiter's sleep.
+	Engine.max_fps = 0
 	NetworkManager.start_solo(0)
 	await wait(.5)
 	rig.position = Vector3(-.35,.05,8.65)

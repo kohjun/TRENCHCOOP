@@ -29,7 +29,7 @@ func run() -> void:
 	check(not main.ground.visible and not main.departed and not main.hud._mirror.visible,"practice spawn")
 	await shot("journey-start")
 	if not film and not restore:
-		await _shop("trap_zone")
+		await _shop("trap_sound")
 		check(main.wrong_count == 1 and not main.paid and not main.item_on_belt,"decoy returned")
 		check(main.suspicion == 0 and not GameProfile.setting("training_done",false),"safe failure")
 		check(not main.hud.review.detail.text.contains("18%"),"no penalty in training verdict")
@@ -121,10 +121,12 @@ func _field_stage(stage: int) -> void:
 			edge(KEY_SPACE,false)
 			check(m.phase == 1,"lift brake")
 			press(KEY_2)
-			for j in posmod(int(m.clue(2))-m.pressure,5):
-				press(KEY_L)
+			edge(KEY_F,true)
+			while m.pressure != m.clue(2):
+				await get_tree().process_frame
 			await shot(prefix+"pressure%d"%i)
-			press(KEY_F)
+			edge(KEY_F,false)
+			await wait(.06)
 			check(m.phase == 2,"pressure lock")
 			press(KEY_1)
 			for j in posmod(int(m.clue(1))-m.setting,3):
@@ -133,10 +135,12 @@ func _field_stage(stage: int) -> void:
 			press(KEY_R)
 		else:
 			press(KEY_2)
-			for j in posmod(int(m.sector())-m.setting,8):
-				press(KEY_L)
+			edge(KEY_F,true)
+			while m.setting != m.sector():
+				await get_tree().process_frame
 			await shot(prefix+"tune%d"%i)
-			press(KEY_F)
+			edge(KEY_F,false)
+			await wait(.06)
 			check(m.phase == 1,"star lock")
 			for role in [0,2]:
 				press(KEY_1 if role==0 else KEY_3)
@@ -248,10 +252,8 @@ func _shop(kind: String) -> void:
 		press(KEY_Z)
 		await wait(.54)
 		press(KEY_2)
-		await shot("journey-touch")
-		if not film:
-			press(KEY_F)
-			check(main.held_item_node==null,"no stamps")
+		await Grip.hold(get_tree(),.22)
+		check(main.held_item_node == null,"a short click does not grab")
 		press(KEY_1)
 	press(KEY_R)
 	press(KEY_3)
@@ -261,11 +263,13 @@ func _shop(kind: String) -> void:
 		await shot("journey-feet")
 	press(KEY_R)
 	press(KEY_2)
-	check(main.relay.stamps == 5,"both stamps")
+	await Grip.hold(get_tree())
+	check(main.held_item_node==item,"take item with the mouse")
 	if rehearsal:
+		await shot("journey-touch")
+		Grip.edge(get_viewport(),true,MOUSE_BUTTON_RIGHT)
 		await shot("journey-both")
-	press(KEY_F)
-	check(main.held_item_node==item,"take item")
+		Grip.edge(get_viewport(),false,MOUSE_BUTTON_RIGHT)
 	if stance != KEY_NONE:
 		edge(stance,false)
 	if rehearsal:
@@ -286,26 +290,14 @@ func _shop(kind: String) -> void:
 	press(KEY_3)
 	press(KEY_F)
 	if rehearsal:
-		await shot("journey-numbers")
+		await shot("journey-brake")
 	press(KEY_1)
 	if rehearsal:
-		await shot("journey-symbols")
+		await shot("journey-disguise")
 	for k in [KEY_Q,KEY_E,KEY_F]:
 		press(k)
 	press(KEY_2)
-	if main.training and kind!="target":
-		var wrong: int = (main.relay.answer()[0]+1)%3
-		press([KEY_J,KEY_K,KEY_L][wrong])
-		press(KEY_J)
-		await wait(.28)
-		check(not main.relay.tuned and main.relay.errors==1 and main.suspicion==0.,"retry cipher safely")
-		press(KEY_3)
-		press(KEY_F)
-		press(KEY_2)
-	for glyph in main.relay.answer():
-		press([KEY_J,KEY_K,KEY_L][glyph])
-		if rehearsal:
-			await wait(.44)
+	check(main.relay.tuned and not main.reviewing,"wait for handoff")
 	press(KEY_F)
 	await wait(.82)
 	check(main.reviewing and not main.paid,"robot deliberation")

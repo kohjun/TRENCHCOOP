@@ -4,11 +4,13 @@ extends Node
 ## never the product name, attributes, or the result of comparing it to the order.
 const HOLD := .32
 const REPEAT := .32
-const TOKENS := ["여기","후보","재확인","제외"]
+const TOKENS := ["위치 표시","후보","재확인","제외"]
+const CALLS := ["여기를 봐요","이건 어때요?","다시 확인해요","이건 빼요"]
 const RACKS := ["A","B","C","D","E","F"]
+const ROWS := ["아랫줄","가운데 줄","윗줄"]
+const SHORT_ROWS := ["맨 아래","중간","맨 위"]
 var game
 var sampled := 0
-var reads := {}
 var notes := []
 var _last := {}
 var _press := -1.
@@ -16,7 +18,6 @@ var _picked := -1
 var _sender := -1
 var _item := ""
 var _sample_lock := 0.
-var _sample_origin := -1
 var _hold_time := 0.
 var _focus_id := ""
 var _cache := {}
@@ -26,20 +27,21 @@ func reset(main) -> void:
 	game = main
 	_cancel()
 	sampled = 0
-	reads.clear()
 	notes.clear()
 	_last.clear()
 	_cache.clear()
 	for obj in main.mart.shop_items:
 		_cache[obj.item_id] = obj
 	_focus_id = ""
-	_sample_origin = -1
 	_hold_time = 0.
 	_sample_lock = 0.
 
 
-static func address(item: Node3D) -> String:
-	return "%s%d·%d" % [RACKS[item.bay_id],item.row_idx+1,item.column_idx+1]
+static func address(item: Node3D, short := false) -> String:
+	# Positions are local copy, never the network ID or a product clue.
+	var layout := "%s · %s · %d번 칸" if short else "%s 진열대  ·  %s  ·  왼쪽 %d번째"
+	var row: String = SHORT_ROWS[item.row_idx] if short else ROWS[item.row_idx]
+	return TranslationServer.translate(layout) % [RACKS[item.bay_id],TranslationServer.translate(row),item.column_idx+1]
 
 
 func _cancel() -> void:
@@ -127,7 +129,10 @@ func _receive(round_id: int,role: int,id: String,opinion: int) -> void:
 		notes.pop_back()
 	# The sender has the pin and their updated vote in view already.
 	if role != NetworkManager.local_role:
-		game.hud.ping(role,"%s    %s" % [address(_cache[id]),tr(TOKENS[opinion])])
+		var call := "%s  ·  %s" % [tr(NetworkManager.ROLE_SHORT[role]),tr(CALLS[opinion])]
+		if _focus_id != id or game.hud.inspection.visible:
+			call += "\n" + address(_cache[id])
+		game.hud.ping(role,call)
 	SoundFX.foley.play("pin" if opinion==0 else "vote",role)
 
 
@@ -167,26 +172,18 @@ func can_brace(focus: Node3D) -> bool:
 
 
 func sample(bay: int) -> void:
-	var rhythm: int = game.mart.pattern_for_bay(bay)
+	# F marks only where the crew planted their feet for a later brace.
+	_mark_footing(game.match_seed,bay)
 	if not NetworkManager.is_solo:
-		for peer in NetworkManager.peer_roles:
-			if peer != 1:
-				_read.rpc_id(peer,game.match_seed,bay,rhythm if NetworkManager.peer_roles[peer] == 2 else -1)
-	_read(game.match_seed,bay,rhythm if NetworkManager.is_solo or NetworkManager.local_role == 2 else -1)
+		_mark_footing.rpc(game.match_seed,bay)
 
 
 @rpc("authority","call_remote","reliable")
-func _read(round_id: int,bay: int,rhythm: int) -> void:
-	if not game._in_round(round_id) or bay < 0 or bay >= 6:
+func _mark_footing(round_id: int,bay: int) -> void:
+	if not game._in_round(round_id) or bay < 0 or bay >= RACKS.size():
 		return
 	sampled |= 1 << bay
-	_sample_origin = bay
 	_sample_lock = 1.02
-	if rhythm >= 0 and rhythm <= 5:
-		reads[bay] = rhythm
-		await get_tree().create_timer(.15,false).timeout
-		if game._in_round(round_id) and NetworkManager.local_role == 2:
-			SoundFX.play_pattern(rhythm)
 
 
 func markers(focus: Node3D,role: int,bay: int) -> Array:
@@ -206,7 +203,7 @@ func markers(focus: Node3D,role: int,bay: int) -> Array:
 		if role == 2:
 			var local: Vector3 = game.rig.to_local(obj.home_pos)
 			offset = Vector2(local.x,local.z)
-		result.append({"uv":point,"tag":address(obj),"votes":entry.votes,"active":obj == focus,
+		result.append({"uv":point,"tag":address(obj,true),"votes":entry.votes,"active":obj == focus,
 			"dir":offset,"tier":obj.row_idx,"who":entry.role})
 	return result
 
@@ -214,9 +211,7 @@ func markers(focus: Node3D,role: int,bay: int) -> Array:
 func state(focus: Node3D,role: int) -> Dictionary:
 	var bay: int = game.mart.plate_at(game.rig.global_position)
 	var visible: bool = not game.item_on_belt and not game.held_item_node and not game.paid
-	var pattern: int = reads.get(bay,-1) if role == 2 and visible else -1
-	return {"bay":bay if visible else -1,"pattern":pattern,
-		"sampled":sampled_bay(bay),"listening":_sample_lock if _sample_origin == bay else 0.,
+	return {"bay":bay if visible else -1,"sampled":sampled_bay(bay),
 		"centered":is_centered(focus),"braced":can_brace(focus),
 		"offset":game.rig.to_local(focus.home_pos).x if focus else 0.,
 		"tag":address(focus) if focus else "",

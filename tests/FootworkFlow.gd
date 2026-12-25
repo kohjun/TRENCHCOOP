@@ -76,17 +76,17 @@ func _shelves() -> void:
 			_check(ground.on_plate(rig.global_position),"fine control on plate")
 			main.team.tick(.13,current)
 			if not main.team.sampled_bay(bay):
-				_check(not main.team.can_brace(item),"reading required first")
+				_check(not main.team.can_brace(item),"plant feet before bracing")
 				main.team.sample(bay)
-				_check(not main.team.can_brace(item),"wait through reading")
+				_check(not main.team.can_brace(item),"wait for boots to settle")
 				main.team.tick(1.1,current)
-			_check(main.team.reads[bay] == item.pattern_id,"rhythm of current plate")
+			_check(main.team.sampled_bay(bay),"current plate marked")
 			var code: String = main.team.RACKS[bay]
 			_check(main.mart.has_node("Bay_"+code),"matching bay sign")
 			for seat in 3:
 				var state: Dictionary = main.team.state(item,seat)
-				_check(state.pattern == (item.pattern_id if seat==2 else -1),"private leg rhythm")
-				_check(state.tag.begins_with(code),"feedback address")
+				_check(state.sampled and state.bay == bay and not state.has("pattern") and not state.has("listening"),"footing without order cues")
+				_check(state.tag.begins_with("Shelf "+code if GameProfile.language=="en" else code),"feedback address")
 			_check(main.team.can_brace(item),"stable brace %s" % item.item_id)
 			rig.velocity = Vector3.RIGHT
 			main.team.tick(.16,current)

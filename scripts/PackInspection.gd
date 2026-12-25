@@ -10,6 +10,7 @@ const TURN := .010
 const TILT := 1.32
 const ZOOM_MIN := .78
 const ZOOM_MAX := 1.52
+const MAX_VIEW_PIXELS := 3840. * 2160.
 var subject: Node3D
 var _pack: Node3D
 var _socket: Node3D
@@ -63,8 +64,7 @@ func _build() -> void:
 	_view = SubViewport.new()
 	_view.transparent_bg = true
 	_view.own_world_3d = true
-	_view.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
-	_view.msaa_3d = Viewport.MSAA_4X
+	_view.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	add_child(_view)
 	_stage = Node3D.new()
 	_view.add_child(_stage)
@@ -85,6 +85,7 @@ func _build() -> void:
 	add_child(surface)
 	surface.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resized.connect(_resize)
+	get_window().size_changed.connect(_resize)
 	_resize()
 	_tab = PanelContainer.new()
 	_tab.add_theme_stylebox_override("panel",UI.box(UI.YELLOW,15,3,7,3))
@@ -107,7 +108,18 @@ func _build() -> void:
 
 
 func _resize() -> void:
-	_view.size = Vector2i((size * clampf(1080./size.y,1.,1.5)).round())
+	var physical := Vector2(get_window().size)
+	if physical.x <= 0. or physical.y <= 0.:
+		return
+	# Full-window overlay. The rounded 1366:768 canvas aspect would put a
+	# 4K print a pixel off its target and resample the whole image again.
+	var density := maxf(1., 1080. / physical.y)
+	density = minf(density, sqrt(MAX_VIEW_PIXELS / (physical.x * physical.y)))
+	var pixels := Vector2i((physical * density).round())
+	_view.msaa_3d = Viewport.MSAA_2X if pixels.x * pixels.y > 2560 * 1440 else Viewport.MSAA_4X
+	_view.size = pixels
+	if visible:
+		_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _hand_materials(hand: Node3D,cotton: ShaderMaterial) -> void:
@@ -235,6 +247,8 @@ func _process(delta: float) -> void:
 
 
 func _pose() -> void:
+	# Only the blurred scene behind the hands keeps moving while reading.
+	_view.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_tab.visible = _zoom <= 1.12
 	_camera.size = _scale / _zoom
 	var t := 1.-pow(1.-_lift,3.)

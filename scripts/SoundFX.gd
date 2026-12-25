@@ -24,6 +24,12 @@ const CLIP_FILES := {
 }
 
 var muted: bool = false
+var private_world := false
+# Filter only physical cues. UI, squad calls, dialogue and music share the
+# same output devices, and must remain available to everyone in the mart.
+const WORLD_CUES := [
+	"mishap","spill","stomp","skid","cart","wobble","slip","review_tick","scan",
+]
 var bgm_enabled: bool = true:
 	set(value):
 		bgm_enabled = value
@@ -312,7 +318,13 @@ func _audible() -> bool:
 	return not (_silent or muted) and fx_gain > 0. and master_gain > 0.
 
 
+func hears_world() -> bool:
+	return not private_world or NetworkManager.local_role == NetworkManager.Role.LEGS
+
+
 func _request(key: String) -> Dictionary:
+	if key in WORLD_CUES and not hears_world():
+		return {}
 	if not _counts.has(key):
 		_counts[key] = {"requested":0,"played":0,"layers":0,"muted":0,"suppressed":0,"last":0}
 	var cue: Dictionary = _counts[key]
@@ -345,7 +357,7 @@ func play_click() -> void:
 
 
 func _play_clip(cue: Dictionary, key: String, vol_db: float = -4.5, pitch_min: float = 0.96, pitch_max: float = 1.04) -> bool:
-	if not _audible():
+	if cue.is_empty() or not _audible():
 		return true
 	if not _mp3_clips.has(key):
 		return false
@@ -433,7 +445,7 @@ func _render_voice(voice: Dictionary, frames: int) -> bool:
 
 
 func _add_voice(cue: Dictionary, f0: float, f1: float, dur: float, wave: String = "triangle", amp: float = 0.22, delay: float = 0.0) -> void:
-	if not _audible():
+	if cue.is_empty() or not _audible():
 		return
 	if _playback:
 		_started(cue)
@@ -477,6 +489,59 @@ func play_unsteady() -> void:
 	_add_voice(cue,490.,262.,.20,"triangle",.19,.19)
 
 
+func play_mishap(card: int) -> void:
+	# Match Mishaps.LABELS. Leave the first beat of each relay (0, 3, 6)
+	# clear for the simultaneous role call, then accent the action.
+	if card < 0 or card > 8:
+		return
+	var cue := _request("mishap")
+	match card:
+		0: # Pepper sneeze: breath in, squeak, puff.
+			_add_voice(cue,0.,0.,.12,"noise",.045)
+			_add_voice(cue,260.,525.,.10,"triangle",.13,.125)
+			_add_voice(cue,650.,145.,.17,"triangle",.22,.212)
+			_add_voice(cue,0.,0.,.155,"noise",.13,.22)
+		1: # A hollow melon bounces faster and softer.
+			for i in 3:
+				var t: float = [0.,.17,.285][i]
+				_add_voice(cue,212.,82.,.132,"sine",.29-.055*i,t)
+				_add_voice(cue,395.,318.,.07,"triangle",.11-.02*i,t)
+		2: # Stuttering tape peel and a sharp snap.
+			for i in 4:
+				_add_voice(cue,305.+87.*i,576.+105.*i,.067,"triangle",.16,i*.051)
+			_add_voice(cue,0.,0.,.24,"noise",.078)
+			_add_voice(cue,714.,132.,.072,"triangle",.24,.25)
+		3: # Chattering teeth with an icy overtone.
+			for t: float in [.065,.129,.211,.275]:
+				_add_voice(cue,1410.,1260.,.041,"triangle",.16,t)
+			_add_voice(cue,2220.,2360.,.24,"sine",.075,.185)
+		4: # Cooler latch clanks twice, then the lid slams.
+			for t: float in [0.,.09]:
+				_add_voice(cue,676.,654.,.095,"triangle",.14,t)
+				_add_voice(cue,971.,967.,.105,"sine",.085,t)
+			_add_voice(cue,148.,62.,.19,"triangle",.30,.19)
+			_add_voice(cue,0.,0.,.09,"noise",.085,.19)
+		5: # The hose whistles past in a rush of air.
+			_add_voice(cue,0.,0.,.38,"noise",.12)
+			_add_voice(cue,462.,1490.,.155,"sine",.145)
+			_add_voice(cue,1490.,235.,.24,"sine",.155,.14)
+		6: # Space hiccup with a little delayed weightless echo.
+			_add_voice(cue,135.,105.,.095,"sine",.23,.056)
+			_add_voice(cue,291.,1084.,.107,"sine",.175,.136)
+			_add_voice(cue,436.,1626.,.105,"sine",.093,.273)
+		7: # Two nasal quacks, the second lower and shorter.
+			for i in 2:
+				var pitch := 462.-69.*i
+				var length := .169-.035*i
+				_add_voice(cue,pitch,pitch*.56,length,"triangle",.17,i*.2)
+				_add_voice(cue,pitch*2.,pitch*1.12,length,"sine",.10,i*.2)
+				_add_voice(cue,pitch*3.,pitch*1.68,length*.8,"square",.045,i*.2)
+		8: # A pair of detuned rays sweep upward together.
+			_add_voice(cue,109.,611.,.425,"sine",.145)
+			_add_voice(cue,115.,634.,.425,"triangle",.12)
+			_add_voice(cue,358.,1222.,.30,"sine",.085,.125)
+
+
 func play_spill() -> void:
 	var cue := _request("spill")
 	if _play_clip(cue,"spill",-9.,.97,1.03):
@@ -486,33 +551,12 @@ func play_spill() -> void:
 	_add_voice(cue,400.,100.,.13,"noise",.12,.23)
 
 
-func play_stomp(slots: Array) -> void:
+func play_stomp() -> void:
 	var cue := _request("stomp")
-	if not slots.is_empty() and fx_gain > 0. and not muted:
-		score.listen_for_clue(1.7)
 	_add_voice(cue,172.,42.,.23,"sine",.42)
 	_add_voice(cue,440.,68.,.06,"noise",.11)
 	_add_voice(cue,510.,300.,.32,"sine",.12,.12)
 	_add_voice(cue,510.,300.,.35,"sine",.06,.36)
-	for beat in slots.size():
-		for tick in range(int(slots[beat]) + 1):
-			_add_voice(cue,880.+beat*220.,790.+beat*220.,.085,"triangle",.26,.34+beat*.7+tick*.15)
-
-
-func play_pattern(pattern: int) -> void:
-	var cue := _request("pattern")
-	# Read the plate's three bars from left to right. Rhythm and pitch
-	# both separate a long chime from a short tap.
-	if pattern < 0 or pattern >= 6:
-		return
-	if fx_gain > 0. and not muted:
-		score.listen_for_clue(.92)
-	for i in 3:
-		var long_beat := ((pattern + 1) & (4 >> i)) != 0
-		var note := 587.33 if long_beat else 880.
-		var length := .215 if long_beat else .075
-		_add_voice(cue,note, note, length, "sine", .38, .28 * i)
-		_add_voice(cue,note * 2., note * 2.02, .045, "triangle", .1, .28 * i)
 
 
 func play_skid() -> void:

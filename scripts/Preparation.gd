@@ -1,14 +1,13 @@
 extends Control
 
-## Actors are the actual three Blender body pivots. Network state only describes
-## who has climbed on. No local animation can claim a place or start the round.
+## The agreed role plan drives the three Blender actors. Local animation
+## cannot claim a place, seal the coat or start the round.
 const UI = preload("res://scripts/Sticker.gd")
 const Style = preload("res://scripts/CoatStyle.gd")
 const BODIES := ["ScoutBody","PickerBody","CaptainBody"]
 const FACES := ["Scout","Picker","Captain"]
 const FLOOR_X := [0.,-1.58,1.58]
 const RISE := [0.,.71,1.50]
-const ROLE := ["다리","몸통","머리"]
 const PLAYER_Z := .32
 
 var mini_coat: Callable
@@ -26,9 +25,11 @@ var _reveal := 0.
 var _wrist: Node3D
 var _shadows: Array[Node3D] = []
 var _swatches: Array[Button] = []
-var _names: Array[Label] = []
-var _seats: Array[PanelContainer] = []
+var _roles := preload("res://scripts/RoleBoard.gd").new()
+var _sequence: Tween
+var _target := -1
 var _depart: Button
+var _laundry: Button
 var _actions: HBoxContainer
 var _banner: CenterContainer
 var _prompt: Label
@@ -39,6 +40,12 @@ var _last_style := -1
 var _sealed := false
 var _t := 0.
 var _climbing: Array[Tween] = [null,null,null]
+var _shoulders: Array[Node3D] = []
+var _elbows: Array[Node3D] = []
+var _origins: Array[Vector3] = []
+var _lift := [0.,0.,0.]
+var _landing := 2.
+var _jumper := 0
 var _reduced := false
 
 
@@ -65,17 +72,23 @@ func _notification(what: int) -> void:
 		_refresh()
 
 
+func _fit_stage() -> void:
+	_room.size = VisualAssets.stage_pixels()
+
+
 func _stage() -> void:
-	var view := SubViewportContainer.new()
+	var view := TextureRect.new()
+	view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	view.size = _page.size
 	view.mouse_filter = MOUSE_FILTER_IGNORE
 	_page.add_child(view)
 	_room = SubViewport.new()
 	_room.own_world_3d = true
-	_room.size = Vector2i(1632,918)
-	view.stretch = true
+	_fit_stage()
+	get_window().size_changed.connect(_fit_stage)
 	_room.msaa_3d = Viewport.MSAA_4X
 	view.add_child(_room)
+	view.texture = _room.get_texture()
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
 	cam.size = 5.35
@@ -95,6 +108,12 @@ func _stage() -> void:
 	for i in 3:
 		var body := trio.find_child(BODIES[i],true,false) as Node3D
 		_people.append(body)
+		if i < 2:
+			for side in ["R","L"]:
+				var shoulder := body.find_child(FACES[i]+"Shoulder"+side,true,false) as Node3D
+				_shoulders.append(shoulder)
+				_origins.append(shoulder.position)
+				_elbows.append(shoulder.find_child(FACES[i]+"Elbow"+side,true,false))
 		_faces.append(body.find_child(FACES[i],true,false))
 		_eyes.append(body.find_child(FACES[i]+"Eyes",true,false))
 		var shadow := MeshInstance3D.new()
@@ -179,22 +198,7 @@ func _controls() -> void:
 	exit.custom_minimum_size.x = 154
 	exit.position = Vector2(1182,28)
 
-	# Keep the seating chart in the same vertical order as the stack.
-	var rail := UI.column(_page,10)
-	rail.position = Vector2(30,526)
-	rail.size.x = 305
-	for i in 3:
-		var seat := PanelContainer.new()
-		rail.add_child(seat)
-		_seats.push_front(seat)
-		var row := UI.row(seat,8)
-		UI.image(row,UI.PORTRAITS[i],48)
-		UI.label(row,ROLE[2-i],19,UI.PURPLE).custom_minimum_size.x = 57
-		var who := UI.label(row,"",18)
-		who.mouse_filter = MOUSE_FILTER_PASS
-		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		who.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		_names.push_front(who)
+	_page.add_child(_roles)
 
 	var dock := UI.column(_page,16)
 	dock.position = Vector2(1018,504)
@@ -235,6 +239,11 @@ func _controls() -> void:
 	UI.btn(buttons,"계속 준비",_confirm.hide,UI.MINT)
 	UI.btn(buttons,"나가기",leave,UI.CORAL)
 	_confirm.hide()
+	if host and not retry and GameProfile.encore_unlocked():
+		_laundry = UI.btn(_page,"달빛 세탁소",NetworkManager.enter_mart.bind(NetworkManager.Entry.LAUNDRY),UI.SKY,48,21,"mishap_7")
+		_laundry.position = Vector2(30,389)
+		_laundry.size = Vector2(215,52)
+		_laundry.hide()
 	if host and not retry and GameProfile.setting("training_done",false):
 		_depart = UI.btn(_page,"바로 출발",NetworkManager.enter_mart.bind(NetworkManager.Entry.DEPART),UI.MINT,48,21,"check_done")
 		_depart.position = Vector2(30,452)
@@ -251,7 +260,7 @@ func _action(caption: String,cb: Callable,color: Color) -> void:
 
 
 func _refresh() -> void:
-	if not NetworkManager.preparing or not is_inside_tree():
+	if not NetworkManager.preparing or not is_inside_tree() or not _roles.is_node_ready():
 		return
 	var ids := NetworkManager.stack_ids
 	var n := ids.size()
@@ -269,45 +278,74 @@ func _refresh() -> void:
 		button.tooltip_text = ("" if host else tr("방장 선택   ·   ")) + tr(Style.NAMES[i])
 		button.accessibility_name = button.tooltip_text
 		button.queue_redraw()
-	for i in 3:
-		var who := _names[i]
-		who.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		who.text = "—" if i >= n else (tr("나  ·  ") if slot == i else "") + str(NetworkManager.peer_names[ids[i]])
-		who.tooltip_text = tr("빈자리") if i >= n else who.text
-		who.add_theme_color_override("font_color",UI.PURPLE if slot == i else (UI.INK if i < n else UI.SOFT))
-		var panel := UI.box(UI.YELLOW if i == n else UI.PAPER,20,3,6,3)
-		panel.content_margin_right = 12
-		_seats[i].add_theme_stylebox_override("panel",panel)
-		_seats[i].modulate.a = .72 if i > n else 1.
-	# Once the action button itself says what to do, only the waiting peers need a prompt.
-	if closed:
-		_prompt.text = "" if host else "변장 완료!   방장이 문을 열면 입장해요"
-	elif n == 3:
-		_prompt.text = "" if slot == 2 else "머리 담당이 코트를 조일 차례예요"
-	elif slot >= 0:
-		_prompt.text = tr("%s   ·   %s 대기 중") % [tr(ROLE[slot]),tr(ROLE[n])]
-	else:
-		_prompt.text = ["먼저 자리를 잡으면 다리를 맡아요","다리 위에 올라가 몸통을 맡아요","맨 위에 올라가 머리를 맡아요"][n]
-	_banner.visible = not _prompt.text.is_empty()
+	_roles.refresh(_reduced)
 	if _disguise:
 		Style.dress_trio(_disguise,style)
-	if n == _step and closed == _sealed:
-		return
-	_pose(n,closed)
+	if _target != n or _sealed != closed:
+		_target = n
+		_animate_stack(n,closed)
+		_sealed = closed
+	var assembling := _sequence != null
+	if closed:
+		_prompt.text = "" if host else "변장 완료!   방장이 문을 열면 입장해요"
+	elif assembling:
+		_prompt.text = "전원 동의! 합체 중…"
+	elif n == 3:
+		_prompt.text = "" if slot == 2 else "머리 담당이 코트를 조일 차례예요"
+	elif not NetworkManager.role_plan.has(0):
+		if NetworkManager.role_votes.has(mine):
+			_prompt.text = "동료들의 동의를 기다려요"
+		else:
+			_prompt.text = "섞인 역할을 확인하고 동의해요" if NetworkManager.role_shuffled else "셋이 모두 동의하면 합체해요"
+	elif NetworkManager.role_plan.has(mine):
+		_prompt.text = "다시 누르면 자리를 비울 수 있어요"
+	else:
+		_prompt.text = "서로 의논하고 왼쪽에서 역할을 골라요"
+	_banner.visible = not _prompt.text.is_empty()
 	UI.clear(_actions)
-	if slot >= 0:
-		_action("내려오기",NetworkManager.step_down,UI.PAPER)
-	elif n < 3:
-		_action("자리 잡기" if n == 0 else "올라가기",NetworkManager.climb,UI.COLORS[2-n])
+	_actions.visible = n == 3 and not assembling
+	if _laundry:
+		_laundry.visible = closed
 	if _depart:
 		_depart.visible = closed
+	if not _actions.visible:
+		return
+	if slot >= 0:
+		_action("내려오기",NetworkManager.step_down,UI.PAPER)
 	if closed and host:
 		var route := NetworkManager.Entry.QUICK if retry else NetworkManager.Entry.REHEARSE
 		_action("작전 재개" if retry else "합동 연습",NetworkManager.enter_mart.bind(route),UI.YELLOW)
 	elif not closed and slot == 2:
 		_action("코트 조이기",NetworkManager.buckle,UI.YELLOW)
+
+
+func _animate_stack(n: int, closed: bool) -> void:
+	if _sequence:
+		_sequence.kill()
+		_sequence = null
+	if n == 3 and _step == 0 and not closed and not _reduced and not _people.is_empty():
+		# One unanimous snapshot, three distinct landings. Coat or language
+		# changes must not replay the sequence while the tower is rising.
+		_show_step(1,false)
+		_sequence = create_tween()
+		_sequence.tween_interval(.22)
+		_sequence.tween_callback(_show_step.bind(2,false))
+		_sequence.tween_interval(.46)
+		_sequence.tween_callback(_show_step.bind(3,false))
+		_sequence.tween_interval(.55)
+		_sequence.tween_callback(_assembled)
+	else:
+		_show_step(n,closed)
+
+
+func _show_step(n: int, closed: bool) -> void:
+	_pose(n,closed)
 	_step = n
-	_sealed = closed
+
+
+func _assembled() -> void:
+	_sequence = null
+	_refresh()
 
 
 func _pose(n: int,closed: bool) -> void:
@@ -325,26 +363,70 @@ func _pose(n: int,closed: bool) -> void:
 		var body := _people[i]
 		body.visible = not closed
 		_shadows[i].visible = i == 0 or i >= n
+		# The next player can click before the previous landing completes.
+		if _step >= 0 and not closed and not _sealed and (i < n) == (i < _step):
+			continue
 		if _climbing[i]:
 			_climbing[i].kill()
 		var target := Vector3(0.,RISE[i],PLAYER_Z) if i < n else Vector3(FLOOR_X[i],0.,PLAYER_Z)
 		body.rotation.y = 0. if i < n else -FLOOR_X[i]*.14
 		if _reduced or _step < 0 or closed:
 			body.position = target
+			_lift[i] = 1. if i < n else 0.
+			if i > 0:
+				_support(i-1,_lift[i])
 		elif target != body.position or (n == 1 and _step == 0 and i == 0):
 			var t := body.create_tween()
 			_climbing[i] = t
-			t.tween_method(_arc.bind(i,body.position,target),0.,1.,.42)
+			if i == 0:
+				t.tween_method(_hop,0.,1.,.42)
+			else:
+				var goal := 1. if i < n else 0.
+				t.tween_method(_arc.bind(i),float(_lift[i]),goal,.54*absf(goal-_lift[i]))
+			if i < n:
+				t.tween_callback(_land.bind(i))
 
 
-func _arc(weight: float,i: int,start: Vector3,finish: Vector3) -> void:
-	_people[i].position = start.lerp(finish,weight) + Vector3.UP * (.28 + .36*absf(finish.y-start.y))*sin(PI*weight)
+func _land(i: int) -> void:
+	_jumper = i
+	_landing = 0.
+
+
+func _hop(weight: float) -> void:
+	_people[0].position.y = .28*sin(PI*weight)
+
+
+func _arc(weight: float, i: int) -> void:
+	_lift[i] = weight
+	# Clear the antennae first, then cross behind the head. Reversing the
+	# same path lets the carrier release both boots even mid-jump.
+	var arch := sin(PI*weight)
+	_people[i].position = Vector3(
+		FLOOR_X[i]*(1.-smoothstep(.26,.86,weight)),
+		RISE[i]*smoothstep(0.,.48,weight)+.32*arch,
+		PLAYER_Z-.34*arch)
+	_support(i-1,smoothstep(.48,.98,weight))
+
+
+func _support(carrier: int, grip: float) -> void:
+	# GLB rest pose cradles both boots. Retract the pads and fold both
+	# forearms forward and down as soon as their passenger steps off.
+	var free := 1.-grip
+	for side in 2:
+		var k := carrier*2+side
+		var sign_x := -1. if side == 0 else 1.
+		var shoulder := _shoulders[k]
+		shoulder.position = _origins[k]+Vector3(-sign_x*.105,.072,.033)*free
+		shoulder.rotation.z = -sign_x*(.265 if carrier == 0 else .32)*free
+		var curl := 1.61 if carrier == 0 else 2.15
+		_elbows[k].basis = Basis(Vector3.BACK,sign_x*.22*free)*Basis(Vector3.RIGHT,curl*free)
 
 
 func _process(delta: float) -> void:
 	if _reduced:
 		return
 	_t += delta
+	_landing = minf(2.,_landing+delta)
 	if _reveal > 0.:
 		_reveal = maxf(0.,_reveal-delta*1.46)
 		_glints.queue_redraw()
@@ -352,10 +434,24 @@ func _process(delta: float) -> void:
 		_disguise.rotation.y = .25 * sin(1.4*_t)
 		_wrist.rotation.z = .13 * sin(5.*_t)
 		return
+	var compression := 0.
 	for i in _faces.size():
-		_faces[i].rotation.z = .061*sin(_t*2.3+i*2.1)
-		_faces[i].rotation.y = .103*cos(_t*1.73+i*3.)
-		_eyes[i].scale.y = clampf(absf(fmod(_t+.91*i,3.7)-2.63)*13.,.11,1.)
+		# A soft landing sends a wave down the tower. Move the next sole
+		# with its support rather than leaving the upper passenger hovering.
+		var supported := i < _step and i <= _jumper
+		var beat := maxf(0.,_landing-.049*(_jumper-i))
+		var bounce := sin(beat*23.)*exp(-beat*6.) if supported else 0.
+		var person := _people[i]
+		person.scale = Vector3(1.+bounce*.064,1.-bounce*.12,1.+bounce*.064)
+		if i < _step and not (_climbing[i] and _climbing[i].is_running()):
+			person.position.y = RISE[i] - compression
+		if i < 2:
+			compression += (RISE[i+1]-RISE[i])*bounce*.12
+		var glance := maxf(0.,bounce) if i < _jumper else 0.
+		_faces[i].rotation.z = .061*sin(_t*2.3+i*2.1) + bounce*(.21 if i == 1 else -.21)
+		_faces[i].rotation.x = -.32*glance
+		_faces[i].rotation.y = .103*cos(_t*1.73+i*3.) - glance*FLOOR_X[_jumper]*.23
+		_eyes[i].scale.y = clampf(absf(fmod(_t+.91*i,3.7)-2.63)*13.,.11,1.)*(1.-.86*glance)
 
 
 func say(sender: String,message: String) -> void:

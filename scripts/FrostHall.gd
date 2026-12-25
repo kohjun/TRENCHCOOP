@@ -84,8 +84,11 @@ func _stamp(key: String, pos: Vector3, size: Vector3, rot: Vector3, shape := "cu
 	if not _batch.has(tag):
 		var mesh: Mesh
 		match shape:
-			"pill": mesh = MeshKit.cyl(1.,1.,20)
-			"oval": mesh = MeshKit.sphere(1.,12)
+			"pill":
+				var cylinder := MeshKit.cyl(1.,1.,28)
+				cylinder.rings = 0
+				mesh = cylinder
+			"oval": mesh = MeshKit.sphere(1.,24)
 			"spike": mesh = MeshKit.cyl(.03,1.,8,1.)
 			"soft": mesh = MeshKit.rounded_box(Vector3.ONE,.055,1)
 			_: mesh = BoxMesh.new()
@@ -126,8 +129,8 @@ func _ring(at: Vector3,radius: float,width: float,mat: Material,rot := Vector3.Z
 	var torus := TorusMesh.new()
 	torus.inner_radius = radius-width*.5
 	torus.outer_radius = radius+width*.5
-	torus.rings = 48
-	torus.ring_segments = 8
+	torus.rings = 64 if radius>.45 else 48
+	torus.ring_segments = 12 if width>.1 else 8
 	d.prim(torus,at,mat,rot,Vector3.ONE,parent if parent else self)
 
 
@@ -216,15 +219,26 @@ func _storage() -> void:
 						_pipe(barrel,.381,1.34,"mint" if level==1 else "gold")
 						for h in [-.58,0.,.58]:
 							_pipe(barrel+Vector3.UP*h,.404,.073,"dark")
+						_pipe(barrel+Vector3.UP*.649,.391,.049,"steel")
+						_pipe(barrel+Vector3.UP*.51,.387,.047,"ice")
 				else:
 					for n in [-1,1]:
 						var crate := p+Vector3(0,.82,n*.681)
 						var tint: String = ["blue","snow","slate","mint","orange"][(level+column*3+n+7)%5]
 						_soft(crate,Vector3(1.47,1.32,1.31),tint)
+						# Lid lip, weather seal and buckles share the rack's instance batches.
+						_box(crate+Vector3.UP*.49,Vector3(1.49,.052,1.305),"beam")
+						_box(crate+Vector3.UP*.537,Vector3(1.485,.045,1.3),"frost")
 						for m in [-1.,1.]:
 							_box(crate+Vector3(0,0,m*.462),Vector3(1.52,1.37,.083),"beam")
-						_box(crate+outward*.737,Vector3(.03,.31,.56),"snow")
-						_box(crate+outward*.761,Vector3(.022,.118,.38),"slate")
+							var clasp := crate+outward*.766+Vector3(0,.32,m*.462)
+							_box(clasp,Vector3(.062,.195,.153),"steel")
+							_box(clasp+outward*.038,Vector3(.026,.088,.088),"dark")
+						_box(crate+outward*.737,Vector3(.044,.313,.565),"snow")
+						_box(crate+outward*.763,Vector3(.023,.164,.417),"dark")
+						_box(crate+outward*.788+Vector3.UP*.056,Vector3(.059,.071,.409),"steel")
+						for j in [-1.,1.]:
+							_box(crate+outward*.734+Vector3(0,-.385+j*.067,0),Vector3(.026,.044,.62),"beam")
 						_box(crate-Vector3.UP*.674,Vector3(1.56,.095,1.32),"steel")
 			_box(origin+Vector3.UP*5.21,Vector3(1.76,.24,3.),"beam")
 			if column%2==0:
@@ -322,7 +336,7 @@ func _air_curtain() -> void:
 		mist.process_material = pm
 		mist.draw_pass_1 = VfxManager._sprite_quad("puff",.69)
 		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mist.layers = 1
+		mist.layers = 16
 	_ice(at+Vector3(0,5.24,0),6.,false)
 	_box(at+Vector3(0,5.52,0),Vector3(.42,.48,6.29),"blue")
 	var baffle := _group(at+Vector3(0,4.18,0),-90.)
@@ -367,7 +381,7 @@ func _stations() -> void:
 	for i in 3:
 		var station := _group(PADS[i],180. if i==2 else 0.)
 		var lamp := _lamps[i]
-		d.cyl(Vector3(0,.013,0),1.7,.038,d.M("slate"),Vector3.ZERO,-1.,station)
+		d.prim(MeshKit.cyl(1.7,.038,72),Vector3(0,.013,0),d.M("slate"),Vector3.ZERO,Vector3.ONE,station)
 		_ring(Vector3(0,.045,0),1.64,.088,lamp,Vector3.ZERO,station)
 		_ring(Vector3(0,.042,0),1.31,.028,d.M("ice"),Vector3.ZERO,station)
 		for j in 12:
@@ -401,6 +415,14 @@ func _stations() -> void:
 		d.omni(station.to_global(Vector3(0,2.34,-2.10)),Color("c2f2ff"),.61,4.82)
 		for s in [-1.,1.]:
 			_ice(station.to_global(Vector3(1.78*s,5.01,-3.57)),1.49)
+			# Air return louvers flank the progress strip on all three stations.
+			var vent := station.transform * Vector3(2.06*s,.424,-2.976)
+			var front := station.basis.z
+			_box(vent,Vector3(1.11,.49,.068),"dark")
+			for j in 4:
+				_box(vent+front*.048+Vector3.UP*(j-1.5)*.109,Vector3(1.,.051,.059),"slate")
+			for y in [-.203,.203]:
+				_pipe(vent+front*.035+Vector3(.595*s,y,0),.041,.067,"ice",FORWARD)
 
 
 func _freight(parent: Node3D) -> void:
@@ -417,11 +439,22 @@ func _freight(parent: Node3D) -> void:
 func _crane() -> void:
 	var p := PADS[0]
 	_box(p+Vector3(0,1.97,-4.807),Vector3(5.2,3.78,.35),"beam")
+	# Use the rear wall as a recessed, ribbed cold-room liner.
+	_box(p+Vector3(0,2.33,-4.157),Vector3(4.59,2.89,.055),"beam")
+	for i in range(-2,3):
+		var panel := p+Vector3(i*.9,2.33,-4.11)
+		_soft(panel,Vector3(.875,2.74,.084),"slate")
+		_box(panel+Vector3(-.391,0,.048),Vector3(.024,2.49,.017),"ice")
+		for j in 3:
+			_box(panel+Vector3(0,1.14-.119*j,.046),Vector3(.56,.047,.035),"beam")
 	_soft(p+Vector3(0,3.82,-3.83),Vector3(5.42,.26,.63),"orange")
 	_box(p+Vector3(0,3.79,-3.47),Vector3(4.91,.085,.084),"dark")
 	for s in [-1.,1.]:
 		_soft(p+Vector3(s*2.39,2.41,-3.87),Vector3(.28,3.18,.59),"orange")
 		_box(p+Vector3(s*2.39,2.33,-3.56),Vector3(.14,2.38,.10),"dark")
+		for y in [1.42,3.22]:
+			_box(p+Vector3(s*2.39,y,-3.505),Vector3(.245,.319,.069),"beam")
+			_pipe(p+Vector3(s*2.39,y,-3.46),.078,.06,"frost",FORWARD)
 	for i in range(-8,9):
 		_pipe(p+Vector3(i*.26,1.03,-3.86),.116,1.53,"steel",FORWARD)
 	_trolley = _group(p+Vector3(0,0,-3.72))
@@ -437,11 +470,15 @@ func _crane() -> void:
 		d.ball(Vector3(s*.441,.363,.066),.185,d.M("snow"),Vector3.ONE,_hook)
 		d.ball(Vector3(s*.441,.363,.19),.086,d.M("coral"),Vector3.ONE,_hook)
 		d.ball(Vector3(s*.29,.071,.495),.079,d.M("dark"),Vector3(.83,1.33,.34),_hook)
+		d.ball(Vector3(s*.29-.016,.112,.521),.021,d.M("snow"),Vector3.ONE,_hook)
 		d.ball(Vector3(s*.38,-.071,.48),.069,d.M("coral"),Vector3(1.58,.63,.38),_hook)
 		d.cyl(Vector3(s*.695,0,0),.291,.184,d.M("orange"),SIDE,-1.,_hook)
 		d.box(Vector3(s*.731,-.565,0),Vector3(.115,.524,.71),d.M("gold"),.036,Vector3.ZERO,_hook)
 	d.ball(Vector3(0,-.084,.496),.15,d.M("ice"),Vector3(1.42,1.,.68),_hook)
 	d.ball(Vector3(0,-.033,.59),.093,d.M("dark"),Vector3(1.23,.81,.68),_hook)
+	d.ball(Vector3(-.036,-.009,.646),.024,d.M("ice"),Vector3(1.39,.63,.62),_hook)
+	for s in [-1.,1.]:
+		d.box(Vector3(.045*s,-.139,.599),Vector3(.108,.03,.022),d.M("beam"),.009,Vector3(0,0,s*21.),_hook)
 	_crate = _group(Vector3(0,1.745,0),0,_trolley)
 	_freight(_crate)
 	VfxManager.spawn_cooler_mist(self,p+Vector3(0,1.14,-3.09),3.96)
@@ -456,8 +493,13 @@ func _pump() -> void:
 			_stamp("mint",tank+Vector3.UP*h,Vector3(.612,.39,.612),Vector3.ZERO,"oval")
 		for h in [-1.16,-.6,.63,1.16]:
 			_pipe(tank+Vector3.UP*h,.65,.128,"beam")
+			_pipe(tank+Vector3.UP*(h+.063),.658,.032,"steel")
+			for side in [-1.,1.]:
+				_pipe(tank+Vector3(side*.362,h,.538),.051,.067,"ice",FORWARD)
 		_soft(tank+Vector3(0,-.033,.62),Vector3(.34,1.91,.12),"dark")
 		_box(tank+Vector3(0,-.035,.695),Vector3(.166,1.73,.055),"rime")
+		for j in range(-4,5):
+			_box(tank+Vector3(-s*.13,j*.18-.037,.689),Vector3(.082 if j%2==0 else .048,.029,.029),"snow")
 		_pipe(tank+Vector3(0,2.787,0),.123,2.72,"gold")
 		_pipe(tank+Vector3(0,2.89,0),.184,.183,"dark")
 		_pipe(tank+Vector3(-1.76*s,3.356,.09),.126,3.66,"orange",SIDE)
@@ -470,10 +512,16 @@ func _pump() -> void:
 	for a in [0,60,120]:
 		d.box(Vector3.ZERO,Vector3(1.619,.12,.112),d.M("red"),.036,Vector3(0,0,a),_wheel)
 	d.cyl(Vector3(0,0,.06),.255,.177,d.M("gold"),FORWARD,-1.,_wheel)
+	d.prim(MeshKit.cyl(.158,.077,6),Vector3(0,0,.167),d.M("beam"),FORWARD,Vector3.ONE,_wheel)
+	d.prim(MeshKit.cyl(.087,.027,24),Vector3(0,0,.207),d.M("steel"),FORWARD,Vector3.ONE,_wheel)
 	d.cyl(Vector3(0,.83,.118),.153,.26,d.M("snow"),FORWARD,-1.,_wheel)
 	var meter := p+Vector3(0,3.49,-3.463)
 	_pipe(meter,.572,.45,"dark",FORWARD)
 	_pipe(meter+Vector3.BACK*.22,.454,.06,"snow",FORWARD)
+	for i in range(-6,7):
+		var a := i*PI/12.
+		_box(meter+Vector3(.37*sin(a),.37*cos(a),.257),Vector3(.03,.097 if i%3==0 else .055,.012),
+			"beam",Vector3(0,0,-rad_to_deg(a)))
 	_needle = _group(meter+Vector3.BACK*.29)
 	d.box(Vector3(0,.18,0),Vector3(.073,.439,.04),d.M("red"),.024,Vector3.ZERO,_needle)
 	d.cyl(Vector3.ZERO,.078,.087,d.M("beam"),FORWARD,-1.,_needle)
@@ -497,6 +545,7 @@ func _dock() -> void:
 	for i in 9:
 		_pipe(p+Vector3(0,.95,3.092+i*.191),.089,4.42,"steel",SIDE)
 	_shutter = _group(p+Vector3(0,2.32,4.44))
+	preload("res://scripts/LocationDetails.gd").new().install(_shutter,"shutter")
 	for i in 8:
 		d.box(Vector3(0,(i-3.5)*.32,0),Vector3(4.24,.313,.17),d.M("slate" if i%2 else "ice"),.041,Vector3.ZERO,_shutter)
 	_parcel = _group(p+Vector3(0,1.626,3.581),180.)

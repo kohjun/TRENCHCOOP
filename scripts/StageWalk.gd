@@ -43,7 +43,7 @@ func begin(style: int, destination: int) -> void:
 	if DisplayServer.get_name() != "headless":
 		_world = SubViewport.new()
 		_world.own_world_3d = true
-		_world.size = Vector2i(1536,864)
+		_world.size = VisualAssets.stage_pixels()
 		_world.msaa_3d = Viewport.MSAA_4X
 		_world.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 		add_child(_world)
@@ -62,6 +62,7 @@ func begin(style: int, destination: int) -> void:
 		_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		_overlay.draw.connect(_frame)
 		_cover.resized.connect(_fit)
+		get_window().size_changed.connect(_fit)
 		_fit()
 		_pose()
 	_running = true
@@ -69,6 +70,7 @@ func begin(style: int, destination: int) -> void:
 
 
 func _fit() -> void:
+	_world.size = VisualAssets.stage_pixels()
 	_film.size = Vector2(16.,9.)*minf(_cover.size.x/16.,_cover.size.y/9.)
 	_film.position = (_cover.size-_film.size)*.5
 

@@ -8,7 +8,8 @@ const FROST := [Vector3(-8,0,-7),Vector3(7,0,-7),Vector3(7,0,8)]
 const FROST_NAMES := ["화물 인양","압력 조절","급속 냉동"]
 const STARS := ["별","달","해","고리 행성","왕관","눈송이","운동화","하트"]
 const HEIGHTS := ["아래","가운데","위"]
-const ALLOWED := [[KEY_Q,KEY_E,KEY_R],[KEY_J,KEY_L,KEY_F,KEY_G],[KEY_F]]
+const ALLOWED := [[KEY_Q,KEY_E,KEY_R],[KEY_F,KEY_G],[KEY_F]]
+const DETENT_TIME := .55
 const PAD := 1.75
 const OUTRO := 1.85
 var game
@@ -35,9 +36,14 @@ var _drift := Vector3.ZERO
 var _recovery := 0.
 var _last_ping := -1
 var _version := 0
+var gripping := false
+var _local_grip := false
+var _grip_time := 0.
+var _previous_notch := -1
 
 
 func reset(stage: int, layout: int) -> void:
+	_cancel_grip()
 	active = stage in [2,3]
 	cold = stage == 2
 	step = 0
@@ -220,6 +226,12 @@ func _feedback(event: String, reason: String) -> void:
 	match event:
 		"turn":
 			SoundFX.play_control(cold,pressure if cold and phase == 1 else setting)
+			if operator_role() == 1:
+				game.rig.arm_reach = .96
+				if NetworkManager.local_role == 1:
+					_grip_time = 0.
+				if NetworkManager.local_role == 1 and not game.rig.reduce_motion:
+					game.rig.trigger_shake(.012)
 		"lock":
 			SoundFX.play_stamp(1 if phase == 1 else 5)
 			if NetworkManager.local_role == 1:
@@ -233,6 +245,8 @@ func _feedback(event: String, reason: String) -> void:
 			else:
 				SoundFX.play_skid()
 				game.rig.impact(.84)
+				game.rig.react_comic("slip" if cold else "float")
+				game.mishaps.jolt(1. if cold else -1.)
 				var tint := Color("9ff3ff") if cold else Color("ff9955")
 				var contact: Vector3 = game.rig.global_position - game.rig.global_basis.z * .86
 				VfxManager.ring_pop(game,contact + Vector3.UP*.2,tint,1.15,.32,1,false)
@@ -254,6 +268,11 @@ func action(key: int) -> void:
 	var role := NetworkManager.local_role
 	if not active or step >= 3 or game.input_blocked or role < 0 or key not in ALLOWED[role]:
 		return
+	if role == 1 and key == KEY_F:
+		if _local_grip or not inside() or operator_role() != 1 or lockout > 0.:
+			return
+		_local_grip = true
+		_grip_time = 0.
 	if NetworkManager.is_host_or_solo():
 		_accept(game.match_seed,step,phase,role,key)
 	else:
@@ -266,10 +285,99 @@ func _request(id: int, index: int, operation: int, role: int, key: int) -> void:
 		_accept(id,index,operation,role,key)
 
 
-func _accept(id: int, index: int, operation: int, role: int, key: int) -> void:
+func _cancel_grip() -> void:
+	gripping = false
+	_local_grip = false
+	_grip_time = 0.
+	_previous_notch = -1
+
+
+func _notification(what: int) -> void:
+	if _local_grip and what in [NOTIFICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:
+		_interrupt_grip()
+
+
+func _interrupt_grip() -> void:
+	if _local_grip and not NetworkManager.is_host_or_solo() and game._in_round(game.match_seed):
+		_request_release.rpc_id(1,game.match_seed,step,phase,-1)
+	_cancel_grip()
+
+
+func _begin_grip() -> void:
+	if not gripping:
+		gripping = true
+		_grip_time = 0.
+		_previous_notch = -1
+
+
+func notch() -> int:
+	return pressure if cold else setting
+
+
+func grip_progress() -> float:
+	return clampf(_grip_time / DETENT_TIME,0.,1.) if _local_grip else 0.
+
+
+func _notch_count() -> int:
+	return 5 if cold else 8
+
+
+func _set_notch(value: int) -> void:
+	if cold:
+		pressure = value
+	else:
+		setting = value
+
+
+# The host advances the spring one click at a time. A peer can release at
+# the notch they actually saw just before a click crossed the network.
+func _tick_grip(delta: float) -> void:
+	if not _local_grip and not gripping:
+		return
+	if step >= 3 or operator_role() != 1 or not inside() or lockout > 0. or _stun > 0.:
+		_interrupt_grip()
+		return
+	if _local_grip:
+		if NetworkManager.local_role != 1 or game.input_blocked:
+			_interrupt_grip()
+			return
+		if not (Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
+			_local_grip = false
+			if NetworkManager.is_host_or_solo():
+				_release_grip(notch())
+			else:
+				_request_release.rpc_id(1,game.match_seed,step,phase,notch())
+			return
+	game.rig.arm_reach = maxf(.55,game.rig.arm_reach)
+	_grip_time += delta
+	if gripping and _grip_time >= DETENT_TIME:
+		_grip_time = 0.
+		_previous_notch = notch()
+		_set_notch((_previous_notch + 1) % _notch_count())
+		publish("turn")
+
+
+@rpc("any_peer","call_remote","reliable")
+func _request_release(id: int, index: int, operation: int, value: int) -> void:
+	if game._in_round(id) and index == step and operation == phase and NetworkManager.remote_owns_role(1):
+		_release_grip(value)
+
+
+func _release_grip(value: int) -> void:
+	if not gripping:
+		return
+	var previous := value == _previous_notch and _grip_time < .22
+	_cancel_grip()
+	if value < 0 or not inside() or lockout > 0. or _stun > 0. or (value != notch() and not previous):
+		return
+	_set_notch(value)
+	_accept(game.match_seed,step,phase,1,KEY_F,true)
+
+
+func _accept(id: int, index: int, operation: int, role: int, key: int, released := false) -> void:
 	if not active or not game._in_round(id) or step >= 3 or index != step or operation != phase:
 		return
-	if key not in ALLOWED[role] or lockout > 0. or _stun > 0.:
+	if role < 0 or role > 2 or key not in ALLOWED[role] or lockout > 0. or _stun > 0.:
 		return
 	if role == 1 and key == KEY_G:
 		if charge <= 0. and game.departed:
@@ -280,6 +388,9 @@ func _accept(id: int, index: int, operation: int, role: int, key: int) -> void:
 		return
 	if not inside() or operator_role() != role:
 		return
+	if role == 1 and not released:
+		_begin_grip()
+		return
 	if cold:
 		if phase == 0:
 			if ["low","mid","high"].find(game.rig.height_stance) != _answers[0]:
@@ -287,10 +398,6 @@ func _accept(id: int, index: int, operation: int, role: int, key: int) -> void:
 				return
 			game.rig.brace = _answers[0]-1
 		elif phase == 1:
-			if key in [KEY_J,KEY_L]:
-				pressure = posmod(pressure+(1 if key == KEY_L else -1),5)
-				publish("turn")
-				return
 			if pressure != _answers[2]:
 				_fail("압력이 달라요. 다리의 눈금을 확인해요")
 				return
@@ -303,10 +410,6 @@ func _accept(id: int, index: int, operation: int, role: int, key: int) -> void:
 				_fail("배관이 달라요. 몸통의 번호를 확인해요")
 				return
 	elif phase == 0:
-		if key in [KEY_J,KEY_L]:
-			setting = posmod(setting+(1 if key == KEY_L else -1),8)
-			publish("turn")
-			return
 		if setting != sector():
 			_fail("다른 별이에요. 머리가 본 신호를 확인해요")
 			return
@@ -421,6 +524,7 @@ func _hit(reason: String, overheat := false) -> void:
 
 
 func tick(delta: float) -> void:
+	_tick_grip(delta)
 	var host := NetworkManager.is_host_or_solo()
 	if step == 3:
 		_finish -= delta

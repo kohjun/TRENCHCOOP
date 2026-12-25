@@ -2,19 +2,22 @@ extends Node
 
 ## Solo practice, or a three-player, host-authoritative ENet listen server.
 enum Role { HEAD, ARMS, LEGS }
-enum StackAction { CLIMB, STEP_DOWN, BUCKLE }
+enum StackAction { CONFIRM, WITHDRAW, STEP_DOWN, BUCKLE }
 
 const DEFAULT_PORT := 7777
 const MAX_PLAYERS := 3
 const UNASSIGNED := -1
 const STACK_ORDER := [Role.LEGS, Role.ARMS, Role.HEAD]
+const EMPTY_PLAN := [0,0,0]
 const Style = preload("res://scripts/CoatStyle.gd")
 const Lan = preload("res://scripts/LanRooms.gd")
+const Internet = preload("res://scripts/InternetInvite.gd")
+const SteamBridge = preload("res://scripts/SteamRooms.gd")
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const ROLE_NAMES := {
 	Role.HEAD: "상단 · 머리 (눈 · 외형 단서 · 직원 앞 표정 고치기)",
-	Role.ARMS: "중앙 · 몸통 (단추 틈 시야 · 촉감 단서 · 양팔 집기/놓기)",
-	Role.LEGS: "하단 · 다리 (진동 탐색 · 높이 고정 · 계산대 번호 판독)",
+	Role.ARMS: "중앙 · 몸통 (잠긴 코트 안에서 손을 뻗어 상품 찾기 · 촉감 감별)",
+	Role.LEGS: "하단 · 다리 (진동으로 길 찾기 · 상품 소리 감별 · 벨트 고정)",
 }
 const ROLE_SHORT := {Role.HEAD: "머리", Role.ARMS: "몸통", Role.LEGS: "다리"}
 
@@ -25,8 +28,11 @@ signal game_started
 signal session_interrupted
 signal regrouped
 signal preparation_changed
+signal invitation_changed
+signal steam_requested(lobby: int)
 
 var is_solo := true
+var bot_test := false
 var solo_strict_controls := false
 var local_role: int = Role.HEAD
 var peer_roles: Dictionary = {}
@@ -34,6 +40,12 @@ var peer_names: Dictionary = {}
 var peer_ready: Dictionary = {}
 var match_active := false
 var preparing := false
+# Proposals use the same bottom-to-top order as the physical tower. A zero
+# means vacant. No role controls or tower are granted by a proposal alone.
+var role_plan: Array = EMPTY_PLAN.duplicate()
+var role_votes: Array = []
+var role_shuffled := false
+var _pick_floor := 0
 var stack_ids: Array = []
 var coat_style := 0
 var buckled := false
@@ -52,7 +64,12 @@ var _join_timeout := 0.0
 var _loopback := false
 var _room_epoch := 0
 var _stack_revision := 0
-enum Entry { QUICK, REHEARSE, DEPART }
+var internet := Internet.new()
+var steam := SteamBridge.new()
+var via_steam := false
+var retry_invite := ""
+var _active_invite := ""
+enum Entry { QUICK, REHEARSE, DEPART, LAUNDRY }
 var entry := Entry.QUICK
 
 
@@ -72,16 +89,33 @@ func _ready() -> void:
 	_net.peer_disconnected.connect(_on_peer_disconnected)
 	_net.connection_failed.connect(_on_connection_failed)
 	_net.server_disconnected.connect(_on_server_disconnected)
+	if not _loopback:
+		steam.setup()
+		steam.requested.connect(_offer_lobby)
+		steam.opened.connect(_steam_opened)
+		steam.admitted.connect(_steam_joined)
+		steam.failed.connect(_steam_failed)
+		if steam.available:
+			_offer_lobby.call_deferred(steam.launch_lobby(OS.get_cmdline_args()))
+
+
+func _exit_tree() -> void:
+	steam.close()
+	internet.finish()
 
 
 func _process(delta: float) -> void:
+	if steam.available:
+		steam.poll()
+	if internet.poll():
+		invitation_changed.emit()
 	if _join_timeout > 0.0:
 		_join_timeout -= delta
 		if _join_timeout <= 0.0:
 			_on_connection_failed()
 	if searching:
 		_poll_rooms()
-	elif not is_solo and not match_active and not preparing and multiplayer.is_server():
+	elif not is_solo and not via_steam and not match_active and not preparing and multiplayer.is_server():
 		_lan.respond(_port, peer_names[1], peer_roles.size(), difficulty)
 
 
@@ -101,11 +135,66 @@ func local_addresses() -> PackedStringArray:
 
 
 func invite_string(address: String = "") -> String:
-	if is_solo or not multiplayer.is_server() or room_code.is_empty():
+	if is_solo or via_steam or not multiplayer.is_server() or room_code.is_empty():
 		return ""
 	if address.is_empty():
 		address = local_addresses()[0]
 	return "TC1|%s|%d|%s" % [address, _port, room_code]
+
+
+func open_internet() -> Error:
+	if _loopback or via_steam or is_solo or preparing or match_active or not multiplayer.is_server():
+		return ERR_UNAVAILABLE
+	return internet.request(_port)
+
+
+func internet_invite() -> String:
+	if internet.state != Internet.State.READY or is_solo or via_steam or not multiplayer.is_server():
+		return ""
+	return "TC1|%s|%d|%s" % [internet.address,internet.port,room_code]
+
+
+func _offer_lobby(id: int) -> void:
+	# Never interrupt a party or silently replace the active peer.
+	if id > 0 and is_solo and not match_active and not preparing:
+		steam_requested.emit(id)
+
+
+func _steam_opened() -> void:
+	invitation_changed.emit()
+
+
+func _steam_failed() -> void:
+	if via_steam:
+		leave_session()
+	status_changed.emit(Internet.copy("steam_failed"))
+
+
+func join_steam(id: int, nickname: String) -> Error:
+	if not steam.available or id <= 0 or not is_solo or match_active:
+		return ERR_UNAVAILABLE
+	leave_session()
+	via_steam = true
+	is_solo = false
+	solo_strict_controls = true
+	_pending_name = _clean_name(nickname)
+	_active_invite = "Steam/" + str(id)
+	steam.join(id)
+	status_changed.emit("방장에게 연결 중…")
+	return OK
+
+
+func _steam_joined(owner: int, code: String) -> void:
+	if not via_steam or not _valid_code(code):
+		_steam_failed()
+		return
+	var peer := steam.make_peer(owner)
+	if not peer:
+		_steam_failed()
+		return
+	_pending_code = code
+	_join_timeout = 12.
+	_net.multiplayer_peer = peer
 
 
 func search_rooms(port: int = DEFAULT_PORT) -> Error:
@@ -166,9 +255,22 @@ func _poll_rooms() -> void:
 		rooms_changed.emit()
 
 
-func start_solo(start_role: int = Role.HEAD, training := false) -> void:
+func start_solo(start_role: int = Role.HEAD, training := false, bonus := false) -> void:
+	if bonus and (training or not GameProfile.encore_unlocked()):
+		return
+	_start_local(start_role,Entry.LAUNDRY if bonus else (Entry.REHEARSE if training else Entry.QUICK),false)
+
+
+func start_bot_test(role: int) -> void:
+	if role in STACK_ORDER and is_solo and not match_active:
+		_start_local(role,Entry.QUICK,true)
+
+
+func _start_local(start_role: int, route: Entry, with_bots: bool) -> void:
 	leave_session()
-	entry = Entry.REHEARSE if training else Entry.QUICK
+	entry = route
+	bot_test = with_bots
+	solo_strict_controls = with_bots
 	local_role = clampi(start_role, 0, 2)
 	peer_roles = {1: local_role}
 	peer_names = {1: "솔로 외계인"}
@@ -176,19 +278,27 @@ func start_solo(start_role: int = Role.HEAD, training := false) -> void:
 	game_started.emit()
 
 
-func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: int = 0) -> Error:
+func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: int = 0, use_steam := false) -> Error:
 	if port < 1 or port > 65534:
 		return ERR_INVALID_PARAMETER
 	leave_session()
-	var peer := ENetMultiplayerPeer.new()
-	if _loopback:
-		peer.set_bind_ip("127.0.0.1")
-	# Two participant slots, plus pending connections so full rooms can explain rejection.
-	var err := peer.create_server(port, MAX_PLAYERS + 1)
-	if err != OK:
-		status_changed.emit(tr("방을 열 수 없습니다. UDP %d 포트를 확인하세요.") % port)
-		return err
-	_net.multiplayer_peer = peer
+	if use_steam:
+		var relay := steam.make_peer()
+		if not relay:
+			_steam_failed()
+			return ERR_UNAVAILABLE
+		_net.multiplayer_peer = relay
+		via_steam = true
+	else:
+		var peer := ENetMultiplayerPeer.new()
+		if _loopback:
+			peer.set_bind_ip("127.0.0.1")
+		# Two participant slots, plus pending connections so full rooms can explain rejection.
+		var err := peer.create_server(port, MAX_PLAYERS + 1)
+		if err != OK:
+			status_changed.emit(tr("방을 열 수 없습니다. UDP %d 포트를 확인하세요.") % port)
+			return err
+		_net.multiplayer_peer = peer
 	is_solo = false
 	solo_strict_controls = true
 	difficulty = clampi(level, 0, 3)
@@ -200,7 +310,10 @@ func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: 
 	peer_roles = {1: UNASSIGNED}
 	peer_names = {1: _clean_name(player_name)}
 	peer_ready = {1: false}
-	if _lan.listen(port, room_code) != OK:
+	if via_steam:
+		steam.host(room_code)
+		status_changed.emit(Internet.copy("steam_creating"))
+	elif _lan.listen(port, room_code) != OK:
 		status_changed.emit("주변 방 검색을 사용할 수 없어요. 초대 문구를 보내세요.")
 	else:
 		status_changed.emit("친구 두 명에게 초대 문구를 보내세요.")
@@ -255,6 +368,7 @@ func join_game(address: String = "", port: int = DEFAULT_PORT, player_name: Stri
 	solo_strict_controls = true
 	_pending_name = _clean_name(player_name)
 	_pending_code = code
+	_active_invite = "TC1|%s|%d|%s" % [address,port,code]
 	_join_timeout = 8.0
 	status_changed.emit("방장에게 연결 중…")
 	peers_changed.emit()
@@ -262,11 +376,15 @@ func join_game(address: String = "", port: int = DEFAULT_PORT, player_name: Stri
 
 
 func leave_session() -> void:
+	internet.close()
+	steam.close()
+	via_steam = false
+	_active_invite = ""
+	retry_invite = ""
 	var had_stack := preparing or not stack_ids.is_empty()
 	match_active = false
 	preparing = false
-	stack_ids.clear()
-	buckled = false
+	_clear_roles()
 	coat_style = 0
 	_room_epoch = 0
 	_stack_revision = 0
@@ -294,6 +412,7 @@ func leave_session() -> void:
 	peer_names.clear()
 	peer_ready.clear()
 	is_solo = true
+	bot_test = false
 	local_role = Role.HEAD
 	solo_strict_controls = false
 	if had_stack:
@@ -307,12 +426,12 @@ func is_host_or_solo() -> bool:
 
 func can_control_role(role: int) -> bool:
 	if is_solo:
-		return local_role == role or (not solo_strict_controls and role == Role.LEGS)
+		return local_role == role or (not bot_test and not solo_strict_controls and role == Role.LEGS)
 	return match_active and peer_roles.get(multiplayer.get_unique_id(), -1) == role
 
 
 func can_view_role(role: int) -> bool:
-	return role >= Role.HEAD and role <= Role.LEGS and (is_solo or can_control_role(role))
+	return role in STACK_ORDER and ((is_solo and not bot_test) or can_control_role(role))
 
 
 func remote_owns_role(role: int) -> bool:
@@ -414,7 +533,9 @@ func _on_peer_disconnected(id: int) -> void:
 
 func _on_connection_failed() -> void:
 	if not is_solo:
+		var previous := _active_invite
 		leave_session()
+		retry_invite = previous
 		status_changed.emit("연결 시간이 초과됐어요. 같은 네트워크와 초대 문구를 확인하세요.")
 
 
@@ -423,10 +544,12 @@ func _on_server_disconnected() -> void:
 
 
 func _interrupt_session(reason: String) -> void:
+	var previous := _active_invite
 	if match_active or preparing:
 		session_interrupted.emit()
 	else:
 		leave_session()
+	retry_invite = previous
 	status_changed.emit(reason)
 
 
@@ -480,8 +603,7 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 	var leaving_stack := preparing
 	preparing = false
 	entry = Entry.QUICK
-	stack_ids.clear()
-	buckled = false
+	_clear_roles()
 	_room_epoch = epoch
 	peer_roles = roles.duplicate()
 	peer_names = names.duplicate()
@@ -493,7 +615,10 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 		local_role = peer_roles[my_id]
 	if leaving_stack:
 		if multiplayer.is_server():
-			_lan.listen(_port, room_code)
+			if via_steam:
+				steam.set_joinable(true)
+			else:
+				_lan.listen(_port, room_code)
 		preparation_changed.emit()
 		regrouped.emit()
 	peers_changed.emit()
@@ -515,79 +640,158 @@ func start_multiplayer_match() -> void:
 		status_changed.emit("세 명이 모두 준비하면 코트를 입을 수 있어요.")
 		return
 	_lan.close()
+	steam.set_joinable(false)
 	_begin_preparation()
 
 
+func _clear_roles() -> void:
+	role_plan = EMPTY_PLAN.duplicate()
+	role_votes.clear()
+	role_shuffled = false
+	_pick_floor = 0
+	stack_ids.clear()
+	buckled = false
+
+
 func _begin_preparation() -> void:
-	_rpc_preparation.rpc(_stack_revision + 1, [], coat_style, false)
+	_rpc_preparation.rpc(_stack_revision+1, EMPTY_PLAN, coat_style, false)
 
 
-func climb() -> void:
-	if preparing and not stack_ids.has(multiplayer.get_unique_id()):
-		_rpc_stack_action.rpc_id(1, _stack_revision, StackAction.CLIMB)
+func choose_role(role: int) -> void:
+	if not preparing or not stack_ids.is_empty() or role not in STACK_ORDER:
+		return
+	var mine := role_plan.find(multiplayer.get_unique_id())
+	_rpc_pick_role.rpc_id(1,_stack_revision,mine,role)
+
+
+@rpc("any_peer","call_local","reliable")
+func _rpc_pick_role(revision: int, previous: int, role: int) -> void:
+	if not preparing or not multiplayer.is_server() or not stack_ids.is_empty():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not peer_roles.has(sender) or role not in STACK_ORDER or role_plan.find(sender) != previous:
+		return
+	# Two people may tap different free seats on the same frame. Only a
+	# still-unassigned player may join a newer, partially filled proposal.
+	if revision < _pick_floor or revision > _stack_revision or (revision != _stack_revision and previous != -1):
+		return
+	var slot := STACK_ORDER.find(role)
+	if role_plan[slot] != 0 and role_plan[slot] != sender:
+		return
+	var plan := role_plan.duplicate()
+	if previous >= 0:
+		plan[previous] = 0
+	if previous != slot:
+		plan[slot] = sender
+	_rpc_preparation.rpc(_stack_revision+1,plan,coat_style,false)
+
+
+func shuffle_roles() -> void:
+	if not preparing or not multiplayer.is_server() or not stack_ids.is_empty() or peer_roles.size() != MAX_PLAYERS:
+		return
+	# Enumerate the six possible orders once on the host. Exclude an exact
+	# repeat, but allow one teammate to keep the same role.
+	var options := []
+	for legs in peer_roles:
+		for arms in peer_roles:
+			if arms == legs:
+				continue
+			var plan := peer_roles.keys()
+			plan.erase(legs)
+			plan.erase(arms)
+			plan = [legs,arms,plan[0]]
+			if plan != role_plan:
+				options.append(plan)
+	_rpc_preparation.rpc(_stack_revision+1,options.pick_random(),coat_style,false,[],true)
+
+
+func reset_roles() -> void:
+	if preparing and multiplayer.is_server() and stack_ids.is_empty() and role_shuffled:
+		_rpc_preparation.rpc(_stack_revision+1,EMPTY_PLAN,coat_style,false)
+
+
+func confirm_roles(consent := true) -> void:
+	if not preparing or not stack_ids.is_empty() or role_plan.has(0):
+		return
+	var slot := role_plan.find(multiplayer.get_unique_id())
+	if slot >= 0:
+		var action := StackAction.CONFIRM if consent else StackAction.WITHDRAW
+		_rpc_stack_action.rpc_id(1,_stack_revision,action,STACK_ORDER[slot])
 
 
 func step_down() -> void:
 	if preparing and stack_ids.has(multiplayer.get_unique_id()):
-		_rpc_stack_action.rpc_id(1, _stack_revision, StackAction.STEP_DOWN)
+		_rpc_stack_action.rpc_id(1,_stack_revision,StackAction.STEP_DOWN)
 
 
 func buckle() -> void:
 	if preparing and stack_ids.size() == MAX_PLAYERS and stack_ids.back() == multiplayer.get_unique_id():
-		_rpc_stack_action.rpc_id(1, _stack_revision, StackAction.BUCKLE)
+		_rpc_stack_action.rpc_id(1,_stack_revision,StackAction.BUCKLE)
 
 
-# The sender can only move themselves. Require the exact stack they saw so two
-# simultaneous climbers never silently claim different roles with one click.
-@rpc("any_peer", "call_local", "reliable")
-func _rpc_stack_action(revision: int, action: int) -> void:
+@rpc("any_peer","call_local","reliable")
+func _rpc_stack_action(revision: int, action: int, role: int = UNASSIGNED) -> void:
 	if not preparing or not multiplayer.is_server() or revision != _stack_revision:
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if not peer_roles.has(sender) or peer_roles.size() != MAX_PLAYERS:
+	var slot := role_plan.find(sender)
+	if slot < 0 or not peer_roles.has(sender) or role_plan.has(0):
 		return
-	var ids := stack_ids.duplicate()
-	var slot := ids.find(sender)
 	match action:
-		StackAction.CLIMB:
-			if slot >= 0 or ids.size() >= MAX_PLAYERS:
+		StackAction.CONFIRM, StackAction.WITHDRAW:
+			if not stack_ids.is_empty() or STACK_ORDER[slot] != role:
 				return
-			ids.append(sender)
+			var votes := role_votes.duplicate()
+			if action == StackAction.CONFIRM:
+				if votes.has(sender):
+					return
+				votes.append(sender)
+			else:
+				if not votes.has(sender):
+					return
+				votes.erase(sender)
+			# Votes for the same seats commute. Advance the revision only when
+			# the last vote locks the tower, so simultaneous accepts all count.
+			var locked := votes.size() == MAX_PLAYERS
+			_rpc_preparation.rpc(revision+int(locked),role_plan,coat_style,false,votes,role_shuffled)
 		StackAction.STEP_DOWN:
-			if slot < 0:
+			if stack_ids.is_empty():
 				return
-			ids.resize(slot)
+			var plan := role_plan.duplicate()
+			plan[slot] = 0
+			_rpc_preparation.rpc(revision+1,plan,coat_style,false)
 		StackAction.BUCKLE:
-			if buckled or ids.size() != MAX_PLAYERS or slot != MAX_PLAYERS - 1:
+			if buckled or stack_ids.size() != MAX_PLAYERS or slot != MAX_PLAYERS-1:
 				return
-		_:
-			return
-	_rpc_preparation.rpc(_stack_revision + 1, ids, coat_style, action == StackAction.BUCKLE)
+			_rpc_preparation.rpc(revision+1,role_plan,coat_style,true,role_votes,role_shuffled)
 
 
 func choose_coat(index: int) -> void:
 	if not preparing or not multiplayer.is_server() or index == coat_style:
 		return
 	if index >= 0 and index < Style.NAMES.size():
-		# Recolouring does not change the position another player can claim.
-		_rpc_preparation.rpc(_stack_revision, stack_ids, index, buckled)
+		_rpc_preparation.rpc(_stack_revision,role_plan,index,buckled,role_votes,role_shuffled)
 
 
-@rpc("authority", "call_local", "reliable")
-func _rpc_preparation(revision: int, ids: Array, style: int, sealed: bool) -> void:
+@rpc("authority","call_local","reliable")
+func _rpc_preparation(revision: int, plan: Array, style: int, sealed: bool, votes: Array = [], shuffled := false) -> void:
 	if is_solo or multiplayer.get_remote_sender_id() != 1 or revision < _stack_revision:
 		return
-	if style < 0 or style >= Style.NAMES.size() or ids.size() > MAX_PLAYERS:
+	if style < 0 or style >= Style.NAMES.size() or plan.size() != MAX_PLAYERS or peer_roles.size() != MAX_PLAYERS:
 		return
-	if sealed and ids.size() != MAX_PLAYERS:
-		return
-	for id in ids:
-		if not peer_roles.has(id) or ids.count(id) != 1:
+	for id in plan:
+		if typeof(id) != TYPE_INT or (id != 0 and (not peer_roles.has(id) or plan.count(id) != 1)):
 			return
+	if (shuffled or not votes.is_empty()) and plan.has(0):
+		return
+	for id in votes:
+		if typeof(id) != TYPE_INT or not plan.has(id) or votes.count(id) != 1:
+			return
+	var locked := votes.size() == MAX_PLAYERS
+	if sealed and not locked:
+		return
 	if not preparing:
-		if revision == _stack_revision or not ids.is_empty() or peer_roles.size() != MAX_PLAYERS:
-			return
-		if not match_active and not can_start_match():
+		if revision == _stack_revision or plan != EMPTY_PLAN or (not match_active and not can_start_match()):
 			return
 		match_active = false
 		preparing = true
@@ -595,10 +799,15 @@ func _rpc_preparation(revision: int, ids: Array, style: int, sealed: bool) -> vo
 		local_role = UNASSIGNED
 		for id in peer_roles:
 			peer_roles[id] = UNASSIGNED
-	elif revision == _stack_revision and (ids != stack_ids or sealed != buckled):
+	elif revision == _stack_revision and (plan != role_plan or sealed != buckled or shuffled != role_shuffled or locked != (not stack_ids.is_empty())):
 		return
+	if plan == EMPTY_PLAN or not plan.has(0) or not stack_ids.is_empty():
+		_pick_floor = revision
 	_stack_revision = revision
-	stack_ids = ids.duplicate()
+	role_plan = plan.duplicate()
+	role_votes = votes.duplicate()
+	role_shuffled = shuffled
+	stack_ids = plan.duplicate() if locked else []
 	coat_style = style
 	buckled = sealed
 	preparation_changed.emit()
@@ -607,6 +816,8 @@ func _rpc_preparation(revision: int, ids: Array, style: int, sealed: bool) -> vo
 func enter_mart(route: Entry = Entry.QUICK) -> void:
 	if preparing and multiplayer.is_server() and buckled and stack_ids.size() == MAX_PLAYERS:
 		if route == Entry.DEPART and not GameProfile.setting("training_done",false):
+			return
+		if route == Entry.LAUNDRY and not GameProfile.encore_unlocked():
 			return
 		_rpc_start_match.rpc(_stack_revision,route)
 

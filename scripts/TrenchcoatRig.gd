@@ -2,7 +2,7 @@ extends CharacterBody3D
 
 ## Stylized Toon 1st-Person 3-Alien Trenchcoat Rig (Visual & VFX Overhaul):
 ## - [1] HEAD: Clean open sunlit view + screen-space Sobel ink outline + subtle fedora brim + camera juice!
-## - [2] TORSO: Gloved hands, tactile frost/steam and a mystery cloud on layer 4.
+## - [2] TORSO: Gloved hands and a manipulable mystery cloud on layer 4.
 ## - [3] LEGS: Interior boots only. Vibrations are read from the HUD receiver.
 
 signal action_grab_or_pay_requested(grab_world_pos: Vector3, height_stance: String)
@@ -19,6 +19,11 @@ const TURN_SPEED: float = 2.35
 const Style = preload("res://scripts/CoatStyle.gd")
 
 var load_sway := 0.0
+const ComicPose = preload("res://scripts/ComicPose.gd")
+var comic_push := Vector3.ZERO
+var comic_lean := Vector2.ZERO
+var _comic := ComicPose.new()
+var _take := 0.
 var reduce_motion := false
 var _wearables: Array[ShaderMaterial] = []
 var _felt: ShaderMaterial
@@ -28,6 +33,7 @@ var _thread: ShaderMaterial
 
 var active: bool = false
 var input_blocked: bool = false
+var dialogue_space_held := false
 var round_id: int = 0
 
 # HEAD facial expression glitch levels (displayed cleanly in the comic HUD mirror!)
@@ -48,7 +54,12 @@ var active_role_view: int = 0
 var look_speed := 1.
 var invert_y := false
 
-var _tactile_mode: String = "none"
+var _touch := preload("res://scripts/GloveSense.gd").new()
+var _glove_captured := false
+var _glove_pointer := Vector2.ZERO
+var _pickup_age := 1.
+var _extension := 0.
+var _reach_center := Vector2.ZERO
 var _nervous_level: float = 0.0
 var _staff_watching: bool = false
 var _step_accum: float = 0.0
@@ -78,13 +89,11 @@ var _net_head_yaw: float = 0.0
 var _net_legs_timeout: float = 0.0
 var _net_arms_timeout: float = 0.0
 var _solo_stance: int = 0
-var _arms_pitch: float = -0.06
 
 const MeshKit = preload("res://scripts/MeshKit.gd")
 
 const HAND_REST := Vector3(0.338, -0.259, -0.585)
-const HAND_SENSE := Vector3(0.301, -0.247, -0.617)
-const HAND_HOLD := Vector3(0.279, -0.255, -0.615)
+const HAND_HOLD := Vector3(0.271, -0.115, -0.615)
 const HAND_TUCK := Vector3(0.36, -0.94, -0.28)
 const CLOUD_OFFSET := Vector3(0.0, 0.035, -0.235)
 const BRIM_REST := Vector3(0.0, 0.47, -0.16)
@@ -95,22 +104,16 @@ var _walk_phase: float = 0.0
 var _prev_yaw: float = 0.0
 var _yaw_lag: float = 0.0
 var _stance_target: float = 0.0
-var _weight_dip: float = 0.0
 var _lens_tension: float = 0.0
-var _lens_cold: float = 0.0
-var _lens_heat: float = 0.0
 var _lens_flash: float = 0.0
 var _lens_flash_col: Color = Color.WHITE
 var _hand_pos: Array = []
 var _hand_vel: Array = []
 var _palms: Array[MeshInstance3D] = []
+var _glove_paint: ShaderMaterial
 var _grip: float = 0.0
-var _scan_target: Vector3 = Vector3.ZERO
-var _scan_target_valid: bool = false
 var choosing := false
 var ground
-var _shelf_pitch := 0.
-var _scan_ring_power: float = 0.0
 var _mst_spring: Vector2 = Vector2.ZERO
 var _eye_spring: Vector2 = Vector2.ZERO
 var _mouth_spring: Vector2 = Vector2.ZERO
@@ -125,7 +128,6 @@ var _client_stride := Vector2.ZERO
 var _stomp_side := -1.0
 var _stomp_time := 1.0
 var _stance_streaks: GPUParticles3D
-var _scan_ring: MeshInstance3D
 var _brim: Node3D
 var _collar: Array = []
 var _mustache: Node3D
@@ -144,7 +146,10 @@ var _head_pivot: Node3D
 var _arms_view_pivot: Node3D
 var _left_arm_pivot: Node3D
 var _right_arm_pivot: Node3D
+const Cloud = preload("res://scripts/MysteryCloud.gd")
 var _held_item_holder: Node3D
+var _held_cloud: Node3D
+var _lining: MeshInstance3D
 var _left_foot: Node3D
 var _right_foot: Node3D
 var _grab_point: Marker3D
@@ -170,6 +175,8 @@ func _ready() -> void:
 
 func set_style(index: int) -> void:
 	Style.dress_trio(_disguise,index)
+	var lens: ShaderMaterial = cam_arms.get_meta("lens")
+	lens.set_shader_parameter("coat_dye",Style.CLOTH[index].darkened(.38))
 	var custom := index != 0
 	_felt.set_shader_parameter("pigment",Style.HEM[index] if custom else Color("763139"))
 	_band.set_shader_parameter("pigment",Style.BELT[index] if custom else Color("3a1e30"))
@@ -185,6 +192,8 @@ func set_style(index: int) -> void:
 func set_reduce_motion(enabled: bool) -> void:
 	reduce_motion = enabled
 	if enabled:
+		_comic = ComicPose.new()
+		_take = 0.
 		_clear_impact()
 		_shake_amount = 0.0
 		_fov_kick = 0.0
@@ -229,7 +238,7 @@ func _build_visuals() -> void:
 	VisualAssets.cartoon_cast(_disguise)
 	for part in _disguise.find_children("*","MeshInstance3D",true,false):
 		part.layers = EXTERIOR_LAYER
-	for joint in ["Captain","BootL","BootR","Wave","Carry","Coat"]:
+	for joint in ["Captain","CaptainEyes","Fedora","BootL","BootR","Wave","Carry","Coat"]:
 		_outside[joint] = _disguise.find_child(joint,true,false)
 
 	_arms_view_pivot = Node3D.new()
@@ -318,19 +327,23 @@ func _animate_steps(delta: float, speed: float, stance: float) -> void:
 		var stride := cos(phase)*(forward + turn*side*.38)
 		var shuffle := lateral*(.023 - .075*cos(phase))
 		var stomp_lift := stamp if _stomp_side == side else 0.
+		var kick := _comic.scissor*side
+		var spread := absf(_comic.hips.x)*.052 + _comic.squash*.048
 		var shoe: Node3D = _outside.BootL if i == 0 else _outside.BootR
-		shoe.position.y = .145 + lift*.102 + stomp_lift*.14
-		shoe.position.z = .063 - stride*.126
-		shoe.rotation.x = lift*.18
-		var width := .632 + crouch*.060 - reach*.048 + lift*.02
+		shoe.position.y = .145 + lift*.102 + stomp_lift*.14 + maxf(0.,kick)*.13
+		shoe.position.z = .063 - stride*.126 + kick*.21
+		shoe.rotation.x = lift*.18 + kick*.45
+		var width := .632 + crouch*.060 - reach*.048 + lift*.02 + spread
 		foot.position = Vector3(
-			side*width + turn*.026 + settle*.008 + shuffle,
-			-.616 + lift*(.080 + run*.046) + stomp_lift*.138 - impact*.039 + reach*.078 - crouch*.043,
-			-1.00 + side*.016 + stride*(.107 + run*.037) + reach*.032 - crouch*.042)
+			side*width + turn*.026 + settle*.008 + shuffle - _comic.hips.x*.073,
+			-.616 + lift*(.080 + run*.046) + stomp_lift*.138 - impact*.039 + reach*.078 - crouch*.043 + _comic.hop*.11 + maxf(kick,0.)*.125,
+			-1.00 + side*.016 + stride*(.107 + run*.037) + reach*.032 - crouch*.042 - kick*.12)
 		foot.rotation_degrees = Vector3(
 			37. + 6.*crouch - 12.*reach - lift*(8.+run*5.) + 5.*stride + 9.*stomp_lift - impact*5.,
 			-side*(48. + crouch*9. - reach*4. + lift*4.) + turn*9. - lateral*lift*8.,
 			side*(settle*1.4 + lift*4. + crouch*4. + stomp_lift*8.) - shuffle*48.)
+		foot.rotation.x += kick*.31 + _comic.hips.y*.21
+		foot.rotation.z += _comic.hips.x*.25
 		if _shins[i]:
 			_shins[i].rotation_degrees = Vector3(70. - crouch*3. + reach*16. + lift*13. - stride*8. + impact*9.,18.,-side*turn*6.)
 
@@ -341,7 +354,22 @@ func _build_hands() -> void:
 	var foreground := Node3D.new()
 	foreground.scale = Vector3.ONE * 0.19
 	cam_arms.add_child(foreground)
-	var paint := VisualAssets.cartoon_paint(Color.WHITE, true)
+	_lining = MeshInstance3D.new()
+	_lining.name = "InsidePocket"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.5,.73)
+	_lining.mesh = quad
+	_lining.layers = 4
+	_lining.position.z = -.26
+	_lining.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var backing := ShaderMaterial.new()
+	backing.shader = VisualAssets.get_shader("res://shaders/glove_lining.gdshader")
+	backing.render_priority = -80
+	backing.set_shader_parameter("lining",VisualAssets.get_texture("res://assets/textures/trenchcoat_lining.png"))
+	_lining.material_override = backing
+	cam_arms.add_child(_lining)
+	_lining.hide()
+	_glove_paint = VisualAssets.cartoon_paint(Color.WHITE, true)
 	var sleeve := VisualAssets.cartoon_paint(Color.WHITE, true)
 	_wearables.append(sleeve)
 	for arm_idx in range(2):
@@ -361,7 +389,12 @@ func _build_hands() -> void:
 				var mesh := part as MeshInstance3D
 				mesh.layers = 4
 				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				mesh.material_override = sleeve if mesh.name.begins_with("TrenchSleeve") else paint
+				if mesh.name.begins_with("TrenchSleeve"):
+					mesh.material_override = sleeve
+					mesh.set_instance_shader_parameter(&"cuff_side",1. if is_right else -1.)
+					mesh.extra_cull_margin = .56
+				else:
+					mesh.material_override = _glove_paint
 				if mesh.find_blend_shape_by_name("Grip") == 0:
 					mesh.set_blend_shape_value(0, 0.0)
 					_palms.append(mesh)
@@ -378,10 +411,6 @@ func _build_hands() -> void:
 	_grab_point.position = Vector3(0.0, 0.0, -1.25)
 	_arms_view_pivot.add_child(_grab_point)
 
-	_scan_ring = VfxManager.make_scan_ring(self)
-	_scan_ring.top_level = true
-	_scan_ring.visible = false
-
 
 func _build_cameras() -> void:
 	cam_head = Camera3D.new()
@@ -393,17 +422,20 @@ func _build_cameras() -> void:
 	VisualAssets.attach_outline_postprocess(cam_head, 8)
 	_build_disguise()
 
-	# TORSO camera: layer 1 (mart) + layer 4 (cold frost / warm steam tactile sense)
+	# TORSO camera: layer 1 (mart) + layer 4 (anonymous proxies and gloves)
 	cam_arms = Camera3D.new()
 	cam_arms.fov = 72.0
 	cam_arms.near = 0.05
 	cam_arms.far = 70.0
 	cam_arms.cull_mask = 5
-	cam_arms.position = Vector3(0.0, 0.11, 0.03)
+	# Stay inside the collision capsule even against a wall. The grab marker
+	# remains out at arm's length, independent of the interior viewpoint.
+	cam_arms.position = Vector3(0.0, 0.11, 0.23)
 	_arms_view_pivot.add_child(cam_arms)
 	VisualAssets.attach_outline_postprocess(cam_arms, 4)
 	var lens := cam_arms.get_meta("lens") as ShaderMaterial
 	lens.set_shader_parameter("tactile_view", true)
+	lens.set_shader_parameter("coat_lining",VisualAssets.get_texture("res://assets/textures/trenchcoat_lining.png"))
 	_build_hands()
 
 	# No shop geometry, acoustic floor model, signs or staff. Only the two boots.
@@ -489,6 +521,8 @@ func _build_disguise() -> void:
 
 
 func set_role_camera(role_idx: int) -> void:
+	if role_idx != active_role_view:
+		cancel_glove()
 	active_role_view = clampi(role_idx, 0, 2)
 	cam_head.current = (active_role_view == 0)
 	cam_arms.current = (active_role_view == 1)
@@ -566,21 +600,99 @@ func trigger_shake(amount: float) -> void:
 	_shake_amount = minf(0.12, _shake_amount + amount)
 
 
-func set_tactile_feedback(mode: String) -> void:
-	_tactile_mode = mode
+func _can_handle() -> bool:
+	return active and not input_blocked and not arms_tucked and not choosing and _review_cam == null \
+			and not held_item_spec.is_empty() and active_role_view == 1 and NetworkManager.can_control_role(1)
+
+
+func glove_input(event: InputEvent) -> void:
+	if not _can_handle():
+		return
+	if event is InputEventMouseMotion:
+		if (_touch.dragging or (_touch.pressing and _lining.visible)) and not _glove_captured:
+			_capture_glove(event.position)
+		_touch.move(event.relative)
+	elif event is InputEventMouseButton and event.button_index in [
+			MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT,MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		_touch.button(event.button_index,event.pressed)
+		if not _touch.dragging and not _touch.pressing:
+			_free_pointer()
+
+
+func _capture_glove(at: Vector2) -> void:
+	if Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and DisplayServer.get_name() != "headless":
+		_glove_pointer = at
+		_glove_captured = true
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _free_pointer() -> void:
+	if _glove_captured and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		if is_inside_tree() and get_window().has_focus():
+			get_viewport().warp_mouse(_glove_pointer)
+	_glove_captured = false
+
+
+# Aim the local glove model at the same world point used for the hold ring.
+# This must never move the physical grab point or the networked stance.
+func reach_for_item(item: Node3D, progress: float) -> float:
+	_extension = 0.
+	if progress <= 0. or not item or arms_tucked or active_role_view != 1 or not held_item_spec.is_empty():
+		return 0.
+	var point := cam_arms.to_local(item.cloud_center())
+	if point.z >= -cam_arms.near:
+		return 0.
+	_reach_center = Vector2(point.x,point.y)*(.98/-point.z)
+	_reach_center = _reach_center.clamp(Vector2(-.64,-.46),Vector2(.64,.44))
+	_extension = smoothstep(0.,.80,progress)
+	return smoothstep(.07,.89,_extension)
+
+
+func cancel_glove() -> void:
+	_extension = 0.
+	_free_pointer()
+	_touch.reset()
+	if _glove_paint:
+		_glove_paint.set_shader_parameter(&"contact_heat",0.)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		dialogue_space_held = false
+	if what in [NOTIFICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_EXIT_TREE]:
+		cancel_glove()
 
 
 func set_held_item_visual(spec: Dictionary) -> void:
-	held_item_spec = {} if spec.is_empty() else {"weight_key": spec.get("weight_key", "light")}
+	_extension = 0.
+	_pickup_age = 1. if spec.is_empty() else 0.
+	_free_pointer()
+	_touch.equip(spec)
+	_glove_paint.set_shader_parameter(&"contact_heat",0.)
+	held_item_spec = {} if spec.is_empty() else {"held": true}
+	# Keep the original grip for a continuous drag. A motionless hold gives no clue.
+	if _can_handle() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		_touch.button(MOUSE_BUTTON_LEFT,true)
 	if _held_item_holder == null:
 		return
 	for c in _held_item_holder.get_children():
+		_held_item_holder.remove_child(c)
 		c.queue_free()
+	_held_cloud = null
+	_lining.visible = spec.get("echo_id",-1) >= 0
+	if _lining.visible:
+		var style := Style.selected() if NetworkManager.is_solo else NetworkManager.coat_style
+		_lining.material_override.set_shader_parameter("dye",Style.CLOTH[style].darkened(.38))
+		_lining.material_override.set_shader_parameter("draw_in",1. if reduce_motion else 0.)
 	if spec.is_empty():
 		return
 	# All products share this silhouette. Size, shape and paint belong to HEAD.
-	var visual := preload("res://scripts/MysteryCloud.gd").make_held()
+	var visual := Cloud.make_held()
+	_held_cloud = visual
 	_held_item_holder.add_child(visual)
+	if reduce_motion:
+		return
 	# Juicy pop-in scale when grabbing into hands!
 	var final_sc: Vector3 = visual.scale
 	visual.scale = final_sc * 0.45
@@ -616,6 +728,10 @@ func get_grab_world_position() -> Vector3:
 
 func reset_rig(spawn_pos: Vector3) -> void:
 	end_counter_shot()
+	comic_push = Vector3.ZERO
+	comic_lean = Vector2.ZERO
+	_comic = ComicPose.new()
+	_take = 0.
 	_clear_impact()
 	brace = 0
 	at_register = false
@@ -638,16 +754,10 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_glitch_trigger_cd = 4.0
 	_staff_watching = false
 	_nervous_level = 0.0
-	_scan_target_valid = false
-	_shelf_pitch = 0.
-	_scan_ring_power = 0.0
 	_stance_target = 0.0
-	_weight_dip = 0.0
 	load_sway = 0.0
 	_held_item_holder.rotation.z = 0.0
 	_lens_tension = 0.0
-	_lens_cold = 0.0
-	_lens_heat = 0.0
 	_lens_flash = 0.0
 	_mst_spring = Vector2.ZERO
 	_eye_spring = Vector2.ZERO
@@ -668,13 +778,11 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_net_legs_timeout = 0.0
 	_net_arms_timeout = 0.0
 	_solo_stance = 0
-	_arms_pitch = -0.06
 	_head_pivot.rotation.y = 0.0
 	_hand_pos = [HAND_REST * Vector3(-1.0, 1.0, 1.0), HAND_REST]
 	_hand_vel = [Vector3.ZERO, Vector3.ZERO]
 	_grip = 0.0
 	set_held_item_visual({})
-	set_tactile_feedback("none")
 	_animate_rig(0.0)
 
 
@@ -692,8 +800,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			head_pitch = clampf(head_pitch - drag.y * (-.0032 if invert_y else .0032), -0.78, 0.52)
 
 
+func react_comic(kind: String) -> void:
+	if reduce_motion or _review_cam != null:
+		return
+	_comic.start(kind)
+	if kind in ["win","loss"]:
+		_take = 1.25
+
+
 func _physics_process(delta: float) -> void:
+	# Releases can be consumed by an overlay midway through a gesture.
+	if _touch.dragging or _touch.pressing:
+		if not _can_handle():
+			cancel_glove()
+		else:
+			if _touch.dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+				_touch.button(MOUSE_BUTTON_LEFT,false)
+			if _touch.pressing and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+				_touch.button(MOUSE_BUTTON_RIGHT,false)
+			if not _touch.dragging and not _touch.pressing:
+				_free_pointer()
 	if not active:
+		if _take > 0. and _review_cam == null:
+			_take = maxf(0.,_take-delta)
+			_present_pose(delta)
 		return
 	_bump_cd = maxf(0.0, _bump_cd - delta)
 
@@ -718,8 +848,9 @@ func _physics_process(delta: float) -> void:
 			local_sprint = Input.is_key_pressed(KEY_SHIFT)
 			local_side = int(Input.is_key_pressed(KEY_E)) - int(Input.is_key_pressed(KEY_Q))
 	# Opening the vote strip consumes turns, but must preserve a held row key.
+	var high_pressed := not dialogue_space_held and Input.is_key_pressed(KEY_SPACE)
 	if owns_legs and not input_blocked:
-		if Input.is_key_pressed(KEY_SPACE):
+		if high_pressed:
 			local_stance = 1
 		elif Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL):
 			local_stance = -1
@@ -729,7 +860,7 @@ func _physics_process(delta: float) -> void:
 		# pick up a high or low item. Releasing the key restores neutral.
 		if owns_legs:
 			_solo_stance = local_stance
-		elif input_blocked or (_solo_stance > 0 and not Input.is_key_pressed(KEY_SPACE)) or (_solo_stance < 0 and not (Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL))):
+		elif input_blocked or (_solo_stance > 0 and not high_pressed) or (_solo_stance < 0 and not (Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL))):
 			_solo_stance = 0
 		local_stance = _solo_stance
 
@@ -747,7 +878,14 @@ func _physics_process(delta: float) -> void:
 	if NetworkManager.is_host_or_solo():
 		_net_legs_timeout -= delta
 		_net_arms_timeout -= delta
-		if not NetworkManager.is_solo:
+		if NetworkManager.bot_test and not input_blocked:
+			var bots = ground.game.bots
+			if not owns_legs:
+				local_move = Vector2.ZERO if choosing else bots.drive
+				local_stance = bots.stance
+			if not owns_arms:
+				local_tucked = bots.tuck
+		elif not NetworkManager.is_solo:
 			if not owns_legs and _net_legs_timeout > 0.0:
 				local_move = _net_legs_move
 				local_side = _net_legs_side
@@ -818,6 +956,28 @@ var glitch_scale := 1.0
 var brace := 0
 
 
+# Knockback obeys the same locks as manual steering. Never call steer twice
+# in one tick: the conveyor, pressure and stumble clocks all advance there.
+func _allowed_push() -> Vector3:
+	if comic_push.is_zero_approx() or not comic_push.is_finite() or input_blocked or at_register or briefing:
+		return Vector3.ZERO
+	var push := Vector3(comic_push.x,0.,comic_push.z)
+	if ground == null:
+		return push
+	var game = ground.game
+	if not game.playing or game.training or game.reviewing or not game.departed:
+		return Vector3.ZERO
+	var mission = game.mission
+	if mission.active:
+		if mission.step == 3 or mission._stun > 0. or (mission.phase > 0 and mission.inside()):
+			return Vector3.ZERO
+		if mission.cold and mission.hazard(global_position) == "press" and mission.press_down() and global_position.z < .6:
+			push.z = minf(0.,push.z)
+	elif ground._crossing or ground._recover > 0.:
+		return Vector3.ZERO
+	return push
+
+
 func _simulate_host(move_in: Vector2, sprint_in: bool, stance_in: int, tucked: bool, delta: float, side_in: int = 0) -> void:
 	if brace != 0 and stance_in == 0:
 		stance_in = brace
@@ -849,7 +1009,20 @@ func _simulate_host(move_in: Vector2, sprint_in: bool, stance_in: int, tucked: b
 	velocity.y = 0.0 if is_on_floor() else velocity.y - 18.0 * delta
 
 	var prev_pos: Vector3 = global_position
+	# Keep the impulse separate from motor acceleration. Otherwise a sustained
+	# gust compounds each tick and leaves permanent speed after the rescue.
+	var push := _allowed_push()
+	var motor := velocity
+	if not push.is_zero_approx():
+		var horizontal := Vector3(velocity.x,0.,velocity.z) + push
+		velocity = horizontal.limit_length(MOVE_SPEED*SPRINT_MULT) + Vector3.UP*motor.y
 	move_and_slide()
+	if not push.is_zero_approx():
+		for i in get_slide_collision_count():
+			var normal := get_slide_collision(i).get_normal()
+			if motor.dot(normal) < 0.:
+				motor = motor.slide(normal)
+		velocity = motor
 	var moved_dist: float = (global_position - prev_pos).length()
 	if moved_dist > 0.005:
 		_step_accum += moved_dist
@@ -863,7 +1036,7 @@ func _simulate_host(move_in: Vector2, sprint_in: bool, stance_in: int, tucked: b
 			var fwd: Vector3 = -global_transform.basis.z
 			footstep_vibration.emit(global_position + right * _step_side * 0.19 + fwd * 0.25, sprint, rotation.y, _step_side)
 
-	if is_on_wall() and _bump_cd <= 0.0 and (absf(move_in.y) > 0.15 or side_in != 0):
+	if is_on_wall() and _bump_cd <= 0.0 and (absf(move_in.y) > 0.15 or side_in != 0 or not push.is_zero_approx()):
 		for i in range(get_slide_collision_count()):
 			var col_info := get_slide_collision(i)
 			if absf(col_info.get_normal().y) < 0.5:
@@ -915,7 +1088,11 @@ func _spring(idx: int, target: Vector3, delta: float, stiffness: float = 150.0, 
 
 
 func _animate_rig(delta: float) -> void:
-	var speed: float = Vector2(velocity.x, velocity.z).length()
+	var actual := get_real_velocity() if active and delta > 0. else Vector3.ZERO
+	var stride := Vector2(actual.dot(global_basis.x),-actual.dot(global_basis.z))
+	if not NetworkManager.is_host_or_solo() and active:
+		stride = _client_stride
+	var speed := minf(stride.length(),MOVE_SPEED*SPRINT_MULT)
 	var walk_amp: float = clampf(speed / MOVE_SPEED, 0.0, 1.0)
 	_walk_phase += speed * delta * 3.5
 	var motion := 0.0 if reduce_motion else 1.0
@@ -924,14 +1101,16 @@ func _animate_rig(delta: float) -> void:
 	var yaw_vel: float = wrapf(rotation.y - _prev_yaw, -PI, PI) / maxf(delta, 0.0001)
 	_prev_yaw = rotation.y
 	_yaw_lag = lerpf(_yaw_lag, clampf(yaw_vel, -3.0, 3.0) * motion, minf(1.0, delta * 8.0))
+	if not reduce_motion:
+		_comic.advance(delta,comic_lean if active else Vector2.ZERO,stride,_yaw_lag)
+	var hips := _comic.hips
+	var tip := _comic.top
 
 	var shake_x: float = sin(_time * 68.0) * _shake_amount + _recoil.y * 2.
 	var shake_y: float = cos(_time * 54.0) * _shake_amount - _recoil.x * 2.
 
 	# smoothed lens state
 	_lens_tension = lerpf(_lens_tension, 1.0 if _staff_watching else 0.0, minf(1.0, delta * (5.0 if _staff_watching else 2.2)))
-	_lens_cold = lerpf(_lens_cold, 1.0 if _tactile_mode == "cold" else 0.0, minf(1.0, delta * 4.0))
-	_lens_heat = lerpf(_lens_heat, 1.0 if _tactile_mode == "warm" else 0.0, minf(1.0, delta * 4.0))
 	_lens_flash = maxf(0.0, _lens_flash - delta * 3.2)
 	var danger: float = clampf((_nervous_level - 0.45) / 0.55, 0.0, 1.0)
 	for cam in [cam_head, cam_arms]:
@@ -939,8 +1118,6 @@ func _animate_rig(delta: float) -> void:
 		if lens != null:
 			lens.set_shader_parameter("tension", _lens_tension if cam == cam_head else _lens_tension * 0.5)
 			lens.set_shader_parameter("danger", danger)
-			lens.set_shader_parameter("cold", _lens_cold if cam == cam_arms else 0.0)
-			lens.set_shader_parameter("heat", _lens_heat if cam == cam_arms else 0.0)
 			lens.set_shader_parameter("flash", _lens_flash * 0.5)
 			lens.set_shader_parameter("flash_color", _lens_flash_col)
 
@@ -950,25 +1127,31 @@ func _animate_rig(delta: float) -> void:
 	# ------------------------------------------------ HEAD
 	var tremble: float = _nervous_level * 0.004 * motion
 	_head_pivot.rotation.y = lerpf(_head_pivot.rotation.y, head_yaw_offset, minf(1.0, delta * 12.0))
-	_outside.Captain.rotation = Vector3(-head_pitch*.53,_head_pivot.rotation.y*.6,sway_roll)
-	_outside.Wave.rotation.z = .09 + sin(_time*4.)*.14*motion - arm_reach*.25
-	_outside.Carry.rotation.x = arm_reach*.35
-	_outside.Coat.scale.y = 1.0 + (height_offset + bob)*.47 - _recoil.x
-	var aim := 0.
-	if _scan_target_valid and absf(head_yaw_offset) < .66:
-		var eye_to := _scan_target + Vector3.UP*.15 - cam_head.global_position
-		aim = atan2(eye_to.y,Vector2(eye_to.x,eye_to.z).length())
-	_shelf_pitch = lerpf(_shelf_pitch,aim,1.-exp(-delta*8.))
-	cam_head.rotation.x = clampf(head_pitch + _shelf_pitch,-1.32,1.1) + shake_y * 0.6 + sin(_time * 31.0) * tremble
-	cam_head.rotation.z = sway_roll + shake_x * 0.5 - _yaw_lag * 0.012
+	# Only the exterior pivots tilt. The physical capsule and grab marker
+	# remain upright even during a stumble or a partner's rescue.
+	_outside.Coat.rotation = Vector3(hips.y*.13,0.,hips.x*.15)
+	_outside.Coat.position.y = .25 + _comic.hop*.11
+	_outside.Coat.scale.y = 1.0 + (height_offset + bob)*.47 - _recoil.x - _comic.squash*.073
+	var bow := _comic.squash if _comic.kind == "bow" else 0.
+	_outside.Captain.rotation = Vector3(-head_pitch*.53+tip.y*.18+bow*.48,_head_pivot.rotation.y*.6,sway_roll+tip.x*.14)
+	_outside.CaptainEyes.scale.y = 1.-.90*_comic.blink
+	_outside.Fedora.position.y = .292 + _comic.hop*.115 + bow*.06
+	_outside.Fedora.rotation.x = bow*.27
+	_outside.Fedora.rotation.z = (tip.x-hips.x)*.16
+	_outside.Wave.rotation.z = .09 + sin(_time*4.)*.14*motion - arm_reach*.25 - hips.x*.33 - _comic.reach*.51
+	_outside.Carry.rotation.x = arm_reach*.35 + hips.y*.26 + _comic.reach*.33
+	cam_head.rotation.x = clampf(head_pitch,-1.32,1.1) + shake_y * 0.6 + sin(_time * 31.0) * tremble
+	cam_head.rotation.z = sway_roll + shake_x * 0.5 - _yaw_lag * 0.012 - tip.x*.031
+	cam_head.rotation.x -= tip.y*.028
 	cam_head.fov = 76.0 + _fov_kick + (-_lens_tension * 3.5 + walk_amp * 1.2) * motion
 
-	_brim.position = BRIM_REST + Vector3(0.0, -_lens_tension * 0.035 + bob * 0.5, 0.0)
-	_brim.rotation.z = -_yaw_lag * 0.02
+	_brim.position = BRIM_REST + Vector3(-tip.x*.035, -_lens_tension * 0.035 + bob * 0.5 - _comic.squash*.066 + _comic.hop*.034 - bow*.054, 0.0)
+	_brim.rotation.z = -_yaw_lag * 0.02 + tip.x*.092
 	for ci in range(_collar.size()):
 		var flap: Node3D = _collar[ci]
 		var sx: float = -1.0 if ci == 0 else 1.0
 		flap.position = Vector3(sx * 0.66 + _yaw_lag * 0.012, -0.50 - bob * 1.4 + _lens_tension * 0.03, -0.60)
+		flap.position.y += _comic.squash*.084 + sx*hips.x*.055
 
 	# moustache droops + swings into view
 	_mst_spring = _spring1(_mst_spring, mustache_glitch, delta, 0)
@@ -995,74 +1178,95 @@ func _animate_rig(delta: float) -> void:
 
 	# ------------------------------------------------ TORSO
 	var holding: bool = not held_item_spec.is_empty()
-	var heavy: bool = holding and str(held_item_spec.get("weight_key", "light")) == "heavy"
-	var sensing: bool = _tactile_mode != "none" and not holding and not arms_tucked
-	var breathe: float = sin(_time * 2.4) * 0.010
+	var handling := holding and _can_handle()
+	if handling:
+		_touch.update(delta,reduce_motion)
+		Cloud.respond(_held_cloud,_touch)
+	# Hand feedback stays on this seat. The same cloud never acquires a tint.
+	var warmth := maxf(0.,_touch.contact_heat) if handling else 0.
+	var chill := maxf(0.,-_touch.contact_heat) if handling else 0.
+	var strain := _touch.strain if handling else 0.
+	var beat := _touch.wrist_beat if handling else 0.
+	_glove_paint.set_shader_parameter(&"contact_heat",warmth*(1.-.12*beat)-chill)
+	var height := _touch.lift-.144*strain
+	var tremor := .012*chill*beat+.004*strain*sin(_time*36.)*motion
+	var breathe: float = sin(_time * 2.4) * 0.010 * motion
 	var target: Vector3 = HAND_REST + Vector3(0.0, breathe, 0.0)
 	if arms_tucked:
 		target = HAND_TUCK
 	elif holding:
-		target = HAND_HOLD + Vector3(0.0, (-0.043 if heavy else 0.0) + sin(_time * (2.0 if heavy else 3.4)) * (0.006 if heavy else 0.014), 0.0)
-	elif sensing:
-		target = HAND_SENSE + Vector3(0.0, sin(_time * 5.0) * 0.012, 0.0)
+		if _lining.visible and _pickup_age < .32:
+			var draw_in := smoothstep(0.,.28,_pickup_age+delta)
+			_lining.material_override.set_shader_parameter("draw_in",1. if reduce_motion else draw_in)
+		_pickup_age = minf(1.,_pickup_age+delta)
+		var settle := sin(smoothstep(0.,.66,_pickup_age)*PI)
+		var carry := .01*sin(_time*2.6) - absf(sin(_walk_phase))*walk_amp*.025
+		target = HAND_HOLD + Vector3(0.,height+(carry-.035*settle)*motion+.026*warmth*beat,0.)
 	# thrust on grab / place
 	var thrust: float = sin(clampf(arm_reach, 0.0, 1.0) * PI * 0.5)
 	target += Vector3(0.0 if holding else -0.07 * thrust, 0.07 * thrust, -0.20 * thrust)
-	var curl: float = 0.88 if holding else (0.03 if sensing else 0.16 + sin(_time * 2.4) * 0.07)
+	var curl := minf(1.,.74+.26*_touch.squeeze+.19*strain) if holding else .16+sin(_time*2.4)*.07*motion
+	curl = lerpf(curl,.60,_extension)
 	_grip = lerpf(_grip, curl, minf(1.0, delta * 13.0))
 	for palm in _palms:
 		palm.set_blend_shape_value(0, _grip)
-	var jitter: float = 0.0
-	if _tactile_mode == "cold" and not holding:
-		jitter = sin(_time * 46.0) * 0.006
-	var walk_swing: float = sin(_walk_phase) * 0.022 * walk_amp
+	var walk_swing: float = sin(_walk_phase) * 0.022 * walk_amp * motion
 	# Tilt both hands around the load. Only the view model moves, never the grab point.
 	var lean := clampf(load_sway,-1.,1.) * (.45 if reduce_motion else 1.) if holding else 0.0
+	if holding:
+		lean = clampf(lean + hips.x*.44,-1.,1.)
 	for hi in range(2):
 		var hs: float = -1.0 if hi == 0 else 1.0
 		var t: Vector3 = Vector3(target.x * hs, target.y, target.z)
-		t.x += -_yaw_lag * 0.02 + jitter * hs + lean * .095
+		if holding and not arms_tucked:
+			# Opposite wrist travel rolls the same load between the palms.
+			t.z -= hs*.073*_touch.slide
+			t.x -= hs*(.019*_touch.squeeze+.060*_touch.squash)
+			t.x += _touch.sway.x*.050
+			t.y += _touch.sway.y*.045 + hs*_touch.friction*.016
+			t.y += .026*_touch.sweep*hs
+			t.z += _touch.trail*.020 + strain*.058
+			t.x += hs*(.019*chill-.018*strain-.012*warmth)
+			t.y -= hs*.020*strain
+		t.x += -_yaw_lag * 0.02 + lean * .095
 		t.y -= lean * hs * .052
-		t.y += absf(sin(_walk_phase + (0.0 if hi == 0 else PI))) * 0.02 * walk_amp
+		t.y += absf(sin(_walk_phase + (0.0 if hi == 0 else PI))) * 0.02 * walk_amp * motion
 		t.z += walk_swing * hs
+		if not arms_tucked:
+			t.y += absf(_comic.reach)*.056 + _comic.hop*.039
+			t.z -= hips.y*.05
+			if not holding:
+				t.x += hips.x*.074 - hs*_comic.reach*.062
+				t.y += hs*_comic.scissor*.11
+				t.z -= _comic.reach*.082
+		if _extension > 0.:
+			var around := Vector3(_reach_center.x+hs*.207,_reach_center.y-.071,-.77)
+			t = t.lerp(around,_extension)
 		var apivot: Node3D = _left_arm_pivot if hi == 0 else _right_arm_pivot
 		apivot.position = _spring(hi, t, delta)
-		var palm_in: float = 0.18 if holding else (0.14 if sensing else 0.08)
-		var lift: float = 0.24 if holding else (0.33 + sin(_time * 7.0 + hi * 1.6) * 0.045 if sensing else 0.35)
-		apivot.rotation.y = lerpf(apivot.rotation.y, hs * palm_in, minf(1.0, delta * 10.0))
-		apivot.rotation.x = lerpf(apivot.rotation.x, lift + thrust * 0.16, minf(1.0, delta * 12.0))
-		var tilt: float = -0.73 if holding else (0.14 if sensing else 0.25)
-		apivot.rotation.z = lerpf(apivot.rotation.z, hs * (tilt + _yaw_lag * 0.03 + jitter * 5.0) - lean * .18, minf(1.0, delta * 10.0))
+		# A cold reflex is faster than the wrist spring. Do not damp it a second time.
+		apivot.position += Vector3(tremor*.54,hs*tremor,0.)
+		var palm_in := .18+.1*_touch.squeeze if holding else .08
+		var pitch := .24+height*.45+_touch.sway.y*.15 if holding else .35
+		pitch += .09*chill-.09*strain
+		palm_in = lerpf(palm_in,.22,_extension)
+		pitch = lerpf(pitch,.36,_extension)
+		apivot.rotation.y = lerpf(apivot.rotation.y, hs*palm_in - .25*_touch.slide, minf(1.,delta*14.))
+		apivot.rotation.x = lerpf(apivot.rotation.x, pitch + thrust*.16, minf(1.,delta*12.))
+		var tilt := -.73+.26*_touch.squeeze+.17*_touch.squash+_touch.sway.x*.11 if holding else .25
+		tilt += .18*chill-.15*warmth-.30*strain
+		tilt = lerpf(tilt,-.63,_extension)
+		apivot.rotation.z = lerpf(apivot.rotation.z, hs*(tilt+_yaw_lag*.03)-lean*.18, minf(1.,delta*20.))
 
+	_held_item_holder.rotation.y = _touch.turn
 	_held_item_holder.rotation.z = lerpf(_held_item_holder.rotation.z, -lean * .18, minf(1.,delta*10.))
 	if holding:
 		var midpoint := (_left_arm_pivot.position + _right_arm_pivot.position) * 0.5
 		_held_item_holder.position = midpoint + CLOUD_OFFSET
 
-	_weight_dip = lerpf(_weight_dip, 1.0 if heavy else 0.0, minf(1.0, delta * 5.0))
-	var aim_pitch := -0.06
-	if sensing and _scan_target_valid:
-		var to_item := _scan_target + Vector3.UP * 0.18 - cam_arms.global_position
-		aim_pitch = clampf(atan2(to_item.y, Vector2(to_item.x, to_item.z).length()), -0.39, 0.09)
-	_arms_pitch = lerpf(_arms_pitch, aim_pitch, minf(1.0, delta * 9.0))
-	cam_arms.rotation.x = _arms_pitch - _weight_dip * 0.05 * motion + shake_y * 0.5
+	cam_arms.rotation.x = -.06 + shake_y * 0.5
 	cam_arms.rotation.z = sway_roll * 0.8 + shake_x * 0.5 - _yaw_lag * 0.01
-	cam_arms.position.y = 0.11 - _weight_dip * 0.03 * motion
 	cam_arms.fov = 72.0 + _fov_kick
-
-	# tactile scan ring hugging the sensed item (layer 4)
-	if _scan_ring != null:
-		var show_ring: bool = sensing and _scan_target_valid
-		_scan_ring.visible = show_ring or _scan_ring_power > 0.02
-		_scan_ring_power = lerpf(_scan_ring_power, 1.0 if show_ring else 0.0, minf(1.0, delta * 8.0))
-		if _scan_ring.visible:
-			_scan_ring.global_position = _scan_target + Vector3(0.0, 0.18 + sin(_time * 2.6) * 0.10, 0.0)
-			_scan_ring.rotation.y += delta * 1.4
-			var rs: float = 0.85 + (1.0 - _scan_ring_power) * 0.6
-			_scan_ring.scale = Vector3(rs, rs, rs)
-			var rm := _scan_ring.material_override as ShaderMaterial
-			rm.set_shader_parameter("power", _scan_ring_power)
-			rm.set_shader_parameter("col", Color(0.5, 0.92, 1.0) if _tactile_mode == "cold" else Color(1.0, 0.66, 0.30))
 
 	# ------------------------------------------------ LEGS
 	var stance_n := clampf(height_offset/.5,-1.,1.)
@@ -1086,12 +1290,6 @@ func _spring1(state: Vector2, target: float, delta: float, _idx: int) -> Vector2
 	var v: float = state.y + (target - state.x) * 190.0 * delta
 	v *= exp(-11.0 * delta)
 	return Vector2(state.x + v * delta, v)
-
-
-func set_scan_target(world_pos: Vector3, valid: bool) -> void:
-	_scan_target_valid = valid
-	if valid:
-		_scan_target = world_pos
 
 
 func flash_lens(col: Color, amount: float = 1.0) -> void:
@@ -1210,6 +1408,7 @@ func _rpc_arms_place(id: int) -> void:
 func _rpc_bump(id: int, pos: Vector3) -> void:
 	if active and id == round_id:
 		impact(.92,to_local(pos).x*2.)
+		react_comic("bump")
 		bump_vibration.emit(pos)
 		SoundFX.play_wobble()
 

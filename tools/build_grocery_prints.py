@@ -735,7 +735,9 @@ def render(index):
     unit = p.at(cx-hero_size/2,cy-hero_size/2,hero_size/100)
     hero(unit,shape,mark,edition,body,trim)
     wordmarks(p,w,shape,brand,body,trim,caption)
-    scale = min(352/max(w,h),260/h)
+    # Keep fronts close to the side/back prints' 480 px ink height. Wide
+    # wrappers get a width cap as all 72 mip chains can be resident together.
+    scale = min(704/w,480/h)
     label = canvas.resize((round(w*scale),round(h*scale)),Image.Resampling.LANCZOS)
     label.save(LABELS / f"sku_{index:02d}.png",compress_level=6)
     return label

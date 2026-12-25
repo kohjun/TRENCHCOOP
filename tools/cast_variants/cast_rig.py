@@ -82,12 +82,9 @@ def _create_rig(scene, pivots):
             data.edit_bones[shin].use_connect = True
             bone(actor+'.foot'+suffix, ankle, ankle+Vector((0,-.21,0)), support, actor)
 
-            if role == 'Scout':
-                a,b,c = (.347,.036,-.118), (.55,0,-.12), (.544,-.083,.034)
-            elif role=='Picker' and sign<0:
-                a,b,c = (.327,.014,-.119), (.455,0,-.17), (.48,-.09,-.307)
-            elif role=='Picker':
-                a,b,c = (.327,.014,-.119), (.54,-.06,-.058), (.54,-.102,.086)
+            if role in ('Scout','Picker'):
+                from tower import SUPPORT_SHOULDER, SUPPORT_ELBOW, SUPPORT_WRIST
+                a,b,c = SUPPORT_SHOULDER, SUPPORT_ELBOW, SUPPORT_WRIST
             else:
                 a,b,c = (.225,0,-.093), (.423,-.05,-.28), (.393,-.147,-.344)
             a,b,c = [Vector((sign*x,y,top+z)) for x,y,z in (a,b,c)]
@@ -279,7 +276,7 @@ def _demo(scene,arm):
         for direction,side in ([(1,'')] if actor=='Moa' else SIDES):
             curve(actor+'.antenna'+side,[(1,rest),(41,(0,7*direction,0)),(50,(0,-12*direction,0)),
                   (58,(0,6*direction,0)),(67,(0,10*direction,0)),(74,(0,-7*direction,0)),(83,rest),(97,rest)])
-    for name,amount in [('Moa.hand.L',17),('Coat.hand.L',18),('Coat.forearm.L',7)]:
+    for name,amount in [('Coat.hand.L',18),('Coat.forearm.L',7)]:
         curve(name,[(1,rest),(9,rest),(15,(0,-amount,0)),(21,(0,amount,0)),
               (27,(0,-amount,0)),(34,rest),(97,rest)])
     curve('Hat',[(1,rest),(47,rest),(57,(0,0,.057)),(68,rest),(97,rest)],'location')

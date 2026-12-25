@@ -67,6 +67,11 @@ try {
     [IO.File]::WriteAllText("$check/project.godot", "config_version=5")
     Invoke-TrenchcoopBuildStep "verify" $check $exe "--script `"$root/tools/verify_pack.gd`" -- `"$stage`" `"$release`""
     Write-Host (Select-String -LiteralPath "$cache/verify.log" -Pattern "Verified").Line
+    # Exercise the actual packed menu from outside the source tree before zipping.
+    Invoke-TrenchcoopBuildStep "fps" $check $exe "--main-pack `"$release/Trenchcoop.pck`" --script `"$root/tools/verify_fps.gd`" --quit-after 120 -- `"$check`""
+    if (!(Select-String -LiteralPath "$cache/fps.log" -Quiet -SimpleMatch "Verified 60 and 120 FPS")) {
+        throw "Release frame limit check did not finish. See $cache/fps.log"
+    }
     Invoke-TrenchcoopBuildStep "boot" $release "$release/Trenchcoop.exe" "--quit-after 10"
     Copy-Item -LiteralPath "$stage/assets/fonts/OFL.txt" -Destination "$release/Jua-OFL.txt"
     Copy-Item -LiteralPath "$root/PLAY_KO.txt" -Destination "$release/PLAY_KO.txt"

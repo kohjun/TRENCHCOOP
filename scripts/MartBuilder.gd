@@ -23,7 +23,6 @@ const ZONE_SLOTS := {
 	"center": {"zone_label":"중앙", "sonar_pos":Vector3(-2.5, 0.06, -4.1)},
 	"drinks": {"zone_label":"음료", "sonar_pos":Vector3(3.3, 0.06, -4.1)},
 }
-var _plate_patterns: Array = []
 var _stock_meshes: Dictionary = {}
 
 const CATALOG = Stock.CATALOG
@@ -118,7 +117,6 @@ func build_mart(preset_seed: int = -1, p_location: int = 1) -> Dictionary:
 	location = p_location
 	_clear_children()
 	hall = null
-	_plate_patterns.clear()
 	recipe_lists.clear()
 	exit_barrier = null
 	scan_robot = null
@@ -157,6 +155,11 @@ func build_mart(preset_seed: int = -1, p_location: int = 1) -> Dictionary:
 	_doors_open = false
 	_door_t = 0.0
 
+	if location == 4:
+		hall = preload("res://scripts/EncoreHall.gd").new()
+		add_child(hall)
+		hall.build(MartDecorScript.new(self))
+		return {"layout":preset_seed,"name":"달빛 세탁소","zone_key":"laundry"}
 	var venue: String = {-1:"practice",1:"mart",2:"depot",3:"orbit"}.get(location,"mart")
 	preload("res://scripts/LocationDetails.gd").new().install(self,venue)
 	if location in [2,3]:
@@ -518,20 +521,20 @@ func _fade_pad(pad: MeshInstance3D, on: bool, col: Color, delta: float) -> void:
 	pad.visible = m.albedo_color.a > 0.01
 
 
-func highlight(item: Node3D) -> void:
+func highlight(item: Node3D, clarity := 0.) -> void:
 	# Pickup/return can clear the pack itself between two selection ticks.
 	if item != _focused_pack:
 		if is_instance_valid(_focused_pack):
 			_focused_pack.set_highlighted(false)
 		_focused_pack = item
 	if item != null:
-		item.set_highlighted(true)
+		item.set_highlighted(true,clarity)
 
 
 func plate_at(pos: Vector3) -> int:
 	if hall != null:
 		return -1
-	for bay in _plate_patterns.size():
+	for bay in recipe_lists.size():
 		if Stock.on_plate(pos,bay):
 			return bay
 	return -1
@@ -539,10 +542,6 @@ func plate_at(pos: Vector3) -> int:
 
 func plate_center(bay: int) -> Vector3:
 	return Stock.plate_center(bay)
-
-
-func pattern_for_bay(bay: int) -> int:
-	return _plate_patterns[bay] if bay >= 0 and bay < _plate_patterns.size() else -1
 
 
 func stand_for(item: Node3D) -> Vector3:
@@ -556,7 +555,6 @@ func _spawn_mystery_items(preset_seed: int = -1) -> Dictionary:
 	else:
 		rng.randomize()
 	var plan := Stock.rehearsal(rng) if location == -1 else Stock.roll(rng)
-	_plate_patterns = plan.patterns
 	recipe_lists = plan.lists
 	var order := {}
 	for index in plan.items.size():
@@ -575,7 +573,7 @@ func _spawn_mystery_items(preset_seed: int = -1) -> Dictionary:
 			"texture_key":"smooth" if product.feel & 2 else "stiff",
 			"weight_key":"heavy" if product.feel & 4 else "light",
 			"height_tier":Stock.TIERS[row], "zone_key":zone, "zone_label":ZONE_SLOTS[zone].zone_label,
-			"bay_id":bay, "pattern_id":_plate_patterns[bay], "row_idx":row, "column_idx":column,
+			"bay_id":bay, "echo_id":product.echo_id, "row_idx":row, "column_idx":column,
 		}
 		if spec.is_target:
 			order = spec.duplicate()

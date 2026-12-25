@@ -8,16 +8,20 @@ def daisy(p, x, y, z, size, petals, heart):
     for i in range(7):
         a = tau * i/7 + .18
         ball(p, "Petal", (x + size*.55*sin(a), y, z + size*.55*cos(a)),
-             (size*.28, size*.24, size*.49), petals, a, 12)
-    ball(p, "Pollen", (x, y-size*.19, z), (size*.41, size*.24, size*.41), heart, seg=16)
+             (size*.28, size*.24, size*.49), petals, a, 18 if size > .1 else 12)
+        if size > .1:
+            stroke(p, "Petal fold", "ivory", [
+                (x+size*r*sin(a), y-size*d, z+size*r*cos(a), w)
+                for r, d, w in [(.465,.235,.002),(.706,.23,.006),(.907,.164,.001)]], 2)
+    ball(p, "Pollen", (x, y-size*.19, z), (size*.41, size*.24, size*.41), heart, seg=24)
     ball(p, "Gleam", (x-size*.12, y-size*.41, z+size*.13),
          (size*.081, size*.037, size*.089), "ivory", seg=10)
 
 
 def hair(p):
     # Deep sweep across the forehead with a tucked end behind the ear.
-    ball(p, "Curl base", (0,.112,.455), (.493,.39,.407), "roast")
-    ball(p, "Volume", (-.071,.045,.64), (.47,.37,.282), "roast")
+    ball(p, "Curl base", (0,.112,.455), (.493,.39,.407), "roast", seg=32)
+    ball(p, "Volume", (-.071,.045,.64), (.47,.37,.282), "roast", seg=36)
     for s in [-1,1]:
         stroke(p, "Back wave", "roast", [
             (s*.121,.22,.711,.162), (s*.325,.206,.523,.201),
@@ -27,7 +31,7 @@ def hair(p):
             (s*.316,.027,.653,.166), (s*.435,-.044,.508,.125),
             (s*.417,-.09,.352,.061), (s*.414,-.094,.272,.006)])
     # The bun and flower sit on the side nearest the checkout camera.
-    ball(p, "Cinnamon bun", (-.407,.154,.735), (.255,.218,.227), "roast")
+    ball(p, "Cinnamon bun", (-.407,.154,.735), (.255,.218,.227), "roast", seg=32)
     curl = []
     for i in range(20):
         a = .24 + i*.45
@@ -50,6 +54,17 @@ def hair(p):
     pill(p, "Wave glint", (.003,-.39,.739), (.06,-.388,.746), .013, "caramel")
     stroke(p, "Wave glint", "caramel", [
         (.302,-.277,.642,.002), (.354,-.272,.606,.015), (.405,-.236,.537,.001)])
+    # Trace the roll of the fringe with tapered highlights and a lowlight
+    # separating the second lock. These turn with the head during inspection.
+    stroke(p, "Part shadow", "roast", [
+        (-.35,-.309,.544,.002), (-.285,-.349,.603,.009), (-.19,-.364,.625,.012),
+        (-.06,-.369,.637,.009), (.085,-.373,.675,.006), (.174,-.352,.711,.001)], 6)
+    stroke(p, "Crown ribbon", "caramel", [
+        (-.355,-.36,.717,.002), (-.25,-.345,.787,.011), (-.116,-.341,.825,.014),
+        (.018,-.346,.816,.009), (.126,-.349,.768,.002)], 6)
+    stroke(p, "Twist ribbon", "caramel", [
+        (-.592,-.001,.769,.002), (-.544,.003,.847,.012),
+        (-.452,-.001,.89,.009), (-.401,-.014,.878,.001)], 5)
     for x, z, a in [(-.548,.706,-.53),(-.53,.506,.88)]:
         ball(p, "Barrette leaf", (x,-.248,z), (.052,.032,.109), "vine", a, 16)
     daisy(p,-.459,-.316,.598,.138,"sun","orange")
@@ -58,8 +73,8 @@ def hair(p):
 def spectacles(p):
     for s in [-1, 1]:
         rim = []
-        for i in range(21):
-            a = tau*i/20
+        for i in range(33):
+            a = tau*i/32
             x = .184 + .133*sin(a)
             rim.append((s*x, -.472+.55*x*x, .209+.064*cos(a)+.081*(x-.184),
                         .0145+.003*cos(a)))
@@ -69,12 +84,22 @@ def spectacles(p):
         stroke(p, "Enamel glint", "melon", [
             (s*.081,-.482,.243,.002), (s*.109,-.483,.256,.005),
             (s*.164,-.475,.262,.001)])
+        # Painted lens reflections follow the curvature of the half-moon
+        # frames. Leave the centre clear at both ends of the head turn.
+        for x, w, h in ((.227, .009, .037), (.26, .004, .025)):
+            stroke(p, "Lens glint", "ivory", [
+                (s*x+t*.017, -.474+.55*(s*x+t*.017)**2, .213+t*h,
+                 w*(1-.8*abs(t))) for t in (-1.,-.55,.55,1.)], 2)
+        stroke(p, "Gilt edge", "sun", [
+            (s*x, y-.011, z, .004) for x,y,z in
+            [(.081,-.468,.16),(.121,-.464,.148),(.192,-.452,.145),(.247,-.438,.158)]])
     stroke(p, "Bridge", "berry", [
         (-.059,-.468,.224,.012), (0,-.487,.257,.014), (.059,-.468,.224,.012)])
 
 
 def face(p):
-    bean(p,"Cheeks",(0,0,.313),(.457,.386,.393),"peach",.89,.097)
+    cheeks = bean(p,"Cheeks",(0,0,.313),(.457,.386,.393),"peach",.89,.097)
+    cheeks.modifiers.new("Soft jawline", "SUBSURF").levels = 1
     hair(p)
     eyes = pivot("clerk_Eyes", (0,-.38,.371), p)
     brows = pivot("clerk_Brows", (0,-.38,.469), p)
@@ -94,7 +119,7 @@ def face(p):
         stroke(brows, "Brow", "roast", [
             (s*.076,-.003,.005+rise,.008), (s*.152,.015,.031+rise,.022),
             (s*.206,.032,.034+rise,.018), (s*.287,.072,.007+rise,.002)])
-        eye = ball(eyes, "Eye white", (s*.17,.025,0), (.108,.041,.074), "ivory")
+        eye = ball(eyes, "Eye white", (s*.17,.025,0), (.108,.041,.074), "ivory", seg=32)
         # The inspection camera looks down over the lid. Tuck its upper
         # hemisphere under the lashes so the sclera ends at the lash line.
         for vertex in eye.data.vertices:
@@ -103,15 +128,19 @@ def face(p):
         eye.data.update()
         eye.rotation_euler.z = s*.35
         x = s*.162-.012
-        ball(eyes, "Iris", (x,-.016,-.001), (.054,.023,.067), "roast")
-        ball(eyes, "Pupil", (x,-.031,.008), (.043,.014,.052), "lash", seg=16)
+        ball(eyes, "Iris", (x,-.016,-.001), (.054,.023,.067), "roast", seg=32)
+        ball(eyes, "Amber crescent", (x,-.031,-.028), (.042,.009,.03), "caramel", seg=20)
+        ball(eyes, "Pupil", (x,-.031,.008), (.043,.014,.049), "lash", seg=28)
         ball(eyes, "Light", (x-.012,-.044,.025), (.017,.007,.017), "ivory", seg=12)
-        ball(eyes, "Light", (x+.021,-.039,-.024), (.008,.004,.008), "sun", seg=10)
+        ball(eyes, "Light", (x+.021,-.042,-.024), (.008,.004,.008), "sun", seg=10)
         stroke(eyes, "Liner", "lash", [
             (s*.063,-.006,.012,.004), (s*.114,-.016,.053,.012),
             (s*.176,-.017,.067,.016), (s*.245,.005,.049,.018),
             (s*.285,.022,.06,.002)])
         pill(eyes, "Lash", (s*.244,.007,.037), (s*.287,.03,.028), .009, "lash")
+        stroke(eyes, "Outer lash", "lash", [
+            (s*.23,-.002,.055,.008), (s*.251,-.001,.067,.007),
+            (s*.267,.001,.084,.001)])
     ball(p,"Nose",(0,-.394,.233),(.076,.084,.065),"melon")
     ball(p,"Nose glint",(-.021,-.475,.237),(.014,.005,.008),"peach",seg=12)
     ball(p,"Beauty mark",(-.204,-.298,.076),(.013,.012,.013),"roast",seg=12)
@@ -135,7 +164,7 @@ def apron(p):
             (.803,.401,.363,1.26),(.878,.373,.355,1.18),(.923,.359,.341,.92),
             (1.03,.351,.339,.75),(1.147,.336,.294,.741)]
     vs, fs = [], []
-    n = 28
+    n = 40
     for j, (z, x, y, spread) in enumerate(rows):
         for i in range(n+1):
             a = (i*2/n - 1)*spread
@@ -170,8 +199,20 @@ def clothes(p):
     bean(p,"Blouse",(0,.036,1.003),(.372,.329,.282),"jadecloth",.8)
     bean(p,"Trousers",(0,.042,.659),(.396,.338,.292),"plum",.74)
     apron(p)
+    # A small enamel cherry pin fastens the two halves of the collar.
+    for s in (-1,1):
+        stroke(p,"Cherry stem","vine",[
+            (s*.031,-.307,1.187,.006), (s*.019,-.305,1.211,.006),
+            (0,-.304,1.227,.005)])
+        ball(p,"Cherry",(s*.03,-.307,1.176),(.031,.022,.031),"tomato",seg=16)
+        ball(p,"Glaze",(s*.03-.008,-.327,1.185),(.008,.004,.008),"ivory",seg=10)
+    ball(p,"Cherry leaf",(.028,-.306,1.229),(.032,.01,.014),"vine",-.31,seg=14)
     for s, side in [(-1,"Left"),(1,"Right")]:
         bean(p, "Collar", (s*.097,-.205,1.209), (.103,.085,.079),"mintcloth",.72,0,-s*.42)
+        stroke(p, "Collar piping", "ivory", [
+            (s*.048,-.283,1.175,.005), (s*.088,-.287,1.174,.007),
+            (s*.138,-.282,1.18,.007), (s*.16,-.28,1.197,.007),
+            (s*.164,-.279,1.221,.004)])
         stroke(p,"Strap","tomato",[
             (s*.205,-.258,1.117,.044),(s*.249,-.184,1.217,.045),
             (s*.245,.029,1.245,.046),(s*.194,.289,1.146,.043),

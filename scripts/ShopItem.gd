@@ -2,7 +2,7 @@ extends Node3D
 
 ## One addressable pack with separate visual and tactile representations.
 ## Layer 16 carries the actual package. Layer 4 carries a neutral proxy cloud
-## and a temperature effect on the focused product.
+## whose appearance never depends on the product.
 const Stock = preload("res://scripts/StockPlan.gd")
 const PACK_SCALE := Vector3.ONE * 1.08
 
@@ -25,9 +25,9 @@ var texture_label: String = "빳빳함"
 var weight_key: String = "heavy"
 var weight_label: String = "묵직함"
 
-# Address and vibration plate (LEGS)
+# The packing sound is independent of the shelf address.
 var bay_id := -1
-var pattern_id := -1
+var echo_id := -1
 var row_idx := -1
 var column_idx := -1
 var height_tier: String = "high"
@@ -41,13 +41,17 @@ var home_tier: String = "mid"
 
 var _mesh_root: Node3D
 var _cloud: Node3D
+var _mist_parts: Array[Node]
+var _clarity := -1.
 var _beacon: MeshInstance3D
-var _tactile_vfx: Array = []
 var _time: float = 0.0
 var _highlighted: bool = false
 var _focus := 0.
 var _landing := 0.
 var _ring: ShaderMaterial
+var _contacts: MultiMesh
+var _contact_id := -1
+var _footprint := Vector3.ONE
 
 
 func setup_from_dict(d: Dictionary, cache: Dictionary = {}) -> void:
@@ -69,7 +73,7 @@ func setup_from_dict(d: Dictionary, cache: Dictionary = {}) -> void:
 	weight_label = "묵직함" if weight_key == "heavy" else "가벼움"
 
 	bay_id = int(d.get("bay_id",-1))
-	pattern_id = int(d.get("pattern_id",-1))
+	echo_id = int(d.get("echo_id",-1))
 	row_idx = int(d.get("row_idx",-1))
 	column_idx = int(d.get("column_idx",-1))
 	height_tier = str(d.get("height_tier", "mid"))
@@ -95,7 +99,7 @@ func get_spec_dict() -> Dictionary:
 		"is_target": is_overlord_target,
 		"trap_kind": trap_kind,
 		"bay_id": bay_id,
-		"pattern_id": pattern_id,
+		"echo_id": echo_id,
 		"row_idx": row_idx,
 		"column_idx": column_idx,
 		"sku": sku,
@@ -114,10 +118,21 @@ func get_spec_dict() -> Dictionary:
 	}
 
 
-func _ink(path: String) -> ShaderMaterial:
+func _shell_roughness() -> float:
+	# Shared by every edition of a mould, independent of sensory clues.
+	match shape_key:
+		"glass", "jar": return .18
+		"tin", "soda": return .26
+		"bag", "bar", "pouch", "butter": return .35
+		"carton", "cereal", "tea", "noodles": return .74
+		_: return .48
+
+
+func _ink(path: String, roughness: float) -> ShaderMaterial:
 	var ink := ShaderMaterial.new()
 	ink.shader = VisualAssets.get_shader("res://shaders/grocery_print.gdshader")
 	ink.set_shader_parameter("artwork",VisualAssets.get_texture(path))
+	ink.set_shader_parameter("roughness",roughness)
 	return ink
 
 
@@ -129,18 +144,19 @@ func _build_pack() -> Node3D:
 	assert(pack != null,"Missing grocery mesh for "+shape_key)
 	root.add_child(pack)
 	var design: Dictionary = Stock.CATALOG[sku]
+	var roughness := _shell_roughness()
 	var finishes := {
-		"BODY":VisualAssets.cartoon_paint(Color(design.body)),
-		"TRIM":VisualAssets.cartoon_paint(Color(design.trim)),
-		"PRINT":_ink("res://assets/labels/sku_%02d.png" % sku),
-		"SIDE_PRINT":_ink(Stock.print_path(print_run,"side")),
-		"BACK_PRINT":_ink(Stock.print_path(print_run,"back"))
+		"BODY":VisualAssets.cartoon_paint(Color(design.body),false,roughness),
+		"TRIM":VisualAssets.cartoon_paint(Color(design.trim),false,roughness),
+		"PRINT":_ink("res://assets/labels/sku_%02d.png" % sku,roughness),
+		"SIDE_PRINT":_ink(Stock.print_path(print_run,"side"),roughness),
+		"BACK_PRINT":_ink(Stock.print_path(print_run,"back"),roughness)
 	}
 	for part: MeshInstance3D in pack.find_children("*","MeshInstance3D",true,false):
 		for i in part.mesh.get_surface_count():
 			var original := part.mesh.surface_get_material(i) as BaseMaterial3D
 			if not finishes.has(original.resource_name):
-				finishes[original.resource_name] = VisualAssets.cartoon_paint(original.albedo_color)
+				finishes[original.resource_name] = VisualAssets.cartoon_paint(original.albedo_color,false,original.roughness)
 			part.set_surface_override_material(i,finishes[original.resource_name])
 	return root
 
@@ -160,6 +176,8 @@ func _build_visual(cache: Dictionary) -> void:
 		_cloud = preload("res://scripts/MysteryCloud.gd").make_held(true)
 		cache.cloud = _cloud
 	add_child(_cloud)
+	_mist_parts = _cloud.find_children("*","MeshInstance3D",true,false)
+	_set_clarity(0.)
 	_set_rest_pose()
 
 	_beacon = MeshInstance3D.new()
@@ -167,7 +185,7 @@ func _build_visual(cache: Dictionary) -> void:
 	coaster.size = Vector2(.61,.61)
 	_beacon.mesh = coaster
 	_beacon.position.y = .012
-	_beacon.layers = 1
+	_beacon.layers = 16
 	_beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_ring = ShaderMaterial.new()
 	_ring.shader = VisualAssets.get_shader("res://shaders/shelf_signal.gdshader")
@@ -175,7 +193,55 @@ func _build_visual(cache: Dictionary) -> void:
 	_beacon.material_override = _ring
 	_beacon.visible = false
 	add_child(_beacon)
+	_add_contact(cache)
 	set_process(false)
+
+
+func _add_contact(cache: Dictionary) -> void:
+	# One transparent draw for the whole bay set, below the brighter focus rings.
+	if not cache.has("contacts"):
+		var plane := PlaneMesh.new()
+		plane.size = Vector2.ONE
+		var paint := ShaderMaterial.new()
+		paint.shader = VisualAssets.get_shader("res://shaders/grocery_contact.gdshader")
+		paint.render_priority = -1
+		plane.material = paint
+		var batch := MultiMeshInstance3D.new()
+		batch.name = "PackContacts"
+		batch.layers = 16
+		batch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		batch.multimesh = MultiMesh.new()
+		batch.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		batch.multimesh.mesh = plane
+		batch.multimesh.instance_count = Stock.NUM_BAYS * Stock.PER_BAY
+		batch.multimesh.visible_instance_count = 0
+		get_parent().add_child(batch)
+		cache.contacts = batch.multimesh
+	_contacts = cache.contacts
+	# Rehearsal fills just two bays.
+	_contact_id = _contacts.visible_instance_count
+	_contacts.visible_instance_count += 1
+	var shell: MeshInstance3D = _mesh_root.find_children("*","MeshInstance3D",true,false)[0]
+	var bounds := shell.get_aabb().size * PACK_SCALE
+	_footprint = Vector3(bounds.x+.155,1.,bounds.z+.155)
+	# Inspecting temporarily reparents the actual mesh away from this socket.
+	_mesh_root.child_order_changed.connect(_update_contact)
+	visibility_changed.connect(_update_contact)
+	_update_contact()
+
+
+func _update_contact() -> void:
+	var pose := Transform3D(Basis.from_scale(Vector3.ZERO),Vector3.ZERO)
+	if is_visible_in_tree() and _mesh_root.get_child_count() > 0:
+		var facing := Basis(Vector3.UP,_mesh_root.rotation.y)
+		var height := -.009 if on_belt else .001
+		pose = transform * Transform3D(facing.scaled_local(_footprint),Vector3.UP*height)
+	_contacts.set_instance_transform(_contact_id,pose)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_LOCAL_TRANSFORM_CHANGED and _contacts:
+		_update_contact()
 
 
 func _set_rest_pose() -> void:
@@ -204,20 +270,25 @@ func _process(delta: float) -> void:
 	_ring.set_shader_parameter("landing",_landing)
 
 
-func set_highlighted(val: bool) -> void:
+func cloud_center() -> Vector3:
+	return _cloud.global_position
+
+
+func _set_clarity(amount: float) -> void:
+	if _clarity == amount:
+		return
+	_clarity = amount
+	for mist: MeshInstance3D in _mist_parts:
+		mist.set_instance_shader_parameter(&"reach",amount)
+
+
+func set_highlighted(val: bool, clarity := 0.) -> void:
 	val = val and in_world and not on_belt
+	_set_clarity(clarity if val else 0.)
 	if _highlighted == val:
 		return
 	_highlighted = val
 	set_process(true)
-	# Avoid 144 permanent particle systems and revealing the temperature
-	# of all adjacent candidates before the torso has investigated them.
-	if _highlighted:
-		_tactile_vfx = VfxManager.attach_item_tactile_vfx(self,temp_key)
-	else:
-		for v in _tactile_vfx:
-			v.queue_free()
-		_tactile_vfx.clear()
 
 
 func pick_up() -> void:
@@ -236,11 +307,13 @@ func place_at(world_pos: Vector3, new_tier: String, placed_on_belt: bool = false
 	height_tier = new_tier
 	in_world = true
 	on_belt = placed_on_belt
+	set_notify_local_transform(on_belt)
 	_landing = 0. if on_belt else 1.
 	visible = true
 	if _beacon != null:
 		_beacon.visible = not placed_on_belt
 	_set_rest_pose()
+	_update_contact()
 	set_process(not on_belt)
 	# Juicy squash-and-stretch landing pop!
 	if _mesh_root != null:

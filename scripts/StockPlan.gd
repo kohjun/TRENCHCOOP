@@ -8,8 +8,8 @@ const NUM_BAYS := 6
 const PER_BAY := 12
 const ROW_Y := [.41,1.13,1.85]
 const ROW_STEP := [.16,0.,-.16]
-const KINDS := ["extra","target","trap_zone","trap_tactile","trap_appearance"]
-enum Kind { EXTRA, TARGET, ZONE, TOUCH, LOOK }
+const KINDS := ["extra","target","trap_sound","trap_tactile","trap_appearance"]
+enum Kind { EXTRA, TARGET, SOUND, TOUCH, LOOK }
 
 
 static func pitch(bay: int) -> float:
@@ -106,6 +106,14 @@ static func _touch_groups(rng: RandomNumberGenerator,touch: int) -> Array:
 			pool.erase(code)
 		_shuffle(pool,rng)
 		first.append(pool.pop_back())
+		if pair == 0:
+			# Reserve the third single-property miss for another visible twin.
+			var spare: int = touch ^ bits[2]
+			if first[3] == spare:
+				first[3] = pool[2]
+			else:
+				pool[pool.find(spare)] = pool[2]
+			pool[2] = spare
 		groups.append(first)
 		groups.append(pool)
 	return groups
@@ -139,22 +147,21 @@ static func rehearsal(rng: RandomNumberGenerator) -> Dictionary:
 		if draw_sku(rng) >= 2*PER_BAY:
 			continue
 		rng.seed = first + attempt if attempt < 256 else 4
-		var plan := roll(rng)
+		var plan := roll(rng,true)
 		plan.items.resize(2*PER_BAY)
-		if not plan.items.any(func(p): return p.kind == Kind.ZONE):
+		if not plan.items.any(func(p): return p.kind == Kind.SOUND):
 			continue
-		plan.patterns.resize(2)
 		plan.lists.resize(2)
 		return plan
 	assert(false,"No valid practice order")
 	return {}
 
 
-static func roll(rng: RandomNumberGenerator) -> Dictionary:
+static func roll(rng: RandomNumberGenerator, training := false) -> Dictionary:
 	# The route planner uses the first draw to choose three different aisles.
 	var requested := draw_sku(rng)
 	# Use a separate stream so the existing rack assignments, routes and
-	# plate rhythms stay reproducible when the artwork changes.
+	# physical slots stay reproducible when the artwork changes.
 	var press := RandomNumberGenerator.new()
 	press.seed = rng.state
 	var families := []
@@ -168,8 +175,17 @@ static func roll(rng: RandomNumberGenerator) -> Dictionary:
 	bays.erase(target_bay)
 	_shuffle(bays,rng)
 	bays.push_front(target_bay)
-	var patterns := range(NUM_BAYS)
-	_shuffle(patterns,rng)
+	# Every rack carries all six packing sounds, twice each. The sound
+	# follows a pair of products, never a location or the pressure mat.
+	var sounds := range(6)
+	_shuffle(sounds,rng)
+	var accent := RandomNumberGenerator.new()
+	accent.seed = press.state
+	# Logical twin pairs are row * 2 + pair. Three sound matches pass
+	# sight (0,2,4), three pass touch (both twins of 0, one of 5).
+	var match_pairs := [0,2,5,4,1,3]
+	if training and bays[2] < 2:
+		match_pairs[2] = 2
 	var lists := []
 	lists.resize(NUM_BAYS)
 	var touch := rng.randi_range(0,7)
@@ -179,6 +195,9 @@ static func roll(rng: RandomNumberGenerator) -> Dictionary:
 	for i in NUM_BAYS:
 		var bay: int = bays[i]
 		var feels: Array = groups[(i%3)*2 + (1 if i>=3 else 0)]
+		var packing := sounds.slice(1)
+		_shuffle(packing,accent)
+		packing.insert(match_pairs[i],sounds[0])
 		var sheet := []
 		var rows := [0,1,2]
 		_shuffle(rows,rng)
@@ -203,16 +222,18 @@ static func roll(rng: RandomNumberGenerator) -> Dictionary:
 
 			for k in 4:
 				var sense: int = feels[TOUCH_GRID[r][k]]
+				var insert: int = packing[r*2+(k >> 1)]
 				var kind := Kind.EXTRA
 				if k == 0 and sense == touch:
-					kind = Kind.TARGET if bay == target_bay else Kind.ZONE
-				elif bay == target_bay and k == 0:
+					kind = Kind.TARGET if insert == sounds[0] else Kind.SOUND
+				elif insert == sounds[0] and k == 0:
 					kind = Kind.TOUCH
-				elif bay == target_bay and sense == touch:
+				elif insert == sounds[0] and sense == touch:
 					kind = Kind.LOOK
 				items[bay*PER_BAY+row*4+cols[k]] = {
-					"sku":variants[k],"print_run":runs[k],"feel":sense,"kind":kind}
+					"sku":variants[k],"print_run":runs[k],"feel":sense,"kind":kind,
+					"echo_id":insert}
 		# The order of coupons must not reveal a row or the correct product.
 		_shuffle(sheet,rng)
 		lists[bay] = sheet
-	return {"patterns":patterns,"items":items,"lists":lists}
+	return {"items":items,"lists":lists}

@@ -99,7 +99,7 @@ func in_game(i: int) -> void:
 	await get_tree().create_timer(.94).timeout
 	await save_view(get_viewport(),tag+"store")
 	for item in main.mart.shop_items:
-		if item.trap_kind == "trap_zone":
+		if item.trap_kind == "trap_sound":
 			main.relay.mark(item.item_id,0)
 			main.relay.mark(item.item_id,2)
 			main._move_item(item,main.ItemAction.TAKE)

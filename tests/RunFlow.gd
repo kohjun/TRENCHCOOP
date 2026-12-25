@@ -183,6 +183,12 @@ func _dial(field: StringName, desired: int, count: int, left: Key, right: Key) -
 	_check(main.mission.get(field) == desired, "dial set")
 
 
+func _grip_to(goal: int) -> void:
+	_key(KEY_F,true)
+	await _until(func(): return main.mission.notch() == goal,"feel next notch",6)
+	_key(KEY_F,false)
+
+
 func _relay_clue(sender: int, expected: String) -> void:
 	if _seat(sender):
 		_press(KEY_Z)
@@ -213,9 +219,8 @@ func _depot(state: Dictionary) -> void:
 	await _relay_clue(2,tr("압력  %d") % (values[2]+1))
 	if _seat(1):
 		await _wait(.12)
-		await _dial(&"pressure", values[2], 5, KEY_J, KEY_L)
-		_press(KEY_F)
-	await _until(func(): return main.mission.phase >= 2, "Arms matched pressure", 3)
+		await _grip_to(values[2])
+	await _until(func(): return main.mission.phase >= 2, "Arms matched pressure", 5)
 	await _relay_clue(1,tr("배관  %d") % (values[1]+1))
 	if _seat(0):
 		await _wait(.12)
@@ -238,14 +243,12 @@ func _orbit(state: Dictionary) -> void:
 	await _relay_clue(0,tr("신호  %s") % tr(main.mission.STARS[state.star]))
 	if state.step == 0:
 		if _seat(1):
-			await _dial(&"setting", (state.sector + 1) % 8, 8, KEY_J, KEY_L)
-			_press(KEY_F)
+			await _grip_to((state.sector + 1) % 8)
 		await _wait(.95)
 		_check(main.mission.phase == 0 and main.mission.step == 0, "wrong constellation rejected")
 	if _seat(1):
-		await _dial(&"setting", state.sector, 8, KEY_J, KEY_L)
-		_press(KEY_F)
-	await _until(func(): return main.mission.phase >= 1, "Arms acquired signal", 3)
+		await _grip_to(state.sector)
+	await _until(func(): return main.mission.phase >= 1, "Arms acquired signal", 10)
 	if _seat(0):
 		await _pulse(0, KEY_R)
 	await _until(func(): return main.mission.phase >= 2, "Head synchronized orbit", 10)
@@ -282,7 +285,7 @@ func _pickup(kind: String) -> void:
 		_press(KEY_1)
 		_press(KEY_R)
 		_press(KEY_2)
-		_press(KEY_F)
+		await _pick_item(item.item_id)
 	else:
 		await _step("stance")
 		await _step("head")
@@ -305,8 +308,8 @@ func _submit_offering(expect_payment: bool) -> void:
 	_press(KEY_1)
 	await _until(func(): return main.belt_scanned, "solo barcode")
 	_repair()
-	_enter(_solo_read_pulses())
-	_check(main.wrong_count == wrong, "barcode and puzzle do not reveal product")
+	_solo_read_pulses()
+	_check(main.wrong_count == wrong, "barcode and pulses do not reveal product")
 	await _submit_for_review(expect_payment)
 
 
@@ -418,7 +421,7 @@ func _observe(action: String, state: Dictionary) -> void:
 				_check(main.difficulty == maxi(0, main.run_stage - 1), "difficulty progression")
 				_check(main.run_clears == maxi(0, main.run_stage - 1), "checkpoint progress")
 				_check(not main.paid and not main.reviewing and main.held_item_node == null and main.relay.stamps == 0, "cargo reset")
-				_check(main.wrong_count == 0 and main.relay.errors == 0, "stage resets checkout mistakes")
+				_check(main.wrong_count == 0 and main.relay.felt_id.is_empty(), "stage resets checkout and touched slot")
 				_check(main.drops == 0, "drop count reset")
 				_check(main.balance == 0.0 and main.hud._ping_left <= 0.0, "balance and ping reset")
 				if main.run_stage == 0:
@@ -436,7 +439,7 @@ func _observe(action: String, state: Dictionary) -> void:
 				_key(KEY_SPACE, false)
 				_key(KEY_C, false)
 			await _wait(.28)
-			_check(main.held_item_node == _item(state.kind) and main.relay.stamps == 5, "pickup synced")
+			_check(main.held_item_node == _item(state.kind), "pickup synced")
 		"turn", "stop":
 			if legs:
 				if solo:

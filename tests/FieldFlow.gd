@@ -79,7 +79,7 @@ func run() -> void:
 	edge(KEY_Z,false)
 	await wait(.35)
 	check(main.team.notes[0].votes == [0,2,3],"three opinions")
-	press(KEY_F)
+	await Grip.hold(get_tree())
 	await wait(.45)
 	check(main.held_item_node == objects[11],"opinions do not auto-veto")
 	press(KEY_G)

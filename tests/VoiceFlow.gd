@@ -73,17 +73,15 @@ func _effects() -> void:
 	# Inspect synthesis events. The headless mixer has no output stream.
 	_check(SoundFX._silent and SoundFX._playback == null, "dummy audio")
 	SoundFX._silent = false
-	for pattern in 6:
-		SoundFX.play_pattern(pattern)
-		_check(SoundFX._voices.size() == 6, "three notes and transients")
-		for beat in 3:
-			var note: Dictionary = SoundFX._voices[beat * 2]
-			var long_beat := (pattern + 1) & (4 >> beat)
-			_check(note.dur == (.215 if long_beat else .075) and note.delay == .28 * beat, "rhythm timing")
+	var seat := NetworkManager.local_role
+	SoundFX.private_world = true
+	for role in 3:
+		NetworkManager.local_role = role
+		SoundFX.play_stomp()
+		_check(SoundFX._voices.size() == (4 if role == 2 else 0), "only Legs hear the positioning pulse")
 		SoundFX._voices.clear()
-	SoundFX.play_pattern(-1)
-	SoundFX.play_pattern(6)
-	_check(SoundFX._voices.is_empty(), "invalid rhythm ignored")
+	NetworkManager.local_role = seat
+	SoundFX.private_world = false
 	SoundFX.play_cart()
 	SoundFX.play_skid()
 	_check(SoundFX._voices.size() == 12, "cart and skid cues")
@@ -240,9 +238,12 @@ func _run(port: int) -> void:
 	await _send_sequence("prep","two",["one","host"])
 	for i in 3:
 		if SEATS[i] == seat:
-			net.climb()
-		while net.stack_ids.size() <= i:
+			net.choose_role(net.STACK_ORDER[i])
+		while net.role_plan[i] == 0:
 			await get_tree().process_frame
+	net.confirm_roles()
+	while net.stack_ids.size() != 3:
+		await get_tree().process_frame
 	if seat == "two":
 		net.buckle()
 	while not net.buckled:
@@ -257,6 +258,7 @@ func _run(port: int) -> void:
 		net.regroup()
 	while not net.preparing:
 		await get_tree().process_frame
+	_check(net.role_plan == [0,0,0] and net.role_votes.is_empty(), "regroup clears agreement without leaving voice")
 	await _send_sequence("retry","one",["host","two"])
 	if seat == "host":
 		net.leave_session()

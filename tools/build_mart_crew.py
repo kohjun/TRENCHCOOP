@@ -59,7 +59,7 @@ class Part:
         self.faces.append(indices)
         self.indices.append(self.materials.index(color))
 
-    def bulb(self, pos, radius, color, k=1., rot=(0, 0, 0), n=16, squash=0.):
+    def bulb(self, pos, radius, color, k=1., rot=(0, 0, 0), n=16, squash=0., underside=None):
         # Soft superellipsoid, with an optional teardrop taper.
         rx, ry, rz = radius
         offset, orient = Vector(pos) - self.pivot, Euler(rot).to_matrix()
@@ -78,9 +78,10 @@ class Part:
         self.verts.append(offset + orient @ Vector((0, 0, rz)))
         for i in range(n):
             a, b = start + 1 + i, start + 1 + (i + 1) % n
-            self.face((start, b, a), color)
+            self.face((start, b, a), underside or color)
             for j in range(rings - 2):
-                self.face((a, b, b + n, a + n), color)
+                shade = underside if underside and j+1 < rings//2 else color
+                self.face((a, b, b + n, a + n), shade)
                 a, b = a + n, b + n
             self.face((a, b, top), color)
 
@@ -119,17 +120,52 @@ class Part:
             self.obj.location -= self.parent.pivot
 
 
+def patrol_uniform(body, apron, accent):
+    # The patrols are often seen from behind. Continue the apron straps over
+    # the shoulders and around the waist, fixed to the torso during a stride.
+    for s in (-1, 1):
+        body.pipe([(.175*s, .055, 1.264), (.175*s, -.095, 1.255),
+                   (.154*s, -.195, 1.202), (.125*s, -.258, 1.108),
+                   (.084*s, -.297, .99), (.044*s, -.306, .884)], .034, apron)
+        body.bulb((.175*s, .34, 1.14), (.012, .006, .012), WHITE, n=8)
+        body.bulb((.15*s, .364, .824), (.01, .008, .01), GOLD, n=8)
+    body.pipe([(.377*signed_power(cos(t), .83), -.302*signed_power(sin(t), .83), .884)
+               for t in (pi*i/28 for i in range(29))], .024, apron)
+    body.bulb((0, -.327, .884), (.095, .026, .061), accent, .55, n=12)
+    body.bulb((0, -.352, .884), (.029, .01, .029), GOLD, n=10)
+    # Two different pens peeking out from the pocket.
+    for x, height, ink in ((.064, .94, INK), (.106, .973, WHITE)):
+        body.bulb((x, .347, (height+.848)/2), (.017, .011, (height-.848)/2),
+                  ink, .52, n=10)
+        body.bulb((x, .347, height-.019), (.019, .013, .008), accent, .56, n=10)
+
+
+def cap_seams(head, accent):
+    # The removable enamel cord in cast_trim.glb is elliptical. Keep the
+    # equator round so it never sinks into the panels on the diagonals.
+    for a in (.83, pi-.83, pi+.83, tau-.83):
+        head.pipe([(.464*cos(a)*cos(t), -.004+.43*sin(a)*cos(t), 1.944+.245*sin(t))
+                   for t in (.11 + 1.37*i/15 for i in range(16))], .006, accent)
+    # Stitched seam follows the slightly tilted top edge of the peak.
+    for j in range(-5, 6):
+        a = j*.092
+        x = .339*sin(a*2.4)
+        y = .196*(1-abs(x/.351)**(2/.75))**(.75/2)
+        head.bulb((x, .34+y+.001, 1.916-.06*y), (.014, .004, .004), WHITE,
+                  rot=(0, 0, -a*1.6), n=8)
+
+
 def crew(kind, shirt, apron, hair, skin, accent):
     prefix = kind + "_"
     clerk, glasses = kind == "clerk", kind == "berry"
     badge = "FE605B" if clerk else "8461E1" if glasses else "FF8E2D"
     blush = "E28169" if glasses else PINK
     body = Part(prefix + "Body")
-    body.bulb((0, 0, .91), (.373, .299, .402), shirt, .83, n=24, squash=.13)
+    body.bulb((0, 0, .91), (.373, .299, .402), shirt, .83, n=24 if clerk else 32, squash=.13)
     body.bulb((0, .005, 1.27), (.148, .136, .15), skin)
     body.bulb((0, .036, 1.235), (.222, .203, .056), WHITE)
     # Fabric overalls with a stitched pocket and a tiny name tag.
-    body.bulb((0, .209, .89), (.315, .13, .33), apron, .58, n=24, squash=.18)
+    body.bulb((0, .209, .89), (.315, .13, .33), apron, .58, n=24 if clerk else 32, squash=.18)
     body.bulb((0, .341, .78), (.176, .025, .094), accent, .49)
     body.bulb((0, .362, .852), (.174, .013, .014), WHITE, .46, n=12)
     for i in range(6):
@@ -140,15 +176,17 @@ def crew(kind, shirt, apron, hair, skin, accent):
     for s in (-1, 1):
         body.bulb((.167*s, .18, 1.194), (.055, .060, .167), apron, .46, (.98, -.08*s, 0))
         body.bulb((.174*s, .327, 1.14), (.029, .015, .029), GOLD)
+    if not clerk:
+        patrol_uniform(body, apron, accent)
     head = Part(prefix + "Head", (0, 0, 1.325), body)
     eyes = Part(prefix + "Eyes", (0, .35, 1.66), head)
     brows = Part(prefix + "Brows", (0, .36, 1.794), head)
     smile = Part(prefix + "Smile", (0, .36, 1.493), head)
     gasp = Part(prefix + "Gasp", (0, .36, 1.493), head)
-    head.bulb((0, .01, 1.652), (.427, .37, .363), skin, .90, n=32)
-    head.bulb((0, -.109, 1.722), (.452, .342, .356), hair, .9, n=24)
+    head.bulb((0, .01, 1.652), (.427, .37, .363), skin, .90, n=32 if clerk else 48)
+    head.bulb((0, -.109, 1.722), (.452, .342, .356), hair, .9, n=24 if clerk else 32)
     # Button nose, open and closed mouth poses.
-    head.bulb((0, .395, 1.579), (.055, .045, .039), blush)
+    head.bulb((0, .395, 1.579), (.055, .045, .039), blush, n=16 if clerk else 24)
     smile.pipe([(.016 * i, .359 - .001*i*i, 1.475 + .0016*i*i) for i in range(-4, 5)], .012, INK)
     gasp.bulb((0, .351, 1.48), (.043, .019, .064), INK)
     gasp.bulb((0, .367, 1.455), (.027, .009, .017), PINK)
@@ -157,14 +195,18 @@ def crew(kind, shirt, apron, hair, skin, accent):
         leg = Part(prefix + "Leg" + side, (.166*s, 0, .58), body)
         leg.bulb((.166*s, 0, .374), (.134, .128, .267), TROUSER, .61)
         leg.bulb((.166*s, 0, .22), (.141, .134, .046), "475888", .58)
-        leg.bulb((.166*s, .052, .112), (.145, .217, .097), WHITE, .67)
+        leg.bulb((.166*s, .052, .112), (.145, .217, .097), WHITE, .67, n=16 if clerk else 24)
         leg.bulb((.166*s, .052, .049), (.154, .223, .037), accent, .44)
         leg.bulb((.166*s, .054, .024), (.154, .225, .023), INK, .52)
         for j in range(2):
-            leg.bulb((.166*s, .118 + .044*j, .198 - j*.01), (.083, .013, .013), shirt, n=10)
+            leg.bulb((.166*s, .118 + .044*j, (.198 if clerk else .208) - j*.01), (.083, .013, .013), shirt, n=10)
         arm = Part(prefix + "Arm" + side, (.347*s, 0, 1.152), body)
-        arm.bulb((.411*s, 0, .999), (.125, .123, .266), shirt, .87, (.18, -.34*s, 0))
+        arm.bulb((.411*s, 0, .999), (.125, .123, .266), shirt, .87, (.18, -.34*s, 0), 16 if clerk else 24)
         arm.bulb((.474*s, .038, .803), (.112, .112, .048), accent, .64, (.18, -.34*s, 0))
+        if not clerk:
+            arm.bulb((.469*s, .035, .825), (.115, .115, .012), WHITE, .72, (.18, -.34*s, 0))
+            leg.bulb((.297*s, .009, .131), (.019, .075, .036), shirt, rot=(-.31, 0, 0), n=12)
+            leg.bulb((.313*s, -.011, .139), (.007, .021, .02), WHITE, n=10)
         arm.bulb((.506*s, .094, .709), (.116, .105, .119), skin)
         arm.bulb((.448*s, .16, .756), (.049, .052, .076), skin, rot=(.49, -.38*s, 0))
         parts += [leg, arm]
@@ -177,24 +219,45 @@ def crew(kind, shirt, apron, hair, skin, accent):
             head.bulb((.433*s, .04, 1.52), (.026, .032, .035), GOLD)
         head.bulb((.264*s, .308, 1.566), (.071, .033, .042), blush, rot=(0, 0, -.48*s))
         for j in range(3):
-            head.bulb((s*(.227 + .031*j), .343 - .011*j, 1.57 + .014*(j % 2)), (.007, .007, .007), "B65048", n=8)
-        eyes.bulb((.149*s, .365, 1.666), (.053, .028, .078), INK, .88, n=20)
+            if clerk:
+                head.bulb((s*(.227 + .031*j), .343 - .011*j, 1.57 + .014*(j % 2)), (.007, .007, .007), "B65048", n=8)
+            else:
+                # Place the freckles on the angled cheek instead of inside it.
+                u, h = .025*(j-1), -.008 + .016*(j%2)
+                v = .033*(1 - (u/.071)**2 - (h/.042)**2)**.5
+                head.bulb((s*(.264+u*cos(.48)+v*sin(.48)), .308-u*sin(.48)+v*cos(.48),
+                           1.566+h), (.0065, .003, .0065), hair, rot=(0, 0, -.48*s), n=8)
+        eyes.bulb((.149*s, .365, 1.666), (.053, .028, .078), INK, .88, n=20 if clerk else 28)
+        if not clerk:
+            # A coloured crescent inside the dark iris follows the blink.
+            eyes.bulb((.149*s, .383, 1.632), (.039, .011, .033), hair if not glasses else accent, n=16)
+            eyes.bulb((.149*s, .387, 1.669), (.039, .011, .05), INK, n=16)
         eyes.bulb((.149*s - .014, .39, 1.693), (.019, .01, .021), WHITE, n=12)
         eyes.bulb((.149*s + .016, .39, 1.633), (.008, .007, .010), WHITE, n=10)
         brows.pipe([(s * (.1 + .02*i), .356 - .006*i, 1.789 + .012*sin(pi*i/5)) for i in range(6)], .015, hair)
         if glasses:
-            head.pipe([(.16*s + .127*cos(tau*i/24), .410, 1.658 + .117*sin(tau*i/24)) for i in range(25)], .015, "443052")
+            head.pipe([(.16*s + .127*cos(tau*i/48), .410, 1.658 + .117*sin(tau*i/48)) for i in range(49)], .015, "443052")
+            head.pipe([(.286*s, .408, 1.671), (.343*s, .36, 1.671),
+                       (.413*s, .238, 1.671), (.442*s, .026, 1.678)], .012, "443052")
+            head.bulb((.29*s, .415, 1.67), (.018, .012, .016), GOLD, n=12)
+            head.pipe([(.16*s + .126*cos(a), .425, 1.658 + .116*sin(a))
+                       for a in (.53+.08*i for i in range(7))], .005, WHITE)
         for j in range(2):
             head.bulb((s*(.29 + j*.046), .254-j*.053, 1.807), (.078, .084, .082), hair)
     if glasses:
         head.pipe([(-.04, .409, 1.68), (0, .419, 1.69), (.04, .409, 1.68)], .014, INK)
     # Puffy market cap, piping, badge and double leaf.
-    head.bulb((0, -.004, 1.944), (.464, .43, .245), shirt, .88, n=32)
-    head.bulb((0, .34, 1.882), (.39, .219, .044), accent, .75, (-.06, 0, 0), 24)
-    head.bulb((0, .34, 1.895), (.39, .218, .041), shirt, .75, (-.06, 0, 0), 24)
+    head.bulb((0, -.004, 1.944), (.464, .43, .245), shirt, .88 if clerk else 1, n=32 if clerk else 48)
+    if clerk:
+        head.bulb((0, .34, 1.882), (.39, .219, .044), accent, .75, (-.06, 0, 0), 24)
+        head.bulb((0, .34, 1.895), (.39, .218, .041), shirt, .75, (-.06, 0, 0), 24)
+    else:
+        # Give the two colours a shared edge to keep the peak smooth in close-up.
+        head.bulb((0, .34, 1.887), (.39, .219, .049), shirt, .75, (-.06, 0, 0), 56, underside=accent)
+        cap_seams(head, accent)
     head.bulb((0, 0, 2.19), (.057, .053, .037), accent)
-    head.bulb((0, .407, 2.026), (.108, .039, .104), WHITE)
-    head.bulb((0, .438, 2.013), (.071, .024, .065), badge, squash=-.19 if clerk else .12)
+    head.bulb((0, .407, 2.026), (.108, .039, .104), WHITE, n=16 if clerk else 32)
+    head.bulb((0, .438, 2.013), (.071, .024, .065), badge, n=16 if clerk else 28, squash=-.19 if clerk else .12)
     head.bulb((-.025, .46, 2.039), (.015, .009, .014), WHITE, n=10)
     head.bulb((.032, .44, 2.084), (.045, .017, .021), LEAF, rot=(0, -.43, 0))
     head.bulb((-.018, .44, 2.081), (.032, .014, .016), "84D456", rot=(0, .42, 0))

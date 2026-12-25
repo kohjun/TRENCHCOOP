@@ -4,7 +4,8 @@ extends Node
 # voice packet uses the receiving path without a microphone or remote peers.
 const CALLS := {
 	"click":[[]], "focus":[[]], "call":[[0],[1],[2]], "unsteady":[[]],
-	"spill":[[]], "stomp":[[[]],[[0,1,2]]], "pattern":[[0],[1],[2],[3],[4],[5]],
+	"mishap":[[0],[1],[2],[3],[4],[5],[6],[7],[8]],
+	"spill":[[]], "stomp":[[]],
 	"skid":[[]], "cart":[[]], "stamp":[[1],[5]], "countdown":[[7],[3]],
 	"step":[[false],[true]], "wobble":[[]], "slip":[[]], "denied":[[]],
 	"suspicion_alert":[[]], "verdict":[[false],[true]], "review_tick":[[0],[2]],
@@ -214,11 +215,17 @@ func transitions() -> void:
 	fx.set_dialogue(false)
 	await wait(.53)
 	var clear: float = score.player.volume_db
-	fx.play_pattern(2)
+	var listener := preload("res://scripts/ParcelFoley.gd").new()
+	add_child(listener)
+	var seat := NetworkManager.local_role
+	NetworkManager.local_role = NetworkManager.Role.LEGS
+	listener.play_reference(2)
 	await wait(.21)
 	print("DUCK typing=",speaking," reading=",reading," clear=",clear," clue=",score.player.volume_db)
 	check(score.player.volume_db<speaking and speaking<reading and reading<clear,"dialogue and clues")
 	await wait(1.45)
+	NetworkManager.local_role = seat
+	listener.queue_free()
 
 
 func voice_route() -> void:
@@ -260,7 +267,59 @@ func voice_route() -> void:
 	NetworkManager.is_solo = true
 
 
+func mishap_pcm() -> void:
+	# Render with the game's oscillators directly. No hardware or profile writes.
+	fx._silent = false
+	fx.muted = false
+	fx.master_gain = 1.
+	fx.fx_gain = 1.
+	fx._mix()
+	fx._fx_rng.seed = 19
+	fx.reset_effects()
+	var frames := int(fx.MIX_RATE * .5)
+	fx._mono.resize(frames)
+	var signatures := {}
+	for args in CALLS.mishap:
+		var card: int = args[0]
+		fx.play_mishap(card)
+		fx._mono.fill(0.)
+		for voice in fx._voices:
+			check(fx._render_voice(voice,frames),"long tail %s" % card)
+		var high := 0.
+		var energy := 0.
+		var end := 0
+		for frame in frames:
+			var sample: float = fx._mono[frame]
+			high = maxf(high,absf(sample))
+			energy += sample*sample
+			if absf(sample) > .0001:
+				end = frame
+		var rms := sqrt(energy/frames)
+		print("MISHAP ",card," layers=",fx._voices.size()," ms=",roundi(end*1000./fx.MIX_RATE),
+			" peak=",high," rms=",rms)
+		check(high>.06 and high<.36 and rms>.017 and rms<.12,"levels %s" % card)
+		signatures[hash(fx._mono)] = true
+		fx.reset_effects()
+	check(signatures.size()==9,"duplicate cues")
+	fx.play_mishap(-1)
+	fx.play_mishap(9)
+	check(fx._voices.is_empty(),"invalid card")
+	for option in ["muted","master_gain","fx_gain"]:
+		fx.set(option,true if option=="muted" else 0.)
+		for args in CALLS.mishap:
+			fx.play_mishap(args[0])
+		check(fx._voices.is_empty(),"queued despite "+option)
+		fx.set(option,false if option=="muted" else 1.)
+	check(fx.event_stats().mishap.muted==27,"muted count")
+	if not failed:
+		print("PASS 9 mishap cues and 27 mute checks")
+	get_tree().quit(1 if failed else 0)
+
+
 func _ready() -> void:
+	if fx._silent and OS.get_cmdline_user_args().has("--mishap-pcm"):
+		mishap_pcm()
+		return
 	if not GameProfile.save_path.ends_with("-qa.cfg") or fx._silent or not score._music:
 		push_error("Use tools/goal.ps1 audio in graphical mode with the QA profile and score")
 		get_tree().quit(1)

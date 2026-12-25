@@ -19,6 +19,9 @@ static var BOUNDS := _sonar_bounds()
 var _decor
 var _reduced := false
 var _batch := {}
+var _cylinders := {}
+var _globes := {}
+var _rings := {}
 var _antennas: Array[Node3D] = []
 var _pointers: Array[Node3D] = []
 var _pads: Array[StandardMaterial3D] = []
@@ -153,20 +156,65 @@ func _box(pos: Vector3, size: Vector3, tone: String, rot := Vector3.ZERO, parent
 
 
 func _tube(pos: Vector3, radius: float, h: float, tone: String, rot := Vector3.ZERO, parent: Node3D = null, top := -1., n := 20) -> void:
-	_part(Kit.cyl(radius,h,n,top),pos,tone,rot,parent)
+	if maxf(radius,top)>.42:
+		n = maxi(n,56 if radius>1. else 40)
+	var key := Vector4(radius,h,top,n)
+	if not _cylinders.has(key):
+		var drum := Kit.cyl(radius,h,n,top)
+		drum.rings = 0
+		_cylinders[key] = drum
+	_part(_cylinders[key],pos,tone,rot,parent)
 
 
 func _orb(pos: Vector3, radii: Vector3, tone: String, parent: Node3D = null, rot := Vector3.ZERO) -> void:
-	_part(Kit.sphere(1.,18),pos,tone,rot,parent,radii)
+	# Size by cross-section so narrow jet plumes do not cost as much as planets.
+	var span := sqrt(radii[radii.max_axis_index()]*radii[radii.min_axis_index()])
+	var n := 56 if span>2. else (32 if span>.62 else 18)
+	if not _globes.has(n):
+		_globes[n] = Kit.sphere(1.,n)
+	_part(_globes[n],pos,tone,rot,parent,radii)
 
 
 func _ring(pos: Vector3, r: float, width: float, tone: String, rot := Vector3.ZERO, parent: Node3D = null) -> void:
-	var torus := TorusMesh.new()
-	torus.outer_radius = r + width*.5
-	torus.inner_radius = r - width*.5
-	torus.rings = 48
-	torus.ring_segments = 8
-	_part(torus,pos,tone,rot,parent)
+	var key := Vector2(r,width)
+	if not _rings.has(key):
+		var torus := TorusMesh.new()
+		torus.outer_radius = r + width*.5
+		torus.inner_radius = r - width*.5
+		torus.rings = 96 if r>3. else 64
+		torus.ring_segments = 10 if width>.12 else 8
+		_rings[key] = torus
+	_part(_rings[key],pos,tone,rot,parent)
+
+
+# Local latitude keeps the cloud bands aligned with the planet's tilted rings.
+func _gas_bands() -> ShaderMaterial:
+	var gas := ShaderMaterial.new()
+	gas.shader = Shader.new()
+	gas.shader.code = """
+shader_type spatial;
+render_mode unshaded, fog_disabled;
+uniform vec4 berry : source_color;
+varying vec3 sphere;
+void vertex() { sphere = VERTEX; }
+void fragment() {
+	vec3 p = normalize(sphere);
+	float lat = p.y + .025*sin(7.*p.x + 2.*p.z) + .016*sin(11.*p.z - 3.*p.x);
+	float line = sin(lat*25.+.25*sin(13.*p.x));
+	float aa = max(.01,fwidth(line));
+	vec3 gas = mix(berry.rgb, vec3(.95,.215,.425), .48*smoothstep(-.55,.18,lat));
+	gas *= mix(vec3(.74,.65,.97),vec3(1.),smoothstep(-.6-aa,-.6+aa,line));
+	gas += vec3(.125,.055,.072)*smoothstep(.87-aa,.87+aa,line);
+	gas += vec3(.18,.105,.09)*smoothstep(.55,.86,lat);
+	vec3 n = normalize(NORMAL);
+	float light = dot(n, normalize(vec3(-.5,.72,.45)));
+	float limb = 1.-smoothstep(.06,.5,dot(n,VIEW));
+	gas *= mix(vec3(.38,.32,.67),vec3(1.),smoothstep(-.21,-.12,light));
+	gas *= .76+.29*smoothstep(.08,.21,light);
+	ALBEDO = gas + vec3(.24,.18,.46)*limb;
+}"""
+	gas.set_shader_parameter("berry",Color("ab56cc"))
+	return gas
 
 
 func _space() -> void:
@@ -184,6 +232,9 @@ void fragment(){
 	float band = d.y + .26 * d.x + .22 * sin(3.0 * d.z);
 	float glow = exp(-7.0 * band * band);
 	ALBEDO = vec3(.008,.005,.045) + vec3(.042,.013,.072) * glow + vec3(.0,.025,.055) * max(-d.y,0.0);
+	float wisp = band - .09*sin(d.x*8. + d.z*4.) - .055*sin(d.z*11. - d.y*3.);
+	ALBEDO += vec3(.013,.012,.067) * (1.-smoothstep(.04,.29,abs(wisp)));
+	ALBEDO += vec3(.021,.005,.029) * (1.-smoothstep(.03,.17,abs(wisp+d.x*.13)));
 }"""
 	var sky: MeshInstance3D = _decor.prim(Kit.sphere(50.,40),Vector3.ZERO,sky_mat,Vector3.ZERO,Vector3.ONE,self)
 	sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -202,7 +253,7 @@ void fragment(){
 	var planet := _node(self,Vector3(-17.,10.,-23.))
 	planet.rotation.z = -.29
 	planet.rotation.x = .25
-	var surface: MeshInstance3D = _decor.prim(Kit.sphere(8.,52),Vector3.ZERO,_decor.M("berry"),Vector3.ZERO,Vector3.ONE,planet)
+	var surface: MeshInstance3D = _decor.prim(Kit.sphere(8.,96),Vector3.ZERO,_gas_bands(),Vector3.ZERO,Vector3.ONE,planet)
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	for h in [-3.3,-2.1,2.7,3.5]:
 		_ring(Vector3.UP*h,sqrt(64.-h*h)-.18,.82 if h<0 else .46,"magenta" if h<0 else "corona",Vector3.ZERO,planet)
@@ -370,6 +421,7 @@ func _work_pad(i: int) -> void:
 func _instrument(parent: Node3D, at: Vector3, tone: String) -> void:
 	# The hand runs clockwise as seen from the player side of the console.
 	_tube(at,.754,.21,"blackout",FRONT,parent)
+	preload("res://scripts/LocationDetails.gd").new().install(_node(parent,at),"dial")
 	_ring(at+Vector3.BACK*.113,.71,.064,tone,FRONT,parent)
 	for i in 8:
 		var angle := i*PI*.25
@@ -402,7 +454,7 @@ func _dish(i: int) -> void:
 	_antennas.append(dish)
 	var bowl := Kit.lathe(PackedVector2Array([Vector2(.001,.032),Vector2(.44,.09),
 		Vector2(.95,.25),Vector2(1.32,.53),Vector2(1.61,.82),Vector2(1.58,.93),
-		Vector2(1.31,.68),Vector2(.93,.405),Vector2(.42,.26),Vector2(.001,.207)]),36)
+		Vector2(1.31,.68),Vector2(.93,.405),Vector2(.42,.26),Vector2(.001,.207)]),72)
 	_decor.prim(bowl,Vector3.ZERO,_decor.M("white"),Vector3.ZERO,Vector3.ONE,dish)
 	_ring(Vector3.UP*.875,1.6,.142,tint,Vector3.ZERO,dish)
 	_ring(Vector3.UP*.437,.943,.094,beacon,Vector3.ZERO,dish)

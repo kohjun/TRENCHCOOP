@@ -39,6 +39,14 @@ func _exit_tree() -> void:
 	_shader_cache.clear()
 
 
+func stage_pixels(portrait := false) -> Vector2i:
+	# The menu and film are composited as textures. Their source must
+	# follow the physical window independently of the 1366 x 768 UI.
+	var pixels := get_window().size
+	var unit := clampi(ceili(minf(pixels.x / 16., pixels.y / 9.)), 120, 160)
+	return Vector2i(8 if portrait else 16, 9) * unit
+
+
 func get_texture(res_path: String) -> Texture2D:
 	if _tex_cache.has(res_path):
 		return _tex_cache[res_path]
@@ -239,7 +247,7 @@ func icon_mat(tex_path: String, unshaded: bool = true, alpha_cut: bool = true) -
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR if alpha_cut else BaseMaterial3D.TRANSPARENCY_ALPHA
 	m.alpha_scissor_threshold = 0.4
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return m
 
 

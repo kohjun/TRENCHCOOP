@@ -143,39 +143,68 @@ def _hand(body,wrist,s,tone,shapes):
     return ob
 
 
-def steady(body, s, h, tone, trim):
-    # The bottom player steadies the other visitor's boots by the toes.
-    wrist=_arm(body,s,h,tone,trim,[
-        (.327,.04,-.108,.072),(.421,.042,-.139,.095),(.476,.027,-.15,.088),
-        (.526,.01,-.14,.081),(.549,-.013,-.111,.077),(.559,-.042,-.075,.074),
-        (.558,-.069,-.02,.064),(.544,-.083,.034,.051)])
-    parts=[[((0,.01,-.025),.048),((-.009,-.009,.02),.057),
-            ((-.025,-.041,.055),.072),((-.043,-.068,.071),.056)]]
+# These local centres are also used by the Blender armature and Godot pivots.
+SUPPORT_SHOULDER = (.215, 0., -.128)
+SUPPORT_ELBOW = (.579, -.042, -.153)
+SUPPORT_WRIST = (.589, -.087, .013)
+
+
+def support(body, s, h, tone, trim):
+    # A low, rounded elbow with the cuff outside the shoe, leaving room to
+    # rotate the forearm down towards the hip when the passenger steps off.
+    def point(x,y,z,r):
+        return (s*x,y,h+z,r)
+    _sweep(body,"Upper sleeve","arm",[
+        point(.291,.018,-.132,.078), point(.398,.016,-.162,.088),
+        point(.461,.002,-.174,.091), point(.523,-.021,-.173,.088),
+        point(*SUPPORT_ELBOW,.078), point(.611,-.047,-.145,.065),
+        point(.639,-.049,-.136,.038), point(.648,-.05,-.131,.009)],tone,18)
+    # The socket is spherical at the root. It stays capped in every pose.
+    _sweep(body,"Forearm","arm",[
+        point(.569,-.04,-.228,.009), point(.572,-.04,-.215,.044),
+        point(.575,-.041,-.19,.066), point(*SUPPORT_ELBOW,.079),
+        point(.587,-.051,-.114,.079), point(.593,-.062,-.075,.073),
+        point(.594,-.074,-.031,.062), point(*SUPPORT_WRIST,.051)],tone,20)
+    wrist=Vector(point(*SUPPORT_WRIST,0.)[:3])
+    _band(body,"Wrist seal","arm",wrist,(-.005*s,-.013,.044),.065,trim)
+    # Three rounded fingertips on the outside wall and a thumb at the toe.
+    # Both hands cradle the boot. Neither wrist goes through its sole.
+    parts=[[((0,.007,-.016),.043),((-.003,-.006,.025),.051),
+            ((-.014,-.018,.057),.065),((-.021,-.019,.076),.054)]]
     for i in (-1,0,1):
-        z=.05+i*.05
-        parts.append(_finger((-.027,-.036,z),(-.047,-.109,z+.003),
-                             (-.102+.014*abs(i),-.137,z+.004),.029))
-    parts.append(_finger((-.025,-.047,.084),(-.052,-.071,.126),(-.096,-.071,.133),.031))
+        y=-.018+.044*i
+        parts.append(_finger((-.018,y,.054),(-.029,y+.007*i,.092),
+                             (-.055+.008*abs(i),y+.009*i,.125-.018*abs(i)),.0265))
+    parts.append(_finger((-.01,-.047,.03),(-.038,-.081,.055),(-.079,-.097,.071),.029))
     _hand(body,wrist,s,tone,parts)
 
 
-def reach(body, s, h, tone, trim):
-    # Both wrists are tucked inside the outer sleeves when dressed.
-    if s<0:
-        path=[(.305,.041,-.114,.076),(.387,.036,-.122,.088),(.435,.02,-.149,.084),
-              (.467,-.008,-.19,.078),(.483,-.044,-.241,.072),(.48,-.09,-.307,.051)]
-    else:
-        path=[(.316,.031,-.12,.076),(.427,.016,-.134,.086),(.483,.001,-.118,.08),
-              (.52,-.025,-.086,.072),(.542,-.052,-.042,.07),(.551,-.084,.027,.062),
-              (.54,-.102,.086,.051)]
-    wrist=_arm(body,s,h,tone,trim,path)
-    parts=[[((0,.005,-s*.024),.047),((-.004,-.008,.029*s),.056),
-            ((.003,-.014,.073*s),.073),((.005,-.016,.096*s),.061)]]
-    for i in (-1,0,1):
-        parts.append(_finger((i*.037,-.014,s*.077),(i*.059,-.016,s*.121),
-                             (i*.075,-.035,s*(.175-.022*abs(i))),.03))
-    parts.append(_finger((-.035,-.032,s*.045),(-.081,-.043,s*.079),(-.105,-.045,s*.104),.032))
-    _hand(body,wrist,s,tone,parts)
+def runtime_supports(scene):
+    # Split only the game mesh. The editable pieces keep their body-space
+    # coordinates so the FK/IK source and Blender poses remain independent.
+    for role,height in [('Scout',.71),('Picker',.79)]:
+        body=scene.objects[role+'Body']
+        for s,side in [(-1,'R'),(1,'L')]:
+            def local(x,y,z):
+                return Vector((s*x,y,height+z))
+            origin=local(*SUPPORT_SHOULDER)
+            elbow=local(*SUPPORT_ELBOW)
+            upper=pivot(role+'Shoulder'+side,origin,body)
+            lower=pivot(role+'Elbow'+side,elbow-origin,upper)
+            for ob in list(body.children):
+                if ob.type!='MESH':
+                    continue
+                part=ob.name.split('.')[0]
+                if part not in {'Deltoid','Upper sleeve','Shoulder pad','Pad underlay',
+                                'Grip stripe','Forearm','Wrist seal','Palm'}:
+                    continue
+                center=ob.matrix_basis @ (sum((Vector(v) for v in ob.bound_box),Vector())/8.)
+                if center.x*s<=0:
+                    continue
+                hinge=part in {'Forearm','Wrist seal','Palm'}
+                ob.parent=lower if hinge else upper
+                ob.location-=elbow if hinge else origin
+    bpy.context.view_layer.update()
 
 
 def captain_arms(body,s,h,tone,trim):
@@ -195,7 +224,7 @@ def captain_arms(body,s,h,tone,trim):
 def landing(body, s, top, tone, trim):
     x=s*.385
     _sweep(body,"Deltoid","arm",[(.137*s,0,top-.098,.106),(.233*s,.001,top-.116,.112),
-            (.323*s,-.007,top-.122,.126),(.408*s,-.02,top-.124,.121),
+            (.323*s,-.007,top-.127,.116),(.408*s,-.02,top-.129,.112),
             (.47*s,-.018,top-.125,.092),(.504*s,-.014,top-.122,.054),
             (.517*s,-.013,top-.119,.01)],tone,18)
     _block(body,"Shoulder pad","torso",(x,-.05,top-.036),(.28,.33,.072),trim,.03)
@@ -334,7 +363,7 @@ def stack(coat):
         bsdf=mat.node_tree.nodes["Principled BSDF"]
         bsdf.inputs["Roughness"].default_value=roughness
         bsdf.inputs["Metallic"].default_value=metal
-    scout=alien("ScoutBody",coat,-.25,.71,"bluebell","nav_trim",steady)
-    picker=alien("PickerBody",scout,.71,.79,"pink","berry_trim",reach)
+    scout=alien("ScoutBody",coat,-.25,.71,"bluebell","nav_trim",support)
+    picker=alien("PickerBody",scout,.71,.79,"pink","berry_trim",support)
     captain=alien("CaptainBody",picker,.79,.738,"mint","jade_trim",captain_arms)
     return scout,picker,captain

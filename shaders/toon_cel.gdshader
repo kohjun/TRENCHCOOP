@@ -28,6 +28,7 @@ uniform vec3 band_color : source_color = vec3(0.99, 0.96, 0.88);
 uniform float grad_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float grad_height = 1.0;
 uniform float sway : hint_range(0.0, 0.3) = 0.0;
+uniform int finish : hint_enum("Plain", "Glazed tile", "Pegboard", "Enamel rail") = 0;
 
 varying vec3 obj_pos;
 varying vec3 wpos;
@@ -47,6 +48,58 @@ void vertex() {
 	wnrm = normalize(MODEL_NORMAL_MATRIX * NORMAL);
 }
 
+// All trim is drawn in metres. Fade undersampled marks before they shimmer.
+vec3 glazed_tile(vec3 base, vec2 p, vec3 eye) {
+	vec2 tile = fract(p);
+	vec2 inset = min(tile, 1. - tile);
+	float edge = min(inset.x, inset.y);
+	float aa = max(.0005, .5 * fwidth(edge));
+	float glaze = smoothstep(.013-aa, .013+aa, edge);
+	float lip = glaze * (1. - smoothstep(.022-aa, .022+aa, edge));
+	float side = inset.x < inset.y ? tile.x : tile.y;
+	base *= 1. + lip * mix(.24, -.14, step(.5, side));
+
+	// Irregular chips in the glaze over the original painted checkerboard.
+	vec2 g = p * 9.;
+	vec3 h = fract(floor(g).xyx * vec3(.1031, .11369, .13787));
+	h += dot(h, h.yzx + 19.19);
+	h = fract((h.xxy + h.yzz) * h.zyx);
+	vec2 chip = abs(fract(g) - (.24 + .52*h.xy));
+	float d = max(max(chip.x, chip.y), dot(chip, vec2(.68, .82)));
+	float pixel = max(.003, length(fwidth(g)));
+	float mark = 1. - smoothstep(.074-pixel*.45,.074+pixel*.45,d);
+	base *= 1. + mark * (1.-smoothstep(.12,.38,pixel)) * (h.z-.53) * .65 * glaze;
+
+	// Project the two rows of split skylights onto the waxed surface.
+	vec2 sky = p + (p - eye.xz) * (4.7 / max(.1, eye.y));
+	vec2 pane = abs(sky - vec2(clamp(round(sky.x / 5.9), -1., 1.) * 5.9, sky.y < -1.7 ? -5.4 : 2.));
+	float light = 1. - smoothstep(-.24, .24, max(pane.x - 1.6, pane.y - .96));
+	light *= smoothstep(.0, .16, pane.x);
+	return base + vec3(.23, .26, .27) * light * glaze;
+}
+
+vec3 perforated_back(vec3 base, vec2 p) {
+	vec2 grid = p / .064;
+	vec2 hole = fract(grid+.5) - .5;
+	float aa = max(.008, .5 * length(fwidth(grid)));
+	float weight = 1. - smoothstep(.13, .39, aa);
+	float pit = 1. - smoothstep(.108-aa, .108+aa, length(hole));
+	float bevel = 1. - smoothstep(.134-aa, .134+aa, length(hole+vec2(0.,.032)));
+	// A pale wash falls off below the light under each shelf.
+	float falloff = clamp((p.y+.24)/.44, 0., 1.);
+	base = base * (.83 + .27*falloff) + vec3(.038,.118,.105)*pow(falloff, 3.);
+	base += bevel * weight * vec3(.052,.086,.089);
+	return base * (1. - pit * weight * .88);
+}
+
+vec3 enamel_rail(vec3 base, vec2 p) {
+	float aa = max(.0002, fwidth(p.y)*.58);
+	float lip = 1.-smoothstep(.003-aa,.003+aa,abs(p.y-.032));
+	float groove = 1.-smoothstep(.002-aa,.002+aa,abs(p.y+.029));
+	base *= .8+.25*smoothstep(-.036,.027,p.y)-.35*groove;
+	return base + vec3(.4,.37,.28)*lip;
+}
+
 void fragment() {
 	vec3 base = albedo_color.rgb * inst_col;
 	if (use_tex > 0.5) {
@@ -58,19 +111,32 @@ void fragment() {
 			base *= texture(albedo_tex, UV * uv_scale).rgb;
 		}
 	}
+	if (finish == 1 && wnrm.y > .8) {
+		base = glazed_tile(base, wpos.xz, CAMERA_POSITION_WORLD);
+	} else if (finish == 2) {
+		base = perforated_back(base, obj_pos.zy);
+	} else if (finish == 3) {
+		base = enamel_rail(base, obj_pos.zy);
+	}
 	if (band_hi > band_lo) {
-		// Wrap a small citrus seal and two fine stripes around each stock item.
-		// Object-space masks keep all of this in one MultiMesh per shelf product.
+		// Small citrus cuts and painted caps for the background stock. The
+		// interactive packs use their own hand-authored print materials.
 		float t = (obj_pos.y - band_lo) / max(0.001, band_hi - band_lo);
-		vec2 q = vec2(obj_pos.x, (t - 0.5) * (band_hi - band_lo));
-		float aa = max(0.0005, fwidth(q.x) + fwidth(q.y));
-		float radius = (band_hi - band_lo) * 0.315;
-		float stamp = 1.0 - smoothstep(radius-aa, radius+aa, length(q));
-		float stripes = smoothstep(0.33, 0.39, abs(t - 0.5));
-		vec3 paper = mix(band_color, inst_col * 0.6, stripes * 0.64);
-		paper = mix(paper, mix(vec3(0.95, 0.35, 0.015), inst_col, 0.45), stamp);
-		base = mix(base, paper, step(0.0, t) * step(t, 1.0));
-		base *= mix(1.0, 0.54, step(2.4, t));
+		vec2 q = vec2(obj_pos.x / (band_hi - band_lo), t - .5);
+		float aa = max(.003, .48 * length(fwidth(q)));
+		float r = length(q);
+		float rind = 1. - smoothstep(.346-aa,.346+aa,r);
+		float flesh = 1. - smoothstep(.246-aa,.246+aa,r);
+		float split = min(abs(q.x), abs(abs(q.y)*.5-abs(q.x)*.866));
+		float pulp = smoothstep(.022-aa,.022+aa,split);
+		float stripes = smoothstep(.35-aa,.35+aa,abs(q.y));
+		vec3 dye = max(vec3(.023), inst_col*1.32 - vec3(.102));
+		vec3 paper = mix(band_color, dye * .58, stripes);
+		paper = mix(paper, vec3(.42,.135,.056), rind);
+		paper = mix(paper, mix(vec3(1.,.92,.52),vec3(1.,.47,.036),pulp), flesh);
+		base = mix(dye, paper, 1.-smoothstep(.5-aa,.5+aa,abs(q.y)));
+		base = mix(base, mix(vec3(.14,.077,.125),dye,.46), smoothstep(1.60-aa,1.60+aa,t));
+		base *= .62 + .38*smoothstep(0.,.032,obj_pos.y);
 	}
 	if (grad_strength > 0.0) {
 		float g = clamp(obj_pos.y / max(grad_height, 0.01), 0.0, 1.0);

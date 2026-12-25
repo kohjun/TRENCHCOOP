@@ -3,6 +3,7 @@ extends Control
 ## Only surfaces reached by a footfall echo appear on the receiver.
 ## Keep detections in world space so that turning doesn't move a shelf.
 const UI = preload("res://scripts/Sticker.gd")
+const Boots = preload("res://scripts/BootPressure.gd")
 const Plan = preload("res://scripts/StockPlan.gd")
 const C := Vector2(100,100)
 const R := 81.
@@ -12,6 +13,15 @@ const LINE := Color("#425180")
 var _state: Dictionary
 var _bounds: Array
 var _button: Button
+var _boots: Boots
+
+
+func connect_boots(rig) -> void:
+	_boots = Boots.new()
+	get_parent().add_child(_boots)
+	# Above the fabric, below all prompts and the field receiver.
+	get_parent().move_child(_boots,1)
+	_boots.setup(rig)
 
 
 func setup(obstacles: Array, action: Callable) -> void:
@@ -27,6 +37,8 @@ func setup(obstacles: Array, action: Callable) -> void:
 
 func refresh(s: Dictionary) -> void:
 	_state = s
+	if _boots:
+		_boots.read_sole(s)
 	var pending: bool = s.item_on_belt and s.belt_scanned and not s.paid and not s.tuned
 	var reading: bool = pending or s.shelf.bay >= 0
 	# The shelf and checkout panels already own the active F button there.
@@ -34,7 +46,7 @@ func refresh(s: Dictionary) -> void:
 	_button.visible = s.stomp_cooldown > 0. or not (shelf_prompt or pending)
 	_button.disabled = s.stomp_cooldown > 0 or (pending and not s.near_checkout)
 	_button.icon = VisualAssets.get_texture("res://assets/icons/foot_plate.svg" if reading else "res://assets/icons/foot_echo.svg")
-	var label := tr("F   진동 읽기") if reading else tr("F   발 구르기")
+	var label := "F   " + tr("위치 파악") if reading and not pending else tr("F   발 구르기")
 	if s.stomp_cooldown > 0:
 		var remaining := maxf(.1,s.stomp_cooldown)
 		_button.text = "%.1f" % remaining
@@ -126,6 +138,13 @@ func _draw() -> void:
 		draw_circle(C+target,13.,color,true,-1.,true)
 		draw_texture_rect(goal,Rect2(C+target-Vector2(13,13),Vector2(26,26)),false)
 	elif not _state.shelf.has_guide:
+		if NetworkManager.bot_test and _state.bearing.length() > .15:
+			# Teammate directions only. The player must still read the plate.
+			var route: Vector2 = (_state.bearing * UNIT).limit_length(R-9.)
+			if route.length() > 15.:
+				draw_dashed_line(C+route.normalized()*13.,C+route,AQUA,2.,4.,true,true)
+			draw_circle(C+route,7.,UI.INK,true,-1.,true)
+			draw_circle(C+route,5.,AQUA,false,2.5,true)
 		for bay in (2 if _state.training else Plan.NUM_BAYS):
 			var loc := Plan.plate_center(bay)
 			var pt := _local(Vector2(loc.x,loc.z))
