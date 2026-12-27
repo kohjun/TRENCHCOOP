@@ -15,6 +15,7 @@ var mode := 0
 var voice_volume := .8
 var mic_volume := .85
 var mic_device := "Default"
+var coat_filter := true
 var _problem := Problem.NONE
 var _sending := false
 var _samples := PackedVector2Array()
@@ -29,6 +30,7 @@ var _modes := {}
 var _budget := {}
 var _players := {}
 var _active := {}
+var _dsp := {}
 var _panel: PanelContainer
 var _speakers: Label
 
@@ -40,6 +42,7 @@ func _ready() -> void:
 	voice_volume = clampf(GameProfile.setting("voice_volume", .8), 0., 1.)
 	mic_volume = clampf(GameProfile.setting("mic_volume", .85), 0., 1.)
 	mic_device = GameProfile.setting("mic_device", "Default")
+	coat_filter = bool(GameProfile.setting("coat_filter", true))
 	NetworkManager.peers_changed.connect(_roster)
 	SoundFX.mute_changed.connect(_mute)
 	if DisplayServer.get_name() != "headless":
@@ -95,6 +98,14 @@ func set_device(value: String) -> void:
 	_problem = Problem.NONE
 	mic_device = value
 	GameProfile.set_option("mic_device", mic_device)
+	status_changed.emit()
+
+
+func set_coat_filter(enabled: bool) -> void:
+	coat_filter = enabled
+	if not enabled:
+		_dsp.clear()
+	GameProfile.set_option("coat_filter", coat_filter)
 	status_changed.emit()
 
 
@@ -289,6 +300,50 @@ static func _decode(block: PackedByteArray) -> PackedVector2Array:
 	return frames
 
 
+# Role-aware trenchcoat fabric muffling (16 kHz mono -> stereo).
+# Head speaks clearly outside the collar; Arms sounds muffled through wool;
+# Legs sounds deeper through the hem with a playful subtle alien warble.
+static func filter_frames(frames: PackedVector2Array, role: int, state: Array) -> PackedVector2Array:
+	if frames.is_empty() or role <= 0 or role > 2:
+		return frames
+	if state.size() < 3:
+		state.assign([0., 0., 0.])
+	var alpha := .36 if role == 1 else .25
+	var makeup := 1.16 if role == 1 else 1.24
+	var warble := .0 if role == 1 else .045
+	var phase_step := TAU * 190. / float(RATE)
+	var y1: float = state[0]
+	var y2: float = state[1]
+	var phase: float = state[2]
+	var out := PackedVector2Array()
+	out.resize(frames.size())
+	for i in frames.size():
+		var x: float = frames[i].x
+		y1 += alpha * (x - y1)
+		y2 += alpha * (y1 - y2)
+		var sample := y2 * makeup
+		if warble > 0.:
+			phase = fmod(phase + phase_step, TAU)
+			sample = sample * (1. - warble) + (sample * sin(phase)) * warble
+		sample = clampf(sample, -1., 1.)
+		out[i] = Vector2(sample, sample)
+	state[0] = y1
+	state[1] = y2
+	state[2] = phase
+	return out
+
+
+func _apply_coat_filter(id: int, frames: PackedVector2Array) -> PackedVector2Array:
+	if not coat_filter or not NetworkManager.match_active or NetworkManager.preparing:
+		return frames
+	var role := int(NetworkManager.peer_roles.get(id, -1))
+	if role != 1 and role != 2:
+		return frames
+	if not _dsp.has(id):
+		_dsp[id] = [0., 0., 0.]
+	return filter_frames(frames, role, _dsp[id])
+
+
 @rpc("any_peer","call_remote","reliable")
 func _subscribe(choice: int) -> void:
 	var id := multiplayer.get_remote_sender_id()
@@ -360,7 +415,7 @@ func _play(id: int, data: PackedByteArray) -> void:
 		var lead := PackedVector2Array()
 		lead.resize(BLOCK * 2)
 		queue.push_buffer(lead)
-	if queue.push_buffer(_decode(data)):
+	if queue.push_buffer(_apply_coat_filter(id, _decode(data))):
 		_active[id] = now
 
 
@@ -370,11 +425,13 @@ func _forget(id: int) -> void:
 	output.queue_free()
 	_players.erase(id)
 	_active.erase(id)
+	_dsp.erase(id)
 
 
 func _silence() -> void:
 	for id in _players.keys():
 		_forget(id)
+	_dsp.clear()
 
 
 func _build_chip() -> void:

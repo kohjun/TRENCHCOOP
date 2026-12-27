@@ -155,6 +155,9 @@ def cap_seams(head, accent):
                   rot=(0, 0, -a*1.6), n=8)
 
 
+RUNTIME_CREW = []
+
+
 def crew(kind, shirt, apron, hair, skin, accent):
     prefix = kind + "_"
     clerk, glasses = kind == "clerk", kind == "berry"
@@ -271,13 +274,14 @@ def crew(kind, shirt, apron, hair, skin, accent):
     bpy.context.view_layer.update()
     # The cashier in this old ensemble is for reference. Rebuilding patrols
     # must leave the new animated proprietor at the till.
-    dest = MODEL_DIR / ("crew_" + kind + ".glb")
     if clerk:
         dest = SOURCE_DIR / "cast_variants" / "original" / "clerk.glb"
         dest.parent.mkdir(parents=True, exist_ok=True)
-    bpy.ops.export_scene.gltf(filepath=str(dest),
-                              export_format="GLB", use_selection=True, export_animations=False,
-                              export_texcoords=False, export_tangents=False)
+        bpy.ops.export_scene.gltf(filepath=str(dest),
+                                  export_format="GLB", use_selection=True, export_animations=False,
+                                  export_texcoords=False, export_tangents=False)
+    else:
+        RUNTIME_CREW.append((body.obj, gasp.obj, parts, MODEL_DIR / ("crew_" + kind + ".glb")))
     gasp.obj.hide_set(True)
     return body.obj
 
@@ -360,3 +364,26 @@ crew("berry", "5580E9", "AABBFF", "37253E", "C98361", "5351A0").location.x = 1.5
 crew("clerk", "F75266", "FFD16B", "763248", "FFCCA7", "D43949")
 bpy.ops.object.select_all(action="DESELECT")
 bpy.ops.wm.save_as_mainfile(filepath=str(SOURCE_DIR / "mart_crew.blend"), compress=True)
+
+import sys
+sys.path.insert(0, str(ROOT / "tools" / "cast_variants"))
+from runtime_opt import decimate_subpart, batch_joint_materials
+batch_cache = {}
+for body_obj, gasp_obj, parts, dest in RUNTIME_CREW:
+    saved_x = body_obj.location.x
+    body_obj.location.x = 0.0
+    gasp_obj.hide_set(False)
+    for part in parts:
+        decimate_subpart(part.obj, 220)
+        batch_joint_materials(part.obj, part.name, batch_cache, textured=False)
+    bpy.ops.object.select_all(action="DESELECT")
+    for part in parts:
+        part.obj.select_set(True)
+    bpy.context.view_layer.objects.active = body_obj
+    bpy.context.view_layer.update()
+    bpy.ops.export_scene.gltf(filepath=str(dest),
+                              export_format="GLB", use_selection=True, export_animations=False,
+                              export_vertex_color="ACTIVE",
+                              export_texcoords=False, export_tangents=False)
+    gasp_obj.hide_set(True)
+    body_obj.location.x = saved_x

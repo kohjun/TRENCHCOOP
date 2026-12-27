@@ -322,6 +322,25 @@ func spawn_alert_sparks(parent: Node3D, world_pos: Vector3) -> void:
 	ring_pop(parent, world_pos, Color(1.0, 0.4, 0.3), 0.6, 0.3)
 
 
+func spawn_sweat_drops(parent: Node3D, world_pos: Vector3, count: int = 8) -> void:
+	var p: GPUParticles3D = burst(parent, world_pos, Color(0.68, 0.92, 1.0, 0.95), count, "drop", 0.15, 2.5, 1, 0.65, -8.5)
+	(p.process_material as ParticleProcessMaterial).spread = 95.0
+
+
+func spawn_button_pop(parent: Node3D, world_pos: Vector3, tier: int = 1) -> void:
+	var col := Color(1.0, 0.82, 0.24) if tier == 1 else Color(1.0, 0.46, 0.34)
+	burst(parent, world_pos, col, 10 + tier * 4, "star", 0.15, 3.6, 1, 0.65, -7.5)
+	spawn_sweat_drops(parent, world_pos + Vector3(0.0, 0.35, 0.0), 6 + tier * 2)
+	ring_pop(parent, world_pos, col.lightened(0.2), 0.55 + tier * 0.15, 0.32)
+
+
+func spawn_slapstick_spill(parent: Node3D, world_pos: Vector3) -> void:
+	burst(parent, world_pos, Color(1.0, 0.86, 0.30), 18, "star", 0.19, 3.8, 1, 0.75, -6.5)
+	spawn_sweat_drops(parent, world_pos + Vector3(0.0, 0.45, 0.0), 10)
+	spawn_dust_puff(parent, world_pos - Vector3(0.0, 0.5, 0.0), 8)
+	ring_pop(parent, world_pos, Color(1.0, 0.52, 0.34), 0.95, 0.38)
+
+
 func spawn_face_fix(parent: Node3D, world_pos: Vector3) -> void:
 	burst(parent, world_pos, Color(0.50, 1.0, 0.74), 16, "star", 0.10, 1.6, 1, 0.6, -1.5)
 	burst(parent, world_pos, Color(1.0, 0.96, 0.7), 8, "spark", 0.14, 1.0, 1, 0.45, 0.0, true)

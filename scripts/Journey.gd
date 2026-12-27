@@ -3,12 +3,22 @@ extends Node
 ## The host starts the walk after rehearsal. Its round ID prevents an old
 ## cutscene from advancing the next attempt.
 const Walk = preload("res://scripts/StageWalk.gd")
+const Coach = preload("res://scripts/RehearsalCoach.gd")
 const NAMES := ["지구마트","냉동 물류센터","궤도 우주항"]
 var game
 var walk: Walk
+var coach := Coach.new()
+
+
+func _ready() -> void:
+	coach.name = "RehearsalCoach"
+	coach.game = game
+	add_child(coach)
 
 
 func reset() -> void:
+	coach.game = game
+	coach.reset()
 	game.walking = false
 	if is_instance_valid(walk):
 		walk.hide()
@@ -70,6 +80,10 @@ func guide(s: Dictionary, heard_shake := false) -> String:
 		return ["Pick an aisle and guide Legs to it.","Ask Legs to stop close enough to reach."][s.role] if en else ["통로를 고르고 다리에게 길을 알려 주세요.","손이 닿게 진열대 가까이 세워 달라고 해요."][s.role]
 	if s.paid:
 		return "Follow the green arrow to the market." if en else "초록 화살표를 따라 마트로 나가요."
+	if game.mishaps.practice_drill and game.mishaps.card >= 0:
+		if game.mishaps.can_press(s.role):
+			return "Practice drill! Your turn — press B to steady the coat." if en else "연습 돌발! 지금 차례예요 — B를 눌러 버텨요!"
+		return "Practice drill! Wait for the lit teammate to press B." if en else "연습 돌발! 불이 켜진 동료가 B를 누르길 기다려요."
 	if s.item_on_belt:
 		if not s.belt_scanned:
 			return "Give the clerk a moment to scan it." if en else "점원이 바코드를 읽고 있어요. 잠깐만요!"
@@ -97,7 +111,11 @@ func guide(s: Dictionary, heard_shake := false) -> String:
 				return "Compare with X. Sounds right? Follow the yellow arrow." if en else "X로 주문 소리와 비교해요. 맞는 것 같으면 노란 화살표를 따라가요."
 			return "Ask Arms to shake it. Compare it with the sound on X." if en else "몸통에게 흔들어 달라고 해요. X로 주문 소리와 비교해 봐요."
 		if s.role == 0:
+			if not coach.has(Coach.CARRY_TUCK):
+				return "Guide toward the yellow counter. Tell Arms to hold Shift past the guard cutout!" if en else "노란 계산대로 안내해요. 경비 판넬 앞에서 몸통에게 Shift로 손을 숨기라 해요!"
 			return "Guide the crew to the yellow checkout sign." if en else "노란 계산대 표시를 보고 길을 알려 줘요."
+		if s.role == 1 and s.arms_tucked:
+			return "Hands tucked! Walk past the guard cutout to the counter." if en else "손 숨김 완료! 경비 판넬을 지나 계산대로 이동해요."
 		return ""
 	if s.role == 1 and s.arms_tucked:
 		return "Let go of Shift to reach out." if en else "Shift를 놓고 손을 꺼내요."
@@ -105,6 +123,8 @@ func guide(s: Dictionary, heard_shake := false) -> String:
 		# The shelf prompt is anchored to the reachable item.
 		return ""
 	if s.shelf.bay >= 0:
+		if s.role == 2 and not coach.has(Coach.LEGS_LISTEN):
+			return "Press X to hear the target sound, then F to feel the shelf." if en else "먼저 X로 주문 소리를 듣고, F로 발판 위치를 확인해요."
 		if s.role == 2 and not s.shelf.sampled:
 			return "Press F to feel where you’re standing." if en else "F로 발을 굴려 지금 서 있는 위치를 확인해요."
 		if solo and s.role != 2:
@@ -112,6 +132,13 @@ func guide(s: Dictionary, heard_shake := false) -> String:
 		if steer:
 			return "Face the shelf. Sidestep with Q / E to line up." if en else "진열대를 정면으로 보고 Q / E로 옆 칸에 맞춰요."
 		return "Ask Legs to face the shelf and step closer." if en else "다리에게 진열대를 보고 한 걸음 다가가 달라고 해요."
+	if not s.departed and not coach.beat_done(0):
+		if s.role == 0 and not coach.has(Coach.HEAD_READY):
+			return "Warmup: test Q / E / F face fix, then guide Legs to pad A or B." if en else "워밍업: Q / E / F로 표정 연습 후 다리를 A·B 발판으로 안내해요."
+		if s.role == 1 and not coach.has(Coach.ARMS_TUCK):
+			return "Warmup: hold Shift once to tuck your hands, then head to pad A or B." if en else "워밍업: Shift로 손을 한 번 숨겨 본 뒤 A·B 발판으로 가요."
+		if s.role == 2 and (not coach.has(Coach.LEGS_STOMP) or not coach.has(Coach.LEGS_STANCE)):
+			return "Warmup: press F to stomp and Space / C for height, then walk to pad A or B." if en else "워밍업: F 발 구르기와 Space / C 높이 조절 후 A·B 발판으로 가요."
 	if steer:
 		return "Walk to pad A or B with W / S. Turn with A / D." if en else "W / S로 A나 B 발판까지 걸어가요. 방향은 A / D로 돌려요."
 	if solo:

@@ -673,6 +673,13 @@ func _microphone(sound: Control) -> void:
 		VoiceChat.set_device(devices[i])
 		_refresh_voice_status()
 	)
+	var coat_on := VoiceChat.coat_filter
+	var filt_btn := UI.btn(sound,tr("코트 음성 필터") + "    " + tr("켜짐" if coat_on else "꺼짐"),func():
+		VoiceChat.set_coat_filter(not VoiceChat.coat_filter)
+		_settings()
+	,UI.MINT if coat_on else UI.PAPER,40,19)
+	filt_btn.name = "CoatFilterToggle"
+	filt_btn.tooltip_text = tr("작전 중 몸통·다리 목소리에 코트 천 너머 먹먹한 효과를 넣어요.")
 	var privacy := UI.label(sound,"마이크 입력은 V를 누르는 동안에만 팀에 전송돼요.",18,UI.SOFT)
 	privacy.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 

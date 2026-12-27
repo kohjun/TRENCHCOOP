@@ -58,6 +58,7 @@ var _previous_point := Vector3.ZERO
 var _previous_player := Vector3.ZERO
 var _fresh := false
 var _ripples := 0.
+var practice_drill := false
 # Optional local QA log. No player identifiers, voice, chat or network addresses.
 var _report := OS.get_cmdline_user_args().has("--crew-report")
 var _response_ms := [-1,-1,-1]
@@ -98,6 +99,7 @@ func reset() -> void:
 	_station = 0
 	_last_deal = -100.
 	_next = _rng.randf_range(1.18,1.94) if game.run_stage in [2,3] else _rng.randf_range(2.3,3.9)
+	practice_drill = false
 	_clear_forces()
 	cue.hide()
 	props.hide()
@@ -115,11 +117,28 @@ func _clear_forces() -> void:
 
 
 func _protected() -> bool:
-	if game.training or game.run_stage == 4 or game.reviewing or game.paid or game.item_on_belt or game._caught_left > 0.:
+	if game.training:
+		return not practice_drill or game.reviewing or game.paid or game.item_on_belt or game._caught_left > 0. or game.held_item_node == null or game._near_checkout()
+	if game.run_stage == 4 or game.reviewing or game.paid or game.item_on_belt or game._caught_left > 0.:
 		return true
 	if game.mission.active:
 		return game.mission.step == 3 or game.mission.inside()
 	return game.rig.at_register or game.ground.on_plate(game.rig.position)
+
+
+func begin_practice_drill() -> void:
+	if not NetworkManager.is_host_or_solo() or not game.training or not game.playing or game.match_ended:
+		return
+	if card >= 0 or game.held_item_node == null or game.item_on_belt or game._near_checkout():
+		return
+	practice_drill = true
+	var seconds := 6.2 if NetworkManager.is_solo else 4.8
+	var center: Vector3 = game.rig.position
+	var right: Vector3 = game.rig.global_basis.x
+	var id: int = game.match_seed
+	_start(id,serial+1,0,seconds,0,1,center,right,1.)
+	if not NetworkManager.is_solo:
+		_start.rpc(id,serial,0,seconds,0,1,center,right,1.)
 
 
 func _draw_card() -> int:
@@ -177,6 +196,8 @@ func _start(id: int, number: int, index: int, seconds: float, first: int, direct
 		return
 	serial = number
 	_last_deal = game.elapsed_sec
+	if game.training:
+		practice_drill = true
 	card = index
 	age = 0.
 	duration = seconds
@@ -270,7 +291,7 @@ func _settle(outcome: String) -> void:
 			"result":outcome,"window_ms":roundi(duration*1000.),"response_ms":_response_ms,
 			"elapsed":snappedf(game.elapsed_sec,.01),"solo":NetworkManager.is_solo}))
 	_next = _rng.randf_range(8.0,12.5)-game.difficulty*.8
-	if outcome == "miss":
+	if outcome == "miss" and not game.training:
 		# Use the physical brake, grip and stance. An incident never buys a
 		# product, completes a station, changes the verdict or inflicts a timeout.
 		var rig = game.rig
@@ -325,21 +346,25 @@ func _finish(id: int, number: int, outcome: String) -> void:
 	_fresh = false
 	match outcome:
 		"miss":
-			game.cover.panel.pose(REACTIONS[card])
-			tumbles += 1
-			game.rig.react_comic(REACTIONS[card])
-			game.rig.impact(.7,side)
-			SoundFX.play_wobble()
-			VfxManager.spawn_comic_burst(game,game.rig.position+Vector3.UP*1.44-game.rig.global_basis.z*1.1,tint,13)
+			if not game.training:
+				game.cover.panel.pose(REACTIONS[card])
+				tumbles += 1
+				game.rig.react_comic(REACTIONS[card])
+				game.rig.impact(.7,side)
+				SoundFX.play_wobble()
+				VfxManager.spawn_comic_burst(game,game.rig.position+Vector3.UP*1.44-game.rig.global_basis.z*1.1,tint,13)
 		"save":
 			if card%3 == CROSSING:
 				props.deflect(self)
 			game.cover.panel.pose("caught")
-			saves += 1
-			_fresh = not NetworkManager.bot_test and not (GameProfile.mishap_stickers() & (1<<card))
-			if not NetworkManager.bot_test:
-				earned |= 1<<card
-				GameProfile.collect_mishap(card)
+			if game.training:
+				game.journey.coach.report(game.journey.coach.DRILL_SAVED)
+			else:
+				saves += 1
+				_fresh = not NetworkManager.bot_test and not (GameProfile.mishap_stickers() & (1<<card))
+				if not NetworkManager.bot_test:
+					earned |= 1<<card
+					GameProfile.collect_mishap(card)
 			game.rig.react_comic("caught")
 			SoundFX.play_stamp(5)
 			VfxManager.ring_pop(game,game.rig.position+Vector3.UP*1.45-game.rig.global_basis.z*1.76,Color("67efb1"),1.)
@@ -347,6 +372,7 @@ func _finish(id: int, number: int, outcome: String) -> void:
 			dodges += 1
 			SoundFX.play_focus()
 	card = -1
+	practice_drill = false
 	props.hide()
 
 
@@ -415,7 +441,8 @@ func _step_spring(dt: float) -> void:
 	# turning and wall contact. It never moves the collision capsule by teleport.
 	var impulse: Vector3 = rig.global_basis.transposed()*(_prev_speed-current)
 	_prev_speed = current
-	_brake(current,dt)
+	if not game.training:
+		_brake(current,dt)
 	var scale := 1.25 if game.held_item_node and not rig.arms_tucked else .88
 	_spin += Vector2(impulse.x,-impulse.z)*scale
 	_spin -= (_tilt*39.+_spin*6.2)*dt
@@ -475,7 +502,7 @@ func _step_spring(dt: float) -> void:
 
 
 func tick(dt: float) -> void:
-	if game.training or game.run_stage == 4 or not game.departed:
+	if (game.training and not practice_drill and card < 0 and banner_left <= 0.) or game.run_stage == 4 or not game.departed:
 		return
 	var host := NetworkManager.is_host_or_solo()
 	# Work pads cancel a deal. Start on the approach, not the last metre.
@@ -502,7 +529,7 @@ func tick(dt: float) -> void:
 		if card >= 0 and age >= duration:
 			_settle("dodge" if card%3==CROSSING else "miss")
 		# Count actual travel, not time spent reading an order or a signal.
-		if card < 0 and not game.cover.active and not game.input_blocked and not game.rig.choosing and game.rig.velocity.length()>.8:
+		if not game.training and card < 0 and not game.cover.active and not game.input_blocked and not game.rig.choosing and game.rig.velocity.length()>.8:
 			_next -= dt*clampf(game.rig.velocity.length()/2.8,.55,1.65)
 			if _next <= 0.:
 				begin_incident(_draw_card())
@@ -536,4 +563,5 @@ func stop() -> void:
 	cue.hide()
 	props.hide()
 	card = -1
+	practice_drill = false
 	_clear_forces()

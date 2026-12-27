@@ -211,6 +211,8 @@ def finish(scene):
         surface_pbr._tile=write_tile
     bpy.ops.object.select_all(action='DESELECT')
     bpy.ops.wm.save_as_mainfile(filepath=str(TARGET/'Disguise.blend'),compress=True)
+    from runtime_opt import decimate_subpart, batch_joint_materials
+    batch_cache={}
     for joint in [ob for ob in scene.objects if ob.type=='EMPTY']:
         parts=[ob for ob in joint.children if ob.type=='MESH']
         if not parts:
@@ -220,15 +222,23 @@ def finish(scene):
             part.select_set(True)
         bpy.context.view_layer.objects.active=parts[0]
         bpy.ops.object.convert(target='MESH')
+        for part in parts:
+            decimate_subpart(part,180)
+        bpy.ops.object.select_all(action='DESELECT')
+        for part in parts:
+            part.select_set(True)
+        bpy.context.view_layer.objects.active=parts[0]
         if len(parts)>1:
             bpy.ops.object.join()
         ob=bpy.context.object
         ob.name=joint.name+'_mesh'
         bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+        batch_joint_materials(ob,joint.name,batch_cache,textured=True)
         tri=ob.modifiers.new('Runtime triangles','TRIANGULATE')
         tri.min_vertices=5
     assert 'FINISHED' in bpy.ops.export_scene.gltf(filepath=str(DEST),export_format='GLB',
-          export_yup=True,export_animations=False,export_tangents=True,export_apply=True)
+          export_yup=True,export_animations=False,export_tangents=True,
+          export_vertex_color='ACTIVE',export_apply=True)
 
 
 def build():

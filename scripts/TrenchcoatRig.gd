@@ -11,6 +11,7 @@ signal face_glitch_fixed(glitch_kind: String)
 signal bump_vibration(world_pos: Vector3)
 signal footstep_vibration(world_pos: Vector3, loud: bool, yaw: float, side: float)
 signal face_glitch_started(glitch_kind: String)
+signal disguise_breakdown(tier: int, world_pos: Vector3)
 
 const MOVE_SPEED: float = 4.35
 const SIDESTEP_SPEED := 1.6
@@ -90,6 +91,26 @@ var _net_legs_timeout: float = 0.0
 var _net_arms_timeout: float = 0.0
 var _solo_stance: int = 0
 
+# Guest snapshot smoothing & high-refresh sub-tick visual interpolation
+const NET_SNAP_DIST_SQ := 1.44
+const NET_SNAP_YAW := 1.25
+const NET_EXTRAPOLATE_MAX := 0.065
+const NET_POS_RATE := 22.0
+const NET_YAW_RATE := 24.0
+var _net_has_snapshot := false
+var _net_target_pos := Vector3.ZERO
+var _net_target_yaw := 0.0
+var _net_target_vel := Vector3.ZERO
+var _net_target_yaw_vel := 0.0
+var _net_rx_age := 0.0
+var _net_last_rx_usec := 0
+var _smooth_pos := Vector3.ZERO
+var _smooth_yaw := 0.0
+var _prev_phys_pos := Vector3.ZERO
+var _prev_phys_yaw := 0.0
+var _last_sim_pos := Vector3.ZERO
+var _last_sim_yaw := 0.0
+
 const MeshKit = preload("res://scripts/MeshKit.gd")
 
 const HAND_REST := Vector3(0.338, -0.259, -0.585)
@@ -134,6 +155,10 @@ var _mustache: Node3D
 var _eyes: Array = []
 var _pupils: Array = []
 var _mouth: Node3D
+var _antennae: Array[Node3D] = []
+var _coat_buttons: Array[MeshInstance3D] = []
+var breakdown_tier := 0
+var _sweat_cd := 0.0
 
 # Visual nodes
 var _body_pivot: Node3D
@@ -240,6 +265,11 @@ func _build_visuals() -> void:
 		part.layers = EXTERIOR_LAYER
 	for joint in ["Captain","CaptainEyes","Fedora","BootL","BootR","Wave","Carry","Coat"]:
 		_outside[joint] = _disguise.find_child(joint,true,false)
+	if _outside.Coat:
+		var brass := VisualAssets.cartoon_paint(Color("ffcd39"))
+		for bi in 2:
+			var btn := _part(MeshKit.cyl(0.055, 0.035, 12), Vector3(0.11, 0.72 - bi * 0.24, 0.42), brass, _outside.Coat, EXTERIOR_LAYER, Vector3(90.0, 0.0, 0.0))
+			_coat_buttons.append(btn)
 
 	_arms_view_pivot = Node3D.new()
 	_arms_view_pivot.position = Vector3(0.0, 1.32, -0.25)
@@ -519,6 +549,19 @@ func _build_disguise() -> void:
 	var mm: StandardMaterial3D = VisualAssets.icon_mat("res://assets/icons/face_mouth.svg", true)
 	_part(mq, Vector3(0.0, 0.0, 0.0), mm, _mouth, 8)
 
+	# nervous alien antennae peeking from under the fedora brim at high suspicion (50%+)
+	var ant_stalk := VisualAssets.cartoon_paint(Color("5fe1b0"))
+	var ant_bulb := VisualAssets.cartoon_paint(Color("ffcd39"))
+	for sx4 in [-1.0, 1.0]:
+		var ant := Node3D.new()
+		ant.position = Vector3(sx4 * 0.25, 0.54, -0.56)
+		ant.scale = Vector3(1.0, 0.01, 1.0)
+		ant.visible = false
+		cam_head.add_child(ant)
+		_part(MeshKit.cyl(0.016, 0.20, 8), Vector3(0.0, -0.10, 0.0), ant_stalk, ant, 8)
+		_part(MeshKit.sphere(0.042, 10), Vector3(0.0, -0.21, 0.0), ant_bulb, ant, 8)
+		_antennae.append(ant)
+
 
 func set_role_camera(role_idx: int) -> void:
 	if role_idx != active_role_view:
@@ -705,6 +748,24 @@ func set_held_item_visual(spec: Dictionary) -> void:
 func set_nervous_and_staff_watch(suspicion_pct: float, watched_now: bool) -> void:
 	_nervous_level = clampf(suspicion_pct / 100.0, 0.0, 1.0)
 	_staff_watching = watched_now
+	var next_tier := breakdown_tier
+	if suspicion_pct >= 80.0:
+		next_tier = 2
+	elif suspicion_pct >= 50.0:
+		next_tier = maxi(breakdown_tier, 1)
+	elif suspicion_pct < 40.0:
+		next_tier = 0
+	if next_tier == breakdown_tier:
+		return
+	var climbing := next_tier > breakdown_tier
+	breakdown_tier = next_tier
+	for i in _coat_buttons.size():
+		_coat_buttons[i].visible = i >= breakdown_tier
+	if climbing:
+		if active:
+			react_comic("bump" if breakdown_tier == 1 else "tumble")
+			trigger_shake(0.025 if breakdown_tier == 1 else 0.045)
+		disguise_breakdown.emit(breakdown_tier, global_position + Vector3.UP * 1.45 - global_basis.z * 0.45)
 
 
 func get_face_weirdness() -> float:
@@ -723,7 +784,11 @@ func is_suspicious_hands() -> bool:
 
 
 func get_grab_world_position() -> Vector3:
-	return _grab_point.global_position
+	return to_global(Vector3(0.0, 1.32 + height_offset, -1.50))
+
+
+func visual_position() -> Vector3:
+	return _body_pivot.global_position if _body_pivot != null else global_position
 
 
 func reset_rig(spawn_pos: Vector3) -> void:
@@ -754,6 +819,13 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_glitch_trigger_cd = 4.0
 	_staff_watching = false
 	_nervous_level = 0.0
+	breakdown_tier = 0
+	_sweat_cd = 0.0
+	for btn in _coat_buttons:
+		btn.visible = true
+	for ant in _antennae:
+		ant.visible = false
+		ant.scale = Vector3(1.0, 0.01, 1.0)
 	_stance_target = 0.0
 	load_sway = 0.0
 	_held_item_holder.rotation.z = 0.0
@@ -778,6 +850,22 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_net_legs_timeout = 0.0
 	_net_arms_timeout = 0.0
 	_solo_stance = 0
+	_net_has_snapshot = false
+	_net_target_pos = spawn_pos
+	_net_target_yaw = 0.0
+	_net_target_vel = Vector3.ZERO
+	_net_target_yaw_vel = 0.0
+	_net_rx_age = 0.0
+	_net_last_rx_usec = 0
+	_smooth_pos = spawn_pos
+	_smooth_yaw = 0.0
+	_prev_phys_pos = spawn_pos
+	_prev_phys_yaw = 0.0
+	_last_sim_pos = spawn_pos
+	_last_sim_yaw = 0.0
+	if _body_pivot != null:
+		_body_pivot.position = Vector3.ZERO
+		_body_pivot.rotation = Vector3.ZERO
 	_head_pivot.rotation.y = 0.0
 	_hand_pos = [HAND_REST * Vector3(-1.0, 1.0, 1.0), HAND_REST]
 	_hand_vel = [Vector3.ZERO, Vector3.ZERO]
@@ -808,6 +896,66 @@ func react_comic(kind: String) -> void:
 		_take = 1.25
 
 
+func _process(_delta: float) -> void:
+	if _body_pivot == null:
+		return
+	if not active or _review_cam != null:
+		_body_pivot.position = Vector3.ZERO
+		_body_pivot.rotation = Vector3.ZERO
+		return
+	var f := 1.0 if DisplayServer.get_name() == "headless" else clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+	_apply_render_interpolation(f)
+
+
+func _apply_render_interpolation(fraction: float) -> void:
+	if _body_pivot == null:
+		return
+	var externally_moved := global_position.distance_squared_to(_last_sim_pos) > 0.000001 \
+		or absf(wrapf(rotation.y - _last_sim_yaw, -PI, PI)) > 0.0005
+	if externally_moved:
+		_smooth_pos = global_position
+		_smooth_yaw = rotation.y
+		_prev_phys_pos = global_position
+		_prev_phys_yaw = rotation.y
+		_last_sim_pos = global_position
+		_last_sim_yaw = rotation.y
+		_body_pivot.position = Vector3.ZERO
+		_body_pivot.rotation = Vector3.ZERO
+		return
+	var end_pos := global_position if NetworkManager.is_host_or_solo() else _smooth_pos
+	var end_yaw := rotation.y if NetworkManager.is_host_or_solo() else _smooth_yaw
+	if _prev_phys_pos.distance_squared_to(end_pos) > NET_SNAP_DIST_SQ:
+		_body_pivot.global_position = end_pos
+		_body_pivot.global_rotation = Vector3(0.0, end_yaw, 0.0)
+		return
+	var f := clampf(fraction, 0.0, 1.0)
+	var render_pos := _prev_phys_pos.lerp(end_pos, f)
+	var render_yaw := lerp_angle(_prev_phys_yaw, end_yaw, f)
+	_body_pivot.global_position = render_pos
+	_body_pivot.global_rotation = Vector3(0.0, render_yaw, 0.0)
+	if NetworkManager.can_control_role(NetworkManager.Role.HEAD):
+		_head_pivot.rotation.y = lerpf(_head_pivot.rotation.y, head_yaw_offset, minf(1.0, 0.35 + 0.65 * f))
+
+
+func _step_guest_snapshot(delta: float) -> void:
+	if not _net_has_snapshot:
+		_smooth_pos = global_position
+		_smooth_yaw = rotation.y
+		return
+	_net_rx_age += delta
+	var lead_t := minf(_net_rx_age, NET_EXTRAPOLATE_MAX)
+	var decay := 1.0 - 0.5 * (lead_t / NET_EXTRAPOLATE_MAX)
+	var predicted_pos := _net_target_pos + _net_target_vel * (lead_t * decay)
+	var predicted_yaw := _net_target_yaw + _net_target_yaw_vel * (lead_t * decay)
+	var a_pos := 1.0 - exp(-delta * NET_POS_RATE)
+	var a_yaw := 1.0 - exp(-delta * NET_YAW_RATE)
+	_smooth_pos = _smooth_pos.lerp(predicted_pos, a_pos)
+	_smooth_yaw = lerp_angle(_smooth_yaw, predicted_yaw, a_yaw)
+	if _review_cam == null:
+		_body_pivot.global_position = _smooth_pos
+		_body_pivot.global_rotation = Vector3(0.0, _smooth_yaw, 0.0)
+
+
 func _physics_process(delta: float) -> void:
 	# Releases can be consumed by an overlay midway through a gesture.
 	if _touch.dragging or _touch.pressing:
@@ -824,7 +972,22 @@ func _physics_process(delta: float) -> void:
 		if _take > 0. and _review_cam == null:
 			_take = maxf(0.,_take-delta)
 			_present_pose(delta)
+		_smooth_pos = global_position
+		_smooth_yaw = rotation.y
+		_prev_phys_pos = global_position
+		_prev_phys_yaw = rotation.y
+		_last_sim_pos = global_position
+		_last_sim_yaw = rotation.y
+		if _body_pivot != null:
+			_body_pivot.position = Vector3.ZERO
+			_body_pivot.rotation = Vector3.ZERO
 		return
+	var host_mode := NetworkManager.is_host_or_solo()
+	if host_mode and _body_pivot != null:
+		_body_pivot.position = Vector3.ZERO
+		_body_pivot.rotation = Vector3.ZERO
+	_prev_phys_pos = global_position if host_mode else _smooth_pos
+	_prev_phys_yaw = rotation.y if host_mode else _smooth_yaw
 	_bump_cd = maxf(0.0, _bump_cd - delta)
 
 	var local_move := Vector2.ZERO
@@ -914,19 +1077,26 @@ func _physics_process(delta: float) -> void:
 			_rpc_send_arms_input.rpc_id(1, round_id, local_tucked)
 		elif owns_head:
 			_rpc_send_head_yaw.rpc_id(1, round_id, head_yaw_offset)
+		_step_guest_snapshot(delta)
 		_client_side_cues()
 
+	if NetworkManager.is_host_or_solo():
+		_smooth_pos = global_position
+		_smooth_yaw = rotation.y
+	_last_sim_pos = global_position
+	_last_sim_yaw = rotation.y
 	_present_pose(delta)
 
 
 func _client_side_cues() -> void:
-	var moved: float = (global_position - _client_prev_pos).length()
-	# Measure signed forward and lateral strides from the host's position snapshots.
-	var motion := global_position - _client_prev_pos if moved < 1.0 else Vector3.ZERO
+	var cue_pos := _smooth_pos if _net_has_snapshot else global_position
+	var moved: float = (cue_pos - _client_prev_pos).length()
+	# Measure signed forward and lateral strides from the smoothed visual trajectory.
+	var motion := cue_pos - _client_prev_pos if moved < 1.0 else Vector3.ZERO
 	var stride := Vector2(global_basis.x.dot(motion),-global_basis.z.dot(motion))
 	var tick := get_physics_process_delta_time()
 	_client_stride = _client_stride.lerp(stride/tick,1.-exp(-tick*8.))
-	_client_prev_pos = global_position
+	_client_prev_pos = cue_pos
 	if moved > 0.003 and moved < 1.0:
 		velocity = velocity.lerp((-global_transform.basis.z) * minf(MOVE_SPEED, moved * 60.0), 0.3)
 		_step_accum += moved
@@ -1145,13 +1315,34 @@ func _animate_rig(delta: float) -> void:
 	cam_head.rotation.x -= tip.y*.028
 	cam_head.fov = 76.0 + _fov_kick + (-_lens_tension * 3.5 + walk_amp * 1.2) * motion
 
-	_brim.position = BRIM_REST + Vector3(-tip.x*.035, -_lens_tension * 0.035 + bob * 0.5 - _comic.squash*.066 + _comic.hop*.034 - bow*.054, 0.0)
-	_brim.rotation.z = -_yaw_lag * 0.02 + tip.x*.092
+	var panic: float = clampf((_nervous_level - 0.45) / 0.55, 0.0, 1.0)
+	var panic_jitter: float = sin(_time * 36.0) * 0.011 * panic * motion
+	_brim.position = BRIM_REST + Vector3(-tip.x*.035, -_lens_tension * 0.035 + bob * 0.5 - _comic.squash*.066 + _comic.hop*.034 - bow*.054 + absf(panic_jitter) * 1.4, 0.0)
+	_brim.rotation.z = -_yaw_lag * 0.02 + tip.x*.092 + panic_jitter * 2.4
 	for ci in range(_collar.size()):
 		var flap: Node3D = _collar[ci]
 		var sx: float = -1.0 if ci == 0 else 1.0
-		flap.position = Vector3(sx * 0.66 + _yaw_lag * 0.012, -0.50 - bob * 1.4 + _lens_tension * 0.03, -0.60)
+		flap.position = Vector3(sx * 0.66 + _yaw_lag * 0.012 + sx * panic_jitter, -0.50 - bob * 1.4 + _lens_tension * 0.03, -0.60)
 		flap.position.y += _comic.squash*.084 + sx*hips.x*.055
+	for ai in range(_antennae.size()):
+		var ant: Node3D = _antennae[ai]
+		var asx: float = -1.0 if ai == 0 else 1.0
+		if panic <= 0.01:
+			ant.visible = false
+			ant.scale = Vector3(1.0, 0.01, 1.0)
+		else:
+			ant.visible = true
+			var wob := sin(_time * (13.0 + panic * 14.0) + float(ai) * 2.1) * (0.28 * panic) * motion
+			ant.position = Vector3(asx * (0.24 + panic * 0.04), 0.54 - panic * 0.14, -0.56)
+			ant.scale = Vector3(1.0, 0.35 + panic * 0.65, 1.0)
+			ant.rotation = Vector3(wob * 0.45, 0.0, asx * (0.18 + panic * 0.24) + wob)
+	if breakdown_tier >= 2 and active and not reduce_motion:
+		_sweat_cd -= delta
+		if _sweat_cd <= 0.0:
+			_sweat_cd = 1.15
+			VfxManager.spawn_sweat_drops(self, global_position + Vector3.UP * 2.08 - global_basis.z * 0.35, 5)
+	else:
+		_sweat_cd = 0.0
 
 	# moustache droops + swings into view
 	_mst_spring = _spring1(_mst_spring, mustache_glitch, delta, 0)
@@ -1418,8 +1609,17 @@ func _rpc_sync_state(
 	id: int, pos: Vector3, yaw: float, m_g: float, e_g: float, mo_g: float,
 	h_off: float, stance_target: float, reach: float, tucked: bool, h_yaw: float
 ) -> void:
-	if not active or id != round_id:
+	_apply_sync_state(id, pos, yaw, m_g, e_g, mo_g, h_off, stance_target, reach, tucked, h_yaw, -1)
+
+
+func _apply_sync_state(
+	id: int, pos: Vector3, yaw: float, m_g: float, e_g: float, mo_g: float,
+	h_off: float, stance_target: float, reach: float, tucked: bool, h_yaw: float,
+	rx_usec: int = -1
+) -> void:
+	if not active or id != round_id or not pos.is_finite() or not is_finite(yaw):
 		return
+	# Keep authoritative gameplay coordinates & shelf stance immediate on every peer.
 	global_position = pos
 	rotation.y = yaw
 	mustache_glitch = m_g
@@ -1432,3 +1632,42 @@ func _rpc_sync_state(
 	arms_tucked = tucked
 	if not NetworkManager.can_control_role(NetworkManager.Role.HEAD):
 		head_yaw_offset = h_yaw
+	_last_sim_pos = pos
+	_last_sim_yaw = yaw
+	var now_usec := Time.get_ticks_usec() if rx_usec < 0 else rx_usec
+	var teleport := (not _net_has_snapshot) \
+		or _smooth_pos.distance_squared_to(pos) > NET_SNAP_DIST_SQ \
+		or _net_target_pos.distance_squared_to(pos) > NET_SNAP_DIST_SQ
+	if teleport:
+		_net_has_snapshot = true
+		_net_target_pos = pos
+		_net_target_yaw = yaw
+		_net_target_vel = Vector3.ZERO
+		_net_target_yaw_vel = 0.0
+		_net_rx_age = 0.0
+		_net_last_rx_usec = now_usec
+		_smooth_pos = pos
+		_smooth_yaw = yaw
+		_prev_phys_pos = pos
+		_prev_phys_yaw = yaw
+		_client_prev_pos = pos
+		if _body_pivot != null:
+			_body_pivot.position = Vector3.ZERO
+			_body_pivot.rotation = Vector3.ZERO
+		return
+	var elapsed_usec := maxi(16667, now_usec - _net_last_rx_usec)
+	var dt_pkt := clampf(elapsed_usec / 1000000.0, 1.0 / 60.0, 0.25)
+	var raw_vel := ((pos - _net_target_pos) / dt_pkt).limit_length(MOVE_SPEED * SPRINT_MULT * 1.25)
+	var raw_w := clampf(wrapf(yaw - _net_target_yaw, -PI, PI) / dt_pkt, -TURN_SPEED * 1.5, TURN_SPEED * 1.5)
+	_net_target_vel = _net_target_vel.lerp(raw_vel, 0.65)
+	_net_target_yaw_vel = lerpf(_net_target_yaw_vel, raw_w, 0.65)
+	_net_target_pos = pos
+	_net_target_yaw = yaw
+	_net_rx_age = 0.0
+	_net_last_rx_usec = now_usec
+	if absf(wrapf(yaw - _smooth_yaw, -PI, PI)) > NET_SNAP_YAW:
+		_smooth_yaw = yaw
+		_prev_phys_yaw = yaw
+	if _review_cam == null and _body_pivot != null:
+		_body_pivot.global_position = _smooth_pos
+		_body_pivot.global_rotation = Vector3(0.0, _smooth_yaw, 0.0)

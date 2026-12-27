@@ -32,6 +32,9 @@ var _zoom := 1.
 var _dragging := false
 var _turned := 0.
 var _start := Vector3.ZERO
+var seen_side := false
+var seen_back := false
+signal face_discovered(side_seen: bool, back_seen: bool)
 
 
 static func draw_list(holder: Control, listed: Array) -> void:
@@ -155,6 +158,8 @@ func lift(item: Node3D) -> void:
 		var point := eye.unproject_position(center)/size - Vector2(.5,.5)
 		_start = Vector3(point.x*size.x/size.y,-point.y,0.).limit_length(.45)
 	_lift = 1. if GameProfile.setting("reduce_motion",false) else 0.
+	seen_side = false
+	seen_back = false
 	_front()
 	_pose()
 	show()
@@ -230,6 +235,14 @@ func _gui_input(event: InputEvent) -> void:
 			SoundFX.foley.play("rustle")
 		_yaw = wrapf(_yaw + event.relative.x*TURN,-PI,PI)
 		_pitch = clampf(_pitch + event.relative.y*TURN,-TILT,TILT)
+		var prev_side := seen_side
+		var prev_back := seen_back
+		if absf(_yaw) >= .72:
+			seen_side = true
+		if absf(_yaw) >= 2.05:
+			seen_back = true
+		if seen_side != prev_side or seen_back != prev_back:
+			face_discovered.emit(seen_side,seen_back)
 	else:
 		return
 	_pose()

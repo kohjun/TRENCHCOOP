@@ -4,13 +4,14 @@ render_mode unshaded, cull_disabled;
 // View-space softboxes for the portrait and backstage viewports. The glTF
 // roughness, metal and tangent maps respond as the characters turn.
 uniform vec4 pigment : source_color = vec4(1.);
+uniform bool use_vertex = false;
 uniform sampler2D color_map : source_color, hint_default_white, filter_linear_mipmap;
 uniform sampler2D material_map : hint_default_white, filter_linear_mipmap, repeat_enable;
 uniform sampler2D bump : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float relief = 1.0;
 uniform vec2 finish = vec2(1.);
 void fragment() {
-	vec3 base = pigment.rgb * texture(color_map,UV).rgb;
+	vec3 base = pigment.rgb * texture(color_map,UV).rgb * (use_vertex ? COLOR.rgb : vec3(1.));
 	vec2 mr = clamp(texture(material_map,UV).gb * finish, vec2(.09,0.), vec2(1.));
 	vec2 xy = (texture(bump,UV).rg*2. - 1.) * relief;
 	vec3 n = normalize(NORMAL + TANGENT*xy.x + BINORMAL*xy.y);

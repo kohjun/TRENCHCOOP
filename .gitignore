@@ -24,6 +24,18 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# Dev screenshots
+# Dev screenshots and local captures
 .shots/
 .tmp/
+media/
+
+# Unadopted character concept studies (production cast lives in mochi/)
+art_source/cast_variants/README.md
+art_source/cast_variants/original/
+art_source/cast_variants/forest/
+art_source/cast_variants/haunted/
+art_source/cast_variants/midnight/
+art_source/cast_variants/patchwork/
+art_source/cast_variants/peach/
+art_source/cast_variants/stakeout/
+art_source/cast_variants/superette/

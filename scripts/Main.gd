@@ -240,6 +240,7 @@ func _setup_world() -> void:
 	rig.bump_vibration.connect(_on_rig_bump_vibration)
 	rig.footstep_vibration.connect(_on_rig_footstep_vibration)
 	rig.face_glitch_started.connect(_on_face_glitch_started)
+	rig.disguise_breakdown.connect(_on_disguise_breakdown)
 	mart.item_scanned.connect(_on_item_scanned)
 	_connect_npcs()
 
@@ -266,6 +267,12 @@ func _on_npc_became_alert(npc: Node3D) -> void:
 
 func _on_face_glitch_started(_glitch_kind: String) -> void:
 	if playing and not match_ended:
+		SoundFX.play_slip()
+
+
+func _on_disguise_breakdown(tier: int, world_pos: Vector3) -> void:
+	if playing and not match_ended and not training:
+		VfxManager.spawn_button_pop(self, world_pos, tier)
 		SoundFX.play_slip()
 
 
@@ -300,6 +307,7 @@ func _setup_ui() -> void:
 	hud.lobby_requested.connect(_return_to_lobby)
 	hud.face_fix_clicked.connect(_on_hud_face_fix_clicked)
 	hud.team_input.connect(_team_input)
+	hud.inspection.face_discovered.connect(_on_pack_face_discovered)
 
 	lobby = LobbyUIScript.new()
 	lobby.name = "Lobby"
@@ -596,9 +604,16 @@ func _stop_round(keep_checkpoint := false) -> void:
 	SoundFX.set_suspicion_tension(0.0)
 
 
+func _on_pack_face_discovered(_side_seen: bool, back_seen: bool) -> void:
+	if training and back_seen:
+		journey.coach.report(journey.coach.HEAD_BACK)
+
+
 func _on_hud_face_fix_clicked(glitch_kind: String) -> void:
 	if playing and not match_ended and not input_blocked:
 		rig.trigger_head_fix_face(glitch_kind)
+		if training:
+			journey.coach.report(journey.coach.HEAD_READY)
 
 
 func _on_rig_bump_vibration(world_pos: Vector3) -> void:
@@ -629,7 +644,8 @@ func _input(event: InputEvent) -> void:
 	# Route a dialogue press before Space can activate a focused result button.
 	# Keep that press out of held-key stance polling, even on the last line.
 	if event.pressed and not event.echo:
-		rig.dialogue_space_held = playing and not walking and not input_blocked and hud.story._active and hud.story.is_visible_in_tree()
+		var in_entrance := not match_ended and not departed and rig.global_position.distance_to(_spawn()) > .5
+		rig.dialogue_space_held = playing and not walking and not input_blocked and not in_entrance and hud.story._box.is_visible_in_tree()
 		if rig.dialogue_space_held:
 			hud.story.advance()
 	if rig.dialogue_space_held:
@@ -673,6 +689,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					var item := _select_item(rig.get_grab_world_position())
 					if item:
 						hud.inspection.lift(item)
+						journey.coach.report(journey.coach.HEAD_READY)
 			KEY_1, KEY_2, KEY_3:
 				var desired: int = event.keycode - KEY_1
 				if desired != role and NetworkManager.can_view_role(desired):
@@ -699,16 +716,20 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_Q:
 				if role == NetworkManager.Role.HEAD:
 					rig.trigger_head_fix_face("mustache")
+					journey.coach.report(journey.coach.HEAD_READY)
 			KEY_E:
 				if role == NetworkManager.Role.HEAD:
 					rig.trigger_head_fix_face("eyes")
+					journey.coach.report(journey.coach.HEAD_READY)
 			KEY_F:
 				if role == NetworkManager.Role.HEAD:
 					rig.trigger_head_fix_face("mouth")
+					journey.coach.report(journey.coach.HEAD_READY)
 				elif role == NetworkManager.Role.ARMS and item_on_belt:
 					rig.trigger_arms_grab_or_pay()
 				elif role == NetworkManager.Role.LEGS:
 					_team_input(-3)
+					journey.coach.report(journey.coach.LEGS_STOMP)
 			KEY_G:
 				if role == NetworkManager.Role.ARMS:
 					rig.trigger_arms_place()
@@ -815,6 +836,8 @@ func _process(delta: float) -> void:
 			return
 	_alert_sfx_cd = maxf(0.0, _alert_sfx_cd - delta)
 	stomp_cooldown = maxf(0.,stomp_cooldown-delta)
+	if training:
+		journey.coach.tick(delta)
 
 	var nearest_item := _select_item(rig.get_grab_world_position())
 	team.tick(delta,nearest_item)
@@ -1234,8 +1257,9 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 	if action == ItemAction.SPILL:
 		drops += 1
 		rig.impact(1.,signf(_sway))
-		rig.react_comic("splat")
+		rig.react_comic("tumble")
 		rig.flash_lens(Color("#ff795a"),.2)
+		VfxManager.spawn_slapstick_spill(self, rig.global_position + Vector3.UP * 1.35)
 		SoundFX.play_spill()
 		if not training:
 			hud.story.cue("drop")
@@ -1321,8 +1345,11 @@ func _announce_review(round_id: int, version: int, mismatch: int, meter: float) 
 		stomp_cooldown = 0.
 		_echoes.clear()
 		relay.reset_checkout()
+		rig.react_comic("reject")
+		rig.impact(.65, 1.)
 		rig.trigger_shake(.08)
 		rig.flash_lens(Color(1.,.3,.25),.4)
+		VfxManager.spawn_sweat_drops(self, rig.global_position + Vector3.UP * 2.05, 9)
 		if not training:
 			hud.story.cue("wrong")
 		if suspicion >= 100.:

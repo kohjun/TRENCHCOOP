@@ -49,6 +49,9 @@ var _progress: PanelContainer
 var _clock: Label
 var _stage: Label
 var _step: TextureRect
+var _rehearsal: PanelContainer
+var _rehearsal_row: HBoxContainer
+var _rehearsal_mode := ""
 var _guide: PanelContainer
 var _guide_row: HBoxContainer
 var _guide_mode := ""
@@ -149,6 +152,14 @@ func _ready() -> void:
 	_stage = UI.label(bar,"",19,UI.MINT,true)
 	_clock = UI.label(bar,"",22,UI.YELLOW,true)
 	_clock.custom_minimum_size.x = 64
+
+	_rehearsal = _card(_layer,PLUM,6)
+	_rehearsal.add_theme_stylebox_override("panel",UI.box(Color("26183be8"),16,2,10,4))
+	_rehearsal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pin(_rehearsal,.5,0,0,56)
+	_rehearsal_row = UI.row(_rehearsal,8)
+	_rehearsal_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_rehearsal.hide()
 
 	_crosshair = Panel.new()
 	_layer.add_child(_crosshair)
@@ -419,7 +430,7 @@ func start_review() -> void:
 	_ping_left = 0.
 	_watch = 0
 	story.clear()
-	for widget in [_toast,_handling,_bot,_callout,_headset,_guide,_progress,_crosshair,_dial,_right,_feedback,_eye]:
+	for widget in [_toast,_handling,_bot,_callout,_headset,_guide,_progress,_rehearsal,_crosshair,_dial,_right,_feedback,_eye]:
 		widget.hide()
 	review.begin()
 
@@ -483,8 +494,11 @@ func update_role_hud(state: Dictionary) -> void:
 		if _controls_language != GameProfile.language:
 			_handling_hints()
 		_coach.solo_practice = NetworkManager.is_solo and not NetworkManager.bot_test
+		_coach.in_training = state.training
+		_coach.shake_heard_ping = get_parent().journey.coach.shake_ping_left > 0.
 		_go_checkout.visible = state.inspecting_item
 	_update_progress(state)
+	_update_rehearsal(state)
 	_update_task(state)
 	_update_guide(state)
 	if role == 0:
@@ -566,11 +580,46 @@ func _bottom_margin() -> float:
 	return 22. if height <= 0. else height+32.
 
 
+func _update_rehearsal(s: Dictionary) -> void:
+	var game = get_parent()
+	var show_bar: bool = s.training and not inspection.visible and not game.reviewing and not game.input_blocked
+	_rehearsal.visible = show_bar
+	if not show_bar:
+		return
+	var coach = game.journey.coach
+	var beat: int = coach.active_beat()
+	var mode := str([GameProfile.language,coach.flags,beat,s.role])
+	if _rehearsal_mode == mode:
+		return
+	_rehearsal_mode = mode
+	UI.clear(_rehearsal_row)
+	var en := GameProfile.language == "en"
+	var titles := ["1. Warmup","2. Clues","3. Carry & B","4. Checkout"] if en else ["1. 역할 점검","2. 오감 대조","3. 운반·돌발","4. 계산대"]
+	for i in 4:
+		var done: bool = coach.beat_done(i)
+		var current := i == beat
+		var fill := UI.MINT if done else (UI.YELLOW if current else Color("#4a3860"))
+		var ink := UI.INK if (done or current) else Color("#dcd0ec")
+		var chip := PanelContainer.new()
+		chip.add_theme_stylebox_override("panel",UI.box(fill,11,0,9,2))
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_rehearsal_row.add_child(chip)
+		var title: String = titles[i]
+		var text := ("✓ " + title) if done else title
+		var lbl := UI.label(chip,text,17,ink,true)
+		lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_pass_input(_rehearsal_row)
+	var w := _rehearsal.get_combined_minimum_size().x
+	_rehearsal.offset_left = -w * .5
+	_rehearsal.offset_right = w * .5
+	_rehearsal.reset_size()
+
+
 func _update_guide(s: Dictionary) -> void:
 	var cue: String = get_parent().journey.guide(s,_coach.heard)
 	var inspect := inspection.visible
 	var start: bool = not s.departed and not s.training
-	var mode := str([GameProfile.language,s.role,inspect,start,cue])
+	var mode := str([GameProfile.language,s.role,inspect,inspection.seen_side,inspection.seen_back,s.training,start,cue])
 	_guide.visible = (inspect or not cue.is_empty()) and not _handling.visible and _speech_left <= 0. and not get_parent().input_blocked
 	if _guide_mode != mode:
 		_guide_mode = mode
@@ -580,7 +629,19 @@ func _update_guide(s: Dictionary) -> void:
 			var verbs := ["Drag to rotate","Scroll to zoom","Right-click to reset"] if en else ["왼쪽 드래그로 돌리기","휠로 확대·축소","우클릭으로 정면"]
 			for i in 3:
 				UI.image(_guide_row,"mouse_"+["rotate","zoom","reset"][i],57,36)
-				UI.label(_guide_row,verbs[i],23,UI.PAPER)
+				UI.label(_guide_row,verbs[i],21,UI.PAPER)
+			var faces := [
+				[true, "Front" if en else "앞면"],
+				[inspection.seen_side, "Side · Extra" if en else "옆면·재료"],
+				[inspection.seen_back, "Back · LOT" if en else "뒷면·LOT"],
+			]
+			for f in faces:
+				var chip := PanelContainer.new()
+				chip.add_theme_stylebox_override("panel",UI.box(UI.MINT if f[0] else UI.YELLOW,10,0,8,2))
+				chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				_guide_row.add_child(chip)
+				var fl := UI.label(chip,("✓ " if f[0] else "") + str(f[1]),17,UI.INK,true)
+				fl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 			_guide.accessibility_name = "   ".join(verbs)
 		elif not cue.is_empty():
 			UI.image(_guide_row,UI.PORTRAITS[s.role],41)
@@ -852,6 +913,8 @@ func hide_end_screen() -> void:
 	_callout.hide()
 	_task_key = ""
 	_task.hide()
+	_rehearsal_mode = ""
+	_rehearsal.hide()
 	_result.hide()
 	_current = -1
 	_watch = 0
@@ -899,7 +962,7 @@ func _update_task(s: Dictionary) -> void:
 	if at_shelf:
 		_place_shelf_hint(s)
 	else:
-		_pin(_task,.5,0,0,86 if _progress.visible else 23)
+		_pin(_task,.5,0,0,104 if _rehearsal.visible else (86 if _progress.visible else 23))
 	if not GameProfile.setting("reduce_motion",false):
 		UI.pop(_task)
 

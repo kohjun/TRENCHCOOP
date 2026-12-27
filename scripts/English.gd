@@ -684,6 +684,8 @@ const MESSAGES := {
 	"배경음악": "Music",
 	"사용 안 함": "Off",
 	"마이크 입력": "Mic input",
+	"코트 음성 필터": "Coat voice filter",
+	"작전 중 몸통·다리 목소리에 코트 천 너머 먹먹한 효과를 넣어요.": "Muffles Arms and Legs through the coat fabric during a mission.",
 	"마이크 입력은 V를 누르는 동안에만 팀에 전송돼요.": "Your team hears you only while you hold V.",
 	"V를 누르는 동안만 팀에 전송해요.": "Only your crew hears you while you hold V.",
 	"%s   ·   %s 대기 중": "%s   ·   Waiting for %s",

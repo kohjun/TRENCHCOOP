@@ -25,6 +25,12 @@ func start(event: String) -> void:
 		"slip": _hip_rate += Vector2(-11.,-5.)
 		"float": _hip_rate.y -= 6.
 		"bump": _top_rate.y += 10.
+		"tumble":
+			_top_rate += Vector2(11.,-13.)
+			_hip_rate += Vector2(-12.,9.)
+		"reject":
+			_top_rate += Vector2(-8.,12.)
+			_hip_rate += Vector2(6.,-6.)
 		"caught": _top_rate.x += 7.
 		"win": _hip_rate.x += 6.
 		"loss": _top_rate.y += 8.
@@ -82,6 +88,18 @@ func advance(delta: float, lean: Vector2, stride: Vector2, turn: float) -> void:
 			reach = pulse
 			blink = pulse*pulse
 			hop = maxf(0.,sin(age*13.))*fade*.45
+		"tumble":
+			squash = pulse * 1.15
+			reach = sin(age*17.) * fade
+			scissor = sin(age*24.) * fade
+			blink = pulse
+			hop = maxf(0.,sin(age*16.)) * fade * .68
+		"reject":
+			var jolt := sin(clampf(age/.42,0.,1.)*TAU) * fade
+			squash = .72 * pulse
+			reach = -.75 * pulse
+			blink = maxf(0.,sin(age*22.)) * fade
+			hop = maxf(0.,jolt) * .58
 		"slip":
 			scissor = sin(age*19.)*fade
 			reach = -.8*absf(scissor)

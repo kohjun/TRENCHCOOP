@@ -6,19 +6,47 @@ const UI = preload("res://scripts/Sticker.gd")
 const Mark = preload("res://scripts/GestureMark.gd")
 const LESSONS := ["press","lift","rub","shake"]
 var _tried := {}
+var _grip_tried := {}
 var _recent := ""
 var _linger := 0.
 var _row: HBoxContainer
+var _pills_row: HBoxContainer
+var _pill_boxes: Array[PanelContainer] = []
+var _pill_labels: Array[Label] = []
+var _heard_pill: PanelContainer
+var _heard_label: Label
 var _line: Label
 var _mouse: Mark
 var _mode := ""
+var _pills_mode := ""
 var solo_practice := false
+var in_training := false
+var shake_heard_ping := false
 var _shaken := false
 var heard := false
 
 
 func _ready() -> void:
 	add_theme_constant_override("separation",4)
+	_pills_row = UI.row(self,8)
+	_pills_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	for i in LESSONS.size():
+		var chip := PanelContainer.new()
+		chip.add_theme_stylebox_override("panel",UI.box(Color("#4c3a62"),10,0,7,2))
+		chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_pills_row.add_child(chip)
+		var lbl := UI.label(chip,"",17,UI.PAPER,true)
+		lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		_pill_boxes.append(chip)
+		_pill_labels.append(lbl)
+	_heard_pill = PanelContainer.new()
+	_heard_pill.add_theme_stylebox_override("panel",UI.box(UI.SKY,10,0,8,2))
+	_heard_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pills_row.add_child(_heard_pill)
+	_heard_label = UI.label(_heard_pill,"",17,UI.INK,true)
+	_heard_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	_heard_pill.hide()
+	_pills_row.hide()
 	_row = UI.row(self,12)
 	_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_mouse = Mark.new()
@@ -35,11 +63,13 @@ func reset_lessons() -> void:
 
 
 func new_grip() -> void:
+	_grip_tried.clear()
 	heard = false
 	_recent = ""
 	_shaken = false
 	_linger = 0.
 	_mode = ""
+	_pills_mode = ""
 
 
 func heard_demo() -> void:
@@ -65,11 +95,36 @@ func gesture(action: String, _strength: float, pitch: float) -> void:
 		_recent = action
 		_linger = 1.65
 	_tried[action] = true
+	_grip_tried[action] = true
+
+
+func _refresh_pills() -> void:
+	var show_pills := in_training or _tried.size() < LESSONS.size()
+	var en := GameProfile.language == "en"
+	var pmode := str([show_pills,in_training,en,_tried.keys(),_grip_tried.keys(),shake_heard_ping])
+	if _pills_mode == pmode:
+		return
+	_pills_mode = pmode
+	_pills_row.visible = show_pills
+	if not show_pills:
+		return
+	var names := ["Temp","Weight","Texture","Shake"] if en else ["온도","무게","질감","흔들기"]
+	var done_map := _grip_tried if in_training else _tried
+	for i in LESSONS.size():
+		var step: String = LESSONS[i]
+		var ok := done_map.has(step)
+		_pill_boxes[i].add_theme_stylebox_override("panel",UI.box(UI.MINT if ok else Color("#4c3a62"),10,0,8,2))
+		_pill_labels[i].text = ("✓ " + names[i]) if ok else names[i]
+		_pill_labels[i].add_theme_color_override("font_color",UI.INK if ok else Color("#ded2ee"))
+	_heard_pill.visible = in_training and shake_heard_ping
+	if _heard_pill.visible:
+		_heard_label.text = "Legs heard ✓" if en else "다리 수신 ✓"
 
 
 func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
+	_refresh_pills()
 	_linger = maxf(0.,_linger-delta)
 	var motion := _recent if _linger > 0. else ""
 	var demonstrating := not motion.is_empty()

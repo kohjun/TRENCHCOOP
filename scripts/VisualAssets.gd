@@ -283,10 +283,11 @@ func cartoon_paint(color: Color, vertex_colors := false, roughness := -1.) -> Sh
 	return paint
 
 
-func _cast_finish(source: BaseMaterial3D) -> ShaderMaterial:
+func _cast_finish(source: BaseMaterial3D, vertex_colors := false) -> ShaderMaterial:
 	var paint := ShaderMaterial.new()
 	paint.shader = get_shader("res://shaders/alien_finish.gdshader")
 	paint.set_shader_parameter("pigment",source.albedo_color)
+	paint.set_shader_parameter("use_vertex",vertex_colors or source.vertex_color_use_as_albedo)
 	paint.set_shader_parameter("color_map",source.albedo_texture)
 	paint.set_shader_parameter("material_map",source.roughness_texture)
 	paint.set_shader_parameter("finish",Vector2(source.roughness,source.metallic))
@@ -297,20 +298,26 @@ func _cast_finish(source: BaseMaterial3D) -> ShaderMaterial:
 
 func cartoon_cast(root: Node3D) -> void:
 	var palette := {}
+	var vcol_palette := {}
 	for child in root.find_children("*", "MeshInstance3D", true, false):
 		var part := child as MeshInstance3D
 		if part.material_override:
 			continue
+		var array_mesh := part.mesh as ArrayMesh
 		for i in part.mesh.get_surface_count():
 			var original := part.mesh.surface_get_material(i) as BaseMaterial3D
 			if original == null:
 				continue
-			if not palette.has(original):
+			var has_vcol: bool = original.vertex_color_use_as_albedo or (
+				array_mesh != null and (array_mesh.surface_get_format(i) & Mesh.ARRAY_FORMAT_COLOR) != 0
+			)
+			var bank: Dictionary = vcol_palette if has_vcol else palette
+			if not bank.has(original):
 				if original.roughness_texture != null:
-					palette[original] = _cast_finish(original)
+					bank[original] = _cast_finish(original, has_vcol)
 				else:
-					palette[original] = cartoon_paint(original.albedo_color, false, original.roughness)
-			part.set_surface_override_material(i, palette[original])
+					bank[original] = cartoon_paint(original.albedo_color, has_vcol, original.roughness)
+			part.set_surface_override_material(i, bank[original])
 
 
 func attach_outline_postprocess(cam: Camera3D, layer: int, portrait := false) -> MeshInstance3D:

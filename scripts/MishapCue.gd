@@ -34,7 +34,9 @@ func _draw() -> void:
 		if d.banner_left <= 0.:
 			return
 		var word := "휘청!" if ko else "Whoops!"
-		if d.banner == "save":
+		if d.game != null and d.game.training:
+			word = ("돌발 리허설 완료!" if ko else "Drill cleared!") if d.banner == "save" else ("연습! 본편에선 B" if ko else "Practice! Press B")
+		elif d.banner == "save":
 			word = ("새 스티커!" if ko else "New sticker!") if d._fresh else ("합이 척척!" if ko else "Nice catch!")
 		elif d.banner == "dodge":
 			word = "아슬아슬!" if ko else "Close one!"
@@ -53,7 +55,9 @@ func _draw() -> void:
 	_icon(Vector2(36,33),"mishap_%d"%d.card,50.)
 	_text(Vector2(149,23),d.LABELS[d.card][int(ko)],21,fill)
 	var job := ["Pass it on","Dodge or block","Pull together"][d.card%3] as String
-	if ko:
+	if d.game != null and d.game.training:
+		job = "연습 돌발 · 순서대로 B" if ko else "Practice drill · B in order"
+	elif ko:
 		job = ["차례대로 버텨요","피하거나 막아요","함께 당겨요"][d.card%3]
 	_text(Vector2(149,47),job,17)
 	if lit:

@@ -6,6 +6,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$global:ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $console = (Get-Command $Godot -CommandType Application).Source
 $editor = $console -replace '_console\.exe$', '.exe'
@@ -76,9 +77,18 @@ try {
     Copy-Item -LiteralPath "$stage/assets/fonts/OFL.txt" -Destination "$release/Jua-OFL.txt"
     Copy-Item -LiteralPath "$root/PLAY_KO.txt" -Destination "$release/PLAY_KO.txt"
     Copy-Item -LiteralPath "$root/PLAY_EN.txt" -Destination "$release/PLAY_EN.txt"
-    Compress-Archive -LiteralPath $release -DestinationPath "$builds/Trenchcoop-Windows-x64.zip" -Force
+    $zip = "$builds/Trenchcoop-Windows-x64.zip"
+    if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $arc = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($f in Get-ChildItem -LiteralPath $release -File) {
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($arc, $f.FullName, "Trenchcoop/$($f.Name)", [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $arc.Dispose() }
     Copy-Item -LiteralPath $release -Destination $builds -Recurse -Force
-    Write-Host "Ready: $builds/Trenchcoop-Windows-x64.zip"
+    Write-Host "Ready: $zip"
 }
 finally {
     # Only remove the unique scratch directory created above.

@@ -6,13 +6,20 @@ param(
     [string]$Godot="Godot_v4.7.2-stable_win64_console.exe"
 )
 $ErrorActionPreference="Stop"
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+foreach($cmd in "Out-File","Set-Content","Add-Content","Get-Content","Select-String"){
+    $PSDefaultParameterValues["${cmd}:Encoding"]="utf8"
+}
 Set-Location (Split-Path -Parent $PSScriptRoot)
 Get-Content GOAL_TRACKER.md -Encoding utf8 | Select-Object -First 7
 $headless=@{typecheck="TypeCheck";profile="ProfileFlow";walk="FieldWalk";edge="FieldEdge";
-    score="ScoreCheck";foley="FoleyCheck";orders="MartOrders";feet="FootworkFlow";collision="CollisionCheck";curve="CurveFlow";patrol="PatrolFlow"}
+    score="ScoreCheck";foley="FoleyCheck";orders="MartOrders";feet="FootworkFlow";collision="CollisionCheck";curve="CurveFlow";patrol="PatrolFlow";
+    glove="GloveFlow";parcel_feel="ParcelFeel";parcel_audio="ParcelAudio";mishap="MishapFlow";deflection="DeflectionFlow";
+    cover="CoverActFlow";boots="BootPressureFlow";laundry="EncoreFlow";invites="OnlineInvites";review="ReviewBeat";
+    interp="NetInterpFlow";rehearsal="RehearsalFlow";slapstick="SlapstickVoiceFlow";bots="BotFlow";bot_field="BotFieldFlow"}
 $graphical=@{visuals="VisualAudit";effects="ImpactCheck";audio="AudioMatrix";stress="StressFlow";
-    smoke="UIFlow";restart="UIFlow";practice="PracticeFlow";options="PcFlow"}
-$multiplayer=@("run","coop","rooms","voice","prep")
+    smoke="UIFlow";restart="UIFlow";practice="PracticeFlow";options="PcFlow";mishap_shots="MishapShots"}
+$multiplayer=@("run","coop","rooms","voice","prep","mishaps","encore")
 $checks=@("audit","lint","build")+$multiplayer+@($headless.Keys)+@($graphical.Keys)
 if($Check -notin $checks){throw "Unknown test $Check"}
 $dir=(New-Item -ItemType Directory -Force -Path .tmp).FullName
@@ -59,19 +66,21 @@ try{
         $expected=if($Check -eq "lint"){'^gdtoolkit .+ errors=0$'}else{'^PASS inventory '}
     }elseif($Check -in $multiplayer){
         $params=if($Check -eq "prep"){@{Headless=$true}}else{@{}}
-        & "./tests/$Check.ps1" @params *>> $log
+        $script=if($Check -eq "encore"){"Encore"}else{$Check}
+        & "./tests/$script.ps1" @params *>> $log
         $rc=$LASTEXITCODE
     }else{
         $engine=(Get-Command $Godot -CommandType Application).Source
         # Audio capture measures wall time. A blank viewport can consume the frame
         # limit before the realtime mixer has completed its final cue.
-        $frameLimit = if ($Check -eq "audio") { "120000" } else { "18000" }
+        $frameLimit = if ($Check -eq "audio") { "120000" } elseif ($Check -in @("bots","bot_field")) { "30000" } else { "18000" }
         $opt=@("--path",".","--log-file","$stem-engine.log","--quit-after",$frameLimit)
         $flags=@()
         if($headless.ContainsKey($Check)){
             $scene=$headless[$Check]
             $opt+="--headless"
-            if($Check -notin @("score","foley","typecheck")){$opt+=@("--fixed-fps","60")}
+            if($Check -notin @("score","foley","typecheck","parcel_audio")){$opt+=@("--fixed-fps","60")}
+            if($Check -in @("bots","bot_field")){$flags+="--profile-test"}
         }else{
             $scene=$graphical[$Check]
             $opt+=@("--resolution",$Size)

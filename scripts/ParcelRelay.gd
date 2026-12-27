@@ -45,6 +45,7 @@ func change_seat() -> void:
 func listen() -> void:
 	if SoundFX.private_world and NetworkManager.local_role == LEGS and not game.item_on_belt and not game.paid:
 		foley.play_reference(game.target_spec.echo_id)
+		game.journey.coach.report(game.journey.coach.LEGS_LISTEN)
 
 
 func bot_sample(item: Node3D) -> void:
@@ -64,9 +65,11 @@ func _play(item: Node3D, action: String, force: float, pitch: float) -> void:
 func _gesture(action: String, force: float, pitch: float) -> void:
 	if not SoundFX.private_world or NetworkManager.local_role != ARMS or not game.held_item_node:
 		return
+	game.journey.coach.record_tactile(action)
 	if NetworkManager.is_solo:
 		if not NetworkManager.bot_test and action == "shake":
 			_solo_shake = force
+			game.journey.coach.notify_shake_heard()
 		return
 	var id: String = game.held_item_node.item_id
 	if multiplayer.is_server():
@@ -101,9 +104,14 @@ func _forward(round_id: int, grip: int, id: String, action: String, force: float
 		var peer = NetworkManager.peer_roles.find_key(LEGS)
 		if peer != null:
 			_hear.rpc_id(peer,round_id,grip,id,action,force,pitch)
+	if action == "shake":
+		game.journey.coach.report(game.journey.coach.ARMS_SHAKE)
+		game.journey.coach.notify_shake_heard()
 
 
 @rpc("authority","call_remote","reliable")
 func _hear(round_id: int, grip: int, id: String, action: String, force: float, pitch: float) -> void:
 	if NetworkManager.local_role == LEGS and _matches(round_id,grip,id):
 		_play(game.held_item_node,action,force,pitch)
+		if action == "shake":
+			game.journey.coach.report(game.journey.coach.LEGS_LISTEN)

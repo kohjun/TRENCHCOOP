@@ -76,6 +76,8 @@ def build(role):
             from tower import runtime_supports
             runtime_supports(scene)
     bpy.context.view_layer.update()
+    from runtime_opt import decimate_subpart, batch_joint_materials
+    batch_cache = {}
     joints = [o for o in scene.objects if o.type=='EMPTY']
     for joint in joints:
         children = [o for o in joint.children if o.type in ('MESH','CURVE','FONT')]
@@ -86,17 +88,25 @@ def build(role):
             ob.select_set(True)
         bpy.context.view_layer.objects.active = children[0]
         bpy.ops.object.convert(target='MESH')
+        for ob in children:
+            decimate_subpart(ob, 160 if role == 'clerk' else 180)
+        bpy.ops.object.select_all(action='DESELECT')
+        for ob in children:
+            ob.select_set(True)
+        bpy.context.view_layer.objects.active = children[0]
         if len(children)>1:
             bpy.ops.object.join()
         ob = bpy.context.object
         ob.name = joint.name + '_mesh'
         # Freeze mesh-local transforms to avoid negative scales and preserve pivots.
         bpy.ops.object.transform_apply(location=True,rotation=True,scale=True)
+        batch_joint_materials(ob, joint.name, batch_cache, textured=textured)
         if textured:
             tri=ob.modifiers.new('Runtime triangles','TRIANGULATE')
             tri.min_vertices=5
     result = bpy.ops.export_scene.gltf(filepath=str(target/(role+'.glb')),export_format='GLB',
-                 export_yup=True,export_animations=False,export_tangents=textured,export_apply=True)
+                 export_yup=True,export_animations=False,export_tangents=textured,
+                 export_vertex_color='ACTIVE',export_apply=True)
     assert result == {'FINISHED'},result
     print('EXPORTED',style,role,len(joints),'joints',sum(len(o.data.polygons) for o in scene.objects if o.type=='MESH'),'faces')
 

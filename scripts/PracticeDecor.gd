@@ -16,6 +16,7 @@ const OBSTACLES := [
 
 class DoorCard extends Label3D:
 	var gate := false
+	var drill := false
 
 	func _notification(what: int) -> void:
 		if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready():
@@ -23,13 +24,16 @@ class DoorCard extends Label3D:
 
 	func localize() -> void:
 		var ko := GameProfile.language == "ko"
-		if gate:
+		if drill:
+			text = "경비 연습 · Shift" if ko else "Guard Drill · Shift"
+		elif gate:
 			text = "1단계" if ko else "Stage 1"
 		else:
 			text = "연습실" if ko else "Training"
 		var face := font if font != null else ThemeDB.fallback_font
 		var width := face.get_string_size(text,HORIZONTAL_ALIGNMENT_LEFT,-1,font_size).x
-		pixel_size = minf(.0041 if gate else .0054,(1.0 if gate else 2.39)/maxf(1.,width))
+		var span := 1.65 if drill else (1.0 if gate else 2.39)
+		pixel_size = minf(.0041 if gate or drill else .0054,span/maxf(1.,width))
 
 
 func build_room() -> void:
@@ -42,6 +46,7 @@ func build_room() -> void:
 	_checkout()
 	_flush_stock()
 	_directions()
+	_cardboard_guard()
 
 
 func _studio() -> void:
@@ -159,3 +164,42 @@ func _directions() -> void:
 		_trail(b.practice_paths[0],Vector3(x,.017,-5.12),Vector3(x,.017,-7.3),"marine")
 	_trail(b.practice_paths[1],Vector3(-4.5,.017,-6.75),Vector3(4.9,.017,4.52),"mustard")
 	_trail(b.practice_paths[2],Vector3(4.72,.017,5.8),Vector3(0,.017,10.33),"pine")
+
+
+func _cardboard_guard() -> void:
+	# Decorative standee off the checkout corridor (zero collision, not in staff_npcs)
+	# so Head sees a sight-cone practice zone along the yellow carry path.
+	var standee := Node3D.new()
+	standee.name = "CardboardGuard"
+	standee.position = Vector3(2.85,0.,-2.55)
+	standee.rotation_degrees = Vector3(0.,-132.,0.)
+	b.add_child(standee)
+	box(Vector3(0,.04,0),Vector3(.92,.08,.76),M("wood_dark"),.01,Vector3.ZERO,standee)
+	for side in [-1.,1.]:
+		box(Vector3(.30*side,.86,-.18),Vector3(.07,1.68,.07),M("wood"),.01,Vector3(12.,0.,0.),standee)
+	box(Vector3(0,.98,0),Vector3(.96,1.64,.08),M("cream"),.02,Vector3.ZERO,standee)
+	box(Vector3(0,.98,-.03),Vector3(1.04,1.72,.05),M("navy"),.02,Vector3.ZERO,standee)
+	var eye := icon_quad("res://assets/icons/alert_eye.svg",Vector3(0,1.44,.065),.44,0.,standee,false)
+	eye.layers = 16
+	var head := icon_quad("res://assets/icons/talk_head.svg",Vector3(0,.88,.065),.62,0.,standee,false)
+	head.layers = 16
+	var card := DoorCard.new()
+	card.drill = true
+	card.position = Vector3(0,2.04,.06)
+	card.layers = 16
+	card.double_sided = false
+	card.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	card.font = GameProfile.font
+	card.font_size = 96
+	card.outline_modulate = Color("231936")
+	card.outline_size = 9
+	standee.add_child(card)
+	card.localize()
+	# Painted floor sight-zone stripes sweeping toward the carry trail.
+	for i in 4:
+		var dist := .95 + i * .78
+		var span := .72 + i * .58
+		var stripe := box(Vector3(0,.015,dist),Vector3(span,.008,.18),M("mustard" if i%2==0 else "coral"),.004,Vector3.ZERO,standee)
+		stripe.layers = 16
+		stripe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
