@@ -88,10 +88,9 @@ func _draw() -> void:
 	_text(111,21,"자연스럽게 인사!" if ko else "Act natural!",22,UI.PAPER)
 	var role := NetworkManager.local_role
 	var verbs := ["인사","숨기기","숙이기"] if ko else ["Tip hat","Tuck","Bow"]
-	var keys := ["R","Shift","C"]
+	var keys := ["E","Shift","C"]
 	if role == 0 and act._tip and act.game.rig.get_face_weirdness() > .15:
-		var rig = act.game.rig
-		keys[0] = "Q" if rig.mustache_glitch > .35 else ("E" if rig.eye_glitch > .35 else "F")
+		keys[0] = "우클릭" if ko else "RMB"
 		verbs[0] = "수선" if ko else "Fix"
 	for i in 3:
 		var y := 64.+i*53.
@@ -103,7 +102,7 @@ func _draw() -> void:
 		if done:
 			draw_polyline(PackedVector2Array([at+Vector2(-10,-1),at+Vector2(-3,6),at+Vector2(10,-7)]),UI.INK,4.,true)
 		else:
-			_text(at.x,at.y,keys[i],16 if i == 1 else 20,UI.INK if focus else UI.PAPER)
+			_text(at.x,at.y,keys[i],15 if keys[i].length() > 1 else 20,UI.INK if focus else UI.PAPER)
 		_text(181,y,verbs[i],16,color)
 	draw_line(Vector2(119,201),Vector2(206,201),Color("76668a"),6.)
 	draw_line(Vector2(119,201),Vector2(119+87*act.left/act.duration,201),UI.CORAL if act.left<1. else UI.YELLOW,6.)

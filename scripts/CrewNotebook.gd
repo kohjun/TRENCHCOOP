@@ -22,25 +22,25 @@ static func _market(page: int, en: bool, training: bool) -> Dictionary:
 		0:
 			title = "Find the one that looks, feels and sounds right." if en else "포장과 감촉, 소리가 모두 맞는 걸 찾아요"
 			rows = [
-				[2,"Which shelf? Talk me through it.","W / S walk, A / D turn, Q / E sidestep. Shift to run.","C to reach low, Space for high. Let go for the middle."],
-				[0,"Hang on, let me check the back.","Hold X and drag to turn it. Match the logo on the front,","the extra ingredient on the side and the LOT on the back."],
-				[1,"I’ve got it! Give me a second.","Hold the left mouse button to grab, then let go.","Feel it through the gloves. Press G to put it back."]
+				[2,"Which shelf? Talk me through it.","WASD move & strafe, mouse turns (keyboard mode in Settings).","Scroll wheel (or C / Space) sets bottom, middle or top row."],
+				[0,"Hang on, let me check the back.","Press E (or click) to inspect, drag to rotate, E / Esc to close.","Match the front logo, side extra ingredient and back LOT."],
+				[1,"I’ve got it! Give me a second.","Hold left click (or E) to grab, then let go.","Feel it through the gloves. Press G to put it back."]
 			] if en else [
-				[2,"어느 칸이야? 길 좀 알려 줘.","W / S로 걷고 A / D로 돌아요. 옆걸음은 Q / E, 달리기는 Shift.","아래칸은 C, 위칸은 Space를 누르고 가운데는 손을 떼요."],
-				[0,"잠깐, 뒷면도 볼게!","X를 누른 채 마우스 왼쪽 버튼으로 끌어서 돌려요.","앞면 로고와 옆면 재료, 뒷면 LOT 번호를 주문과 맞춰 봐요."],
-				[1,"잡았다! 나도 한번 만져 볼게.","왼쪽 버튼을 꾹 눌러 집어요. 이제 버튼을 떼도 괜찮아요.","다른 걸 만져 보려면 G로 먼저 돌려놓아요."]
+				[2,"어느 칸이야? 길 좀 알려 줘.","WASD로 걷고 옆걸음, 마우스로 방향을 돌려요(설정에서 키보드 전환).","마우스 휠(또는 C / Space)로 아래·중간·위칸 높이를 맞춰요."],
+				[0,"잠깐, 뒷면도 볼게!","E(또는 좌클릭)로 열어 드래그로 돌리고, E / Esc로 닫아요.","앞면 로고와 옆면 재료, 뒷면 LOT 번호를 주문과 맞춰 봐요."],
+				[1,"잡았다! 나도 한번 만져 볼게.","좌클릭(또는 E)을 꾹 눌러 집고 버튼을 떼세요.","다른 걸 만져 보려면 G로 먼저 돌려놓아요."]
 			]
 			tip = "Only Legs can hear it. Ask Arms to give it a shake." if en else "상품 소리는 다리만 들어요. 몸통에게 흔들어 달라고 해 보세요."
 		1:
 			title = "Let’s see what the robot says." if en else "제발 맞아라… 로봇의 대답을 기다려요"
 			rows = [
-				[1,"Easy now. Don’t drop it.","Hold Shift to tuck it away on the walk to the register.","Let go of Shift, then press G to set it on the belt."],
-				[0,"My face is slipping!","Watch the disguise while the clerk scans the package.","Fix the red bits. Q for the moustache, E for eyes, F for lips."],
-				[2,"I’ll stop the belt.","After the scan, press F at the register to stop the belt.","Once the face is fixed, Arms can press F to hand it over."]
+				[1,"Easy now. Don’t drop it.","Hold Shift to tuck it away on the walk to the register.","Let go of Shift, then press E to set it on the belt."],
+				[0,"My face is slipping!","Watch the disguise while the clerk scans the package.","Right-click or press F to fix each red glitch in order."],
+				[2,"I’ll stop the belt.","After the scan, left-click or press E at the counter to stop the belt.","Once the face is fixed, Arms presses E (or left-click) to hand it over."]
 			] if en else [
-				[1,"살살 가자. 떨어뜨리겠어!","계산대까지 가는 동안 Shift를 눌러 손을 숨겨요.","계산대 앞에서 Shift를 놓고 G로 벨트에 올려요."],
-				[0,"앗, 내 얼굴!","점원이 바코드를 읽는 동안 빨갛게 표시된 곳을 고쳐요.","콧수염은 Q, 눈은 E, 입은 F예요."],
-				[2,"벨트는 내가 멈출게.","스캔이 끝나면 계산대 앞에서 F를 눌러 벨트를 멈춰요.","변장까지 다 고치면 몸통이 F로 점원에게 건네요."]
+				[1,"살살 가자. 떨어뜨리겠어!","계산대까지 가는 동안 Shift를 눌러 손을 숨겨요.","계산대 앞에서 Shift를 놓고 E로 벨트에 올려요."],
+				[0,"앗, 내 얼굴!","점원이 바코드를 읽는 동안 빨갛게 표시된 곳을 고쳐요.","우클릭이나 F를 누를 때마다 고장 난 부위가 차례대로 고쳐져요."],
+				[2,"벨트는 내가 멈출게.","스캔이 끝나면 계산대 앞에서 좌클릭 / E로 벨트를 멈춰요.","변장까지 다 고치면 몸통이 E(또는 좌클릭)로 건네요."]
 			]
 			if training:
 				tip = "Approved? Take the green door to the market. Otherwise, try again." if en else "통과하면 초록 문으로 나가요. 틀렸다면 진열대에서 다시 골라 봐요."
@@ -61,13 +61,13 @@ static func _market(page: int, en: bool, training: bool) -> Dictionary:
 		3:
 			title = "What should I tell the others?" if en else "친구한테 뭘 알려 주면 될까요?"
 			rows = [
-				[0,"See the one I’m pointing at?","Press Z to point. Hold Z and pick a reply with A / D.","Release Z to send. Warn Legs about turns and carts."],
+				[0,"See the one I’m pointing at?","Tap Q or middle-click to point. Hold and flick the mouse","to pick a reply, then release. Warn Legs about turns and carts."],
 				[1,"Ready? I’ll shake it now.","With the left button down, move quickly back and forth.","Pause so Legs can hear what’s moving inside."],
-				[2,"Can you do that again?","Press X to hear the order. Compare it with the shake.","F checks your surroundings. It can’t find the right item."]
+				[2,"Can you do that again?","Right-click to hear the order. Compare it with the shake.","Left-click or E stomps to check your surroundings."]
 			] if en else [
-				[0,"내가 짚은 거 보여?","Z로 위치를 짚어요. 답할 땐 Z를 누른 채 A / D로 고르고 Z를 떼요.","모퉁이나 카트가 보이면 다리에게 미리 말해 주세요."],
+				[0,"내가 짚은 거 보여?","Q나 휠클릭으로 짚어요. 꾹 누른 채 마우스로 방향을 골라","의견을 보내요. 모퉁이나 카트가 보이면 미리 말해 주세요."],
 				[1,"잘 들어 봐. 지금 흔들게!","왼쪽 버튼을 누른 채 마우스를 빠르게 앞뒤로 움직여요.","잠깐 멈추면 다리가 안에서 나는 소리를 듣기 좋아요."],
-				[2,"한 번만 더 흔들어 줄래?","X로 주문 소리를 듣고 몸통이 흔들 때 나는 소리와 비교해요.","F로 발을 굴리면 주변 위치를 알 수 있어요."]
+				[2,"한 번만 더 흔들어 줄래?","우클릭으로 주문 소리를 듣고 몸통이 흔들 때 나는 소리와 비교해요.","좌클릭이나 E로 발을 굴리면 주변 위치를 알 수 있어요."]
 			]
 			tip = "Enter to chat. Using push-to-talk? Hold V to speak." if en else "Enter로 채팅해요. ‘눌러서 말하기’ 모드에선 V를 꾹 눌러요."
 	if NetworkManager.is_solo and not NetworkManager.bot_test and page == 0:
@@ -90,7 +90,7 @@ static func fill(book: VBoxContainer, page: int, stage: int, training: bool, pla
 	UI.image(header,"menu_guide",44)
 	UI.label(header,info.title,27,UI.YELLOW).size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	if field:
-		UI.label(header,"W / S   Walk      A / D   Turn      Q / E   Sidestep      Shift   Run" if en else "W / S   걷기      A / D   회전      Q / E   옆걸음      Shift   달리기",21,PAPER)
+		UI.label(header,"WASD   Move/Strafe      Mouse   Turn      Wheel/C/Space   Height      Shift   Run/Shield" if en else "WASD   이동·옆걸음      마우스   회전      휠/C/Space   높이      Shift   달리기·방어",19,PAPER)
 	else:
 		for i in 4:
 			var caption: String = TABS[i]
@@ -164,7 +164,7 @@ static func fill(book: VBoxContainer, page: int, stage: int, training: bool, pla
 		var help := UI.row(body,20)
 		help.alignment = BoxContainer.ALIGNMENT_CENTER
 		if not training:
-			UI.label(help,"Portrait flashing? Press B to balance." if en else "내 얼굴이 깜빡이면 B로 균형을 잡아요.",21,UI.INK)
+			UI.label(help,"Portrait flashing? Press Space to balance." if en else "내 얼굴이 깜빡이면 Space로 균형을 잡아요.",21,UI.INK)
 		if NetworkManager.is_solo and not NetworkManager.bot_test:
 			UI.label(help,"Tab switches who can walk — Legs or everyone." if en else "Tab으로 다리만 걸을지, 모두 걸을지 바꿔요.",21,UI.INK)
 	var bottom := UI.row(book,14)

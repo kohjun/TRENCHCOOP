@@ -35,6 +35,7 @@ var _thread: ShaderMaterial
 var active: bool = false
 var input_blocked: bool = false
 var dialogue_space_held := false
+var mishap_space_held := false
 var round_id: int = 0
 
 # HEAD facial expression glitch levels (displayed cleanly in the comic HUD mirror!)
@@ -54,6 +55,12 @@ var head_pitch: float = -0.05
 var active_role_view: int = 0
 var look_speed := 1.
 var invert_y := false
+var classic_legs := false
+var stance_toggle := false
+var _wheel_stance: int = 0
+var _wheel_cd := 0.0
+var _legs_mouse_rad := 0.0
+var _stance_key_prev := 0
 
 var _touch := preload("res://scripts/GloveSense.gd").new()
 var _glove_captured := false
@@ -188,6 +195,10 @@ var _previous_view: Transform3D
 var _previous_fov: float
 
 
+var _joy_glove_drag := false
+var _joy_glove_press := false
+
+
 func _ready() -> void:
 	_build_collision()
 	_build_visuals()
@@ -196,6 +207,30 @@ func _ready() -> void:
 	set_reduce_motion(GameProfile.setting("reduce_motion",false))
 	load_look_options()
 	set_role_camera(0)
+	GameProfile.graphics_changed.connect(_apply_graphics)
+	_touch.gesture.connect(_on_glove_gesture)
+	_apply_graphics()
+
+
+func _apply_graphics() -> void:
+	var op := 0.98 if GameProfile.outline_enabled else 0.0
+	for cam in [cam_head, cam_arms]:
+		if cam != null:
+			var lens: ShaderMaterial = cam.get_meta("lens", null)
+			if lens != null:
+				lens.set_shader_parameter("outline_opacity", op)
+
+
+func _on_glove_gesture(action: String, strength: float, _pitch: float) -> void:
+	if not active or active_role_view != 1:
+		return
+	var s := clampf(strength, 0.2, 1.0)
+	match action:
+		"tap": GameProfile.rumble(0.16, 0.0, 0.04)
+		"shake": GameProfile.rumble(0.28 * s, 0.16 * s, 0.07)
+		"press": GameProfile.rumble(0.12 + 0.18 * s, 0.08 * s, 0.06)
+		"release": GameProfile.rumble(0.10, 0.0, 0.03)
+		_: GameProfile.rumble(0.08 * s, 0.0, 0.03)
 
 
 func set_style(index: int) -> void:
@@ -703,6 +738,8 @@ func cancel_glove() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		dialogue_space_held = false
+		mishap_space_held = false
+		_legs_mouse_rad = 0.0
 	if what in [NOTIFICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT,NOTIFICATION_EXIT_TREE]:
 		cancel_glove()
 
@@ -734,6 +771,8 @@ func set_held_item_visual(spec: Dictionary) -> void:
 	var visual := Cloud.make_held()
 	_held_cloud = visual
 	_held_item_holder.add_child(visual)
+	if active and active_role_view == 1:
+		GameProfile.rumble(0.20, 0.12, 0.07)
 	if reduce_motion:
 		return
 	# Juicy pop-in scale when grabbing into hands!
@@ -850,6 +889,11 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_net_legs_timeout = 0.0
 	_net_arms_timeout = 0.0
 	_solo_stance = 0
+	_wheel_stance = 0
+	_wheel_cd = 0.0
+	_legs_mouse_rad = 0.0
+	_stance_key_prev = 0
+	mishap_space_held = false
 	_net_has_snapshot = false
 	_net_target_pos = spawn_pos
 	_net_target_yaw = 0.0
@@ -877,15 +921,41 @@ func reset_rig(spawn_pos: Vector3) -> void:
 func load_look_options() -> void:
 	look_speed = clampf(GameProfile.setting("look_speed",1.),.25,2.)
 	invert_y = GameProfile.setting("invert_y",false)
+	classic_legs = bool(GameProfile.setting("classic_legs",false))
+	stance_toggle = bool(GameProfile.setting("stance_toggle",false))
+
+
+func step_wheel_stance(dir: int) -> void:
+	if not active or input_blocked or choosing or _wheel_cd > 0.0 or Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE) \
+			or not NetworkManager.can_control_role(NetworkManager.Role.LEGS):
+		return
+	_wheel_cd = 0.15
+	_wheel_stance = clampi(_wheel_stance + dir, -1, 1)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if active and not input_blocked and event is InputEventMouseMotion:
-		var dragging_head: bool = Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+	if active and not input_blocked and not choosing and event is InputEventMouseMotion:
+		var inspecting: bool = ground != null and ground.game != null and ground.game.hud.inspection.visible
+		if inspecting:
+			return
+		var captured := Input.get_mouse_mode() == Input.MOUSE_MODE_CAPTURED
+		var dragging_head: bool = captured or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 		if dragging_head and NetworkManager.is_viewing_role(NetworkManager.Role.HEAD):
 			var drag: Vector2 = event.relative * look_speed
-			head_yaw_offset = clampf(head_yaw_offset - drag.x * 0.0038, -1.35, 1.35)
 			head_pitch = clampf(head_pitch - drag.y * (-.0032 if invert_y else .0032), -0.78, 0.52)
+			var raw_yaw: float = head_yaw_offset - drag.x * 0.0038
+			if not classic_legs and NetworkManager.is_solo and not NetworkManager.bot_test \
+					and NetworkManager.can_control_role(NetworkManager.Role.LEGS):
+				var walking_now := Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_S)
+				var limit := 0.55 if walking_now else 1.35
+				if absf(raw_yaw) > limit:
+					var clamped := clampf(raw_yaw, -limit, limit)
+					_legs_mouse_rad += clamped - raw_yaw
+					raw_yaw = clamped
+			head_yaw_offset = clampf(raw_yaw, -1.35, 1.35)
+		elif captured and not classic_legs and NetworkManager.is_viewing_role(NetworkManager.Role.LEGS) \
+				and NetworkManager.can_control_role(NetworkManager.Role.LEGS):
+			_legs_mouse_rad += event.relative.x * look_speed * 0.0038
 
 
 func react_comic(kind: String) -> void:
@@ -960,11 +1030,13 @@ func _physics_process(delta: float) -> void:
 	# Releases can be consumed by an overlay midway through a gesture.
 	if _touch.dragging or _touch.pressing:
 		if not _can_handle():
+			_joy_glove_drag = false
+			_joy_glove_press = false
 			cancel_glove()
 		else:
-			if _touch.dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			if _touch.dragging and not _joy_glove_drag and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				_touch.button(MOUSE_BUTTON_LEFT,false)
-			if _touch.pressing and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			if _touch.pressing and not _joy_glove_press and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 				_touch.button(MOUSE_BUTTON_RIGHT,false)
 			if not _touch.dragging and not _touch.pressing:
 				_free_pointer()
@@ -989,6 +1061,7 @@ func _physics_process(delta: float) -> void:
 	_prev_phys_pos = global_position if host_mode else _smooth_pos
 	_prev_phys_yaw = rotation.y if host_mode else _smooth_yaw
 	_bump_cd = maxf(0.0, _bump_cd - delta)
+	_wheel_cd = maxf(0.0, _wheel_cd - delta)
 
 	var local_move := Vector2.ZERO
 	var local_side := 0
@@ -997,39 +1070,125 @@ func _physics_process(delta: float) -> void:
 	var owns_legs := NetworkManager.can_control_role(NetworkManager.Role.LEGS)
 	var owns_arms := NetworkManager.can_control_role(NetworkManager.Role.ARMS)
 	var owns_head := NetworkManager.can_control_role(NetworkManager.Role.HEAD)
+	var head_picking_pipe: bool = NetworkManager.is_viewing_role(NetworkManager.Role.HEAD) \
+		and ground != null and ground.game != null and ground.game.mission.active \
+		and ground.game.mission.cold and ground.game.mission.inside() and ground.game.mission.phase == 2
+	var has_pad := GameProfile.Controls.has_gamepad()
+	var lstick := GameProfile.Controls.joy_stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) if has_pad else Vector2.ZERO
+	var rstick := GameProfile.Controls.joy_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y) if has_pad else Vector2.ZERO
 	if owns_legs and not input_blocked and not choosing:
 		if Input.is_key_pressed(KEY_W):
 			local_move.y += 1.0
 		if Input.is_key_pressed(KEY_S):
 			local_move.y -= 1.0
-		if Input.is_key_pressed(KEY_A):
-			local_move.x -= 1.0
-		if Input.is_key_pressed(KEY_D):
-			local_move.x += 1.0
-		# Solo shared movement must leave Q/E available to HEAD's expression controls.
-		if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
-			local_sprint = Input.is_key_pressed(KEY_SHIFT)
-			local_side = int(Input.is_key_pressed(KEY_E)) - int(Input.is_key_pressed(KEY_Q))
+		if classic_legs:
+			if not head_picking_pipe:
+				if Input.is_key_pressed(KEY_A):
+					local_move.x -= 1.0
+				if Input.is_key_pressed(KEY_D):
+					local_move.x += 1.0
+			if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+				local_sprint = Input.is_key_pressed(KEY_SHIFT)
+				local_side = int(Input.is_key_pressed(KEY_E)) - int(Input.is_key_pressed(KEY_Q))
+		else:
+			if not head_picking_pipe:
+				local_side = int(Input.is_key_pressed(KEY_D)) - int(Input.is_key_pressed(KEY_A))
+				if Input.is_key_pressed(KEY_LEFT):
+					local_move.x -= 1.0
+				if Input.is_key_pressed(KEY_RIGHT):
+					local_move.x += 1.0
+			if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+				local_sprint = Input.is_key_pressed(KEY_SHIFT)
+			if absf(_legs_mouse_rad) > 0.00001:
+				var fine_mult := 0.54 if (ground != null and ground.on_plate(global_position)) else 1.0
+				var rate := _legs_mouse_rad / maxf(delta * TURN_SPEED * fine_mult, 0.001)
+				local_move.x = clampf(local_move.x + rate, -5.5, 5.5)
+				_legs_mouse_rad = 0.0
+		if has_pad:
+			if absf(lstick.y) > 0.01:
+				local_move.y = clampf(local_move.y - lstick.y, -1.0, 1.0)
+			if not head_picking_pipe and absf(lstick.x) > 0.15:
+				if classic_legs:
+					local_move.x = clampf(local_move.x + lstick.x, -1.5, 1.5)
+				else:
+					local_side = clampi(local_side + (1 if lstick.x > 0.25 else (-1 if lstick.x < -0.25 else 0)), -1, 1)
+			if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+				if GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_LEFT) > 0.35:
+					local_sprint = true
+				if absf(rstick.x) > 0.01:
+					local_move.x = clampf(local_move.x + rstick.x * 1.45 * look_speed, -5.5, 5.5)
+	else:
+		_legs_mouse_rad = 0.0
+	# Gamepad analog look (Head) and tactile rub/squeeze (Arms)
+	if has_pad and not input_blocked and not choosing:
+		var inspecting_now: bool = ground != null and ground.game != null and ground.game.hud.inspection.visible
+		if not inspecting_now and owns_head and NetworkManager.is_viewing_role(NetworkManager.Role.HEAD) and rstick != Vector2.ZERO:
+			var y_sign := -1.0 if invert_y else 1.0
+			head_pitch = clampf(head_pitch - rstick.y * y_sign * delta * 1.85 * look_speed, -0.78, 0.52)
+			var raw_yaw := head_yaw_offset - rstick.x * delta * 2.35 * look_speed
+			if not classic_legs and NetworkManager.is_solo and not NetworkManager.bot_test and owns_legs:
+				var lim := 0.55 if absf(local_move.y) > 0.15 else 1.35
+				if absf(raw_yaw) > lim:
+					var cl := clampf(raw_yaw, -lim, lim)
+					local_move.x = clampf(local_move.x + (cl - raw_yaw) / maxf(delta * TURN_SPEED, 0.001), -5.5, 5.5)
+					raw_yaw = cl
+			head_yaw_offset = clampf(raw_yaw, -1.35, 1.35)
+		if _can_handle():
+			var rt := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_RIGHT)
+			var want_press := rt > 0.35
+			if want_press != _joy_glove_press:
+				_joy_glove_press = want_press
+				_touch.button(MOUSE_BUTTON_RIGHT, want_press)
+			var want_drag := rstick.length() > 0.12
+			if want_drag != _joy_glove_drag:
+				_joy_glove_drag = want_drag
+				_touch.button(MOUSE_BUTTON_LEFT, want_drag)
+			if want_drag or want_press:
+				_touch.move(rstick * delta * 540.0)
+		elif _joy_glove_drag or _joy_glove_press:
+			_joy_glove_drag = false
+			_joy_glove_press = false
 	# Opening the vote strip consumes turns, but must preserve a held row key.
-	var high_pressed := not dialogue_space_held and Input.is_key_pressed(KEY_SPACE)
+	var high_key := GameProfile.Controls.key_for("stance_high")
+	var space_blocked := high_key == KEY_SPACE and (dialogue_space_held or mishap_space_held)
+	var high_pressed := not space_blocked and GameProfile.Controls.is_pressed("stance_high")
+	var low_pressed := GameProfile.Controls.is_pressed("stance_low")
 	if owns_legs and not input_blocked:
-		if high_pressed:
-			local_stance = 1
-		elif Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL):
-			local_stance = -1
+		if stance_toggle:
+			var raw_dir := 1 if high_pressed else (-1 if low_pressed else 0)
+			if raw_dir != 0 and raw_dir != _stance_key_prev:
+				_wheel_stance = 0 if _wheel_stance == raw_dir else raw_dir
+			_stance_key_prev = raw_dir
+			local_stance = _wheel_stance
+		else:
+			_stance_key_prev = 0
+			if high_pressed:
+				_wheel_stance = 0
+				local_stance = 1
+			elif low_pressed:
+				_wheel_stance = 0
+				local_stance = -1
+			else:
+				local_stance = _wheel_stance
+	else:
+		_stance_key_prev = 0
 
 	if NetworkManager.is_solo:
-		# In strict mode keep the last posture while switching to the torso to
-		# pick up a high or low item. Releasing the key restores neutral.
+		# Keep wheel-selected posture or held key while switching to the torso to
+		# pick up a high or low item. Releasing a held key restores neutral.
 		if owns_legs:
 			_solo_stance = local_stance
-		elif input_blocked or (_solo_stance > 0 and not high_pressed) or (_solo_stance < 0 and not (Input.is_key_pressed(KEY_C) or Input.is_key_pressed(KEY_CTRL))):
+		elif input_blocked:
+			_solo_stance = 0
+		elif _wheel_stance != 0:
+			_solo_stance = _wheel_stance
+		elif (_solo_stance > 0 and not high_pressed) or (_solo_stance < 0 and not low_pressed):
 			_solo_stance = 0
 		local_stance = _solo_stance
 
 	var local_tucked: bool = false
 	if owns_arms and not input_blocked:
-		if Input.is_key_pressed(KEY_SHIFT) and NetworkManager.is_viewing_role(NetworkManager.Role.ARMS):
+		if GameProfile.Controls.is_pressed("defend_tuck") and NetworkManager.is_viewing_role(NetworkManager.Role.ARMS):
 			local_tucked = true
 
 	if owns_head and not input_blocked and NetworkManager.local_role == NetworkManager.Role.HEAD:
@@ -1104,8 +1263,11 @@ func _client_side_cues() -> void:
 			_step_accum = 0.0
 			_step_side = -_step_side
 			_half_step = not _half_step
+			var fast := _client_stride.length() > MOVE_SPEED*1.15
 			if _half_step:
-				SoundFX.play_step(_client_stride.length() > MOVE_SPEED*1.15)
+				SoundFX.play_step(fast)
+				if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+					GameProfile.rumble(0.18 if fast else 0.07, 0.12 if fast else 0.0, 0.05)
 			var right: Vector3 = global_transform.basis.x
 			var fwd: Vector3 = -global_transform.basis.z
 			footstep_vibration.emit(global_position + right * _step_side * 0.19 + fwd * 0.25, false, rotation.y, _step_side)
@@ -1202,6 +1364,8 @@ func _simulate_host(move_in: Vector2, sprint_in: bool, stance_in: int, tucked: b
 			_half_step = not _half_step
 			if _half_step:
 				SoundFX.play_step(sprint)
+				if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+					GameProfile.rumble(0.18 if sprint else 0.07, 0.12 if sprint else 0.0, 0.05)
 			var right: Vector3 = global_transform.basis.x
 			var fwd: Vector3 = -global_transform.basis.z
 			footstep_vibration.emit(global_position + right * _step_side * 0.19 + fwd * 0.25, sprint, rotation.y, _step_side)
@@ -1499,6 +1663,29 @@ func get_disguise_world_pos(kind: String) -> Vector3:
 
 # --- Discrete Role Actions ---
 
+func next_face_glitch() -> String:
+	var best := ""
+	var best_val := 0.05
+	if eye_glitch > best_val:
+		best = "eyes"
+		best_val = eye_glitch
+	if mustache_glitch > best_val:
+		best = "mustache"
+		best_val = mustache_glitch
+	if mouth_glitch > best_val:
+		best = "mouth"
+		best_val = mouth_glitch
+	return best
+
+
+func trigger_head_fix_next() -> bool:
+	var kind := next_face_glitch()
+	if kind.is_empty():
+		return false
+	trigger_head_fix_face(kind)
+	return true
+
+
 func trigger_head_fix_face(glitch_kind: String) -> void:
 	if not active or input_blocked or not NetworkManager.can_control_role(NetworkManager.Role.HEAD):
 		return
@@ -1557,7 +1744,7 @@ func _accept_input(id: int, role: int) -> bool:
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _rpc_send_legs_input(id: int, mv: Vector2, spr: bool, stance_in: int, side_in: int = 0) -> void:
 	if _accept_input(id, NetworkManager.Role.LEGS) and mv.is_finite():
-		_net_legs_move = mv.clamp(Vector2(-1.0, -1.0), Vector2.ONE)
+		_net_legs_move = Vector2(clampf(mv.x, -5.5, 5.5), clampf(mv.y, -1.0, 1.0))
 		_net_legs_side = clampi(side_in,-1,1)
 		_net_legs_sprint = spr
 		_net_legs_stance = clampi(stance_in, -1, 1)
@@ -1602,6 +1789,7 @@ func _rpc_bump(id: int, pos: Vector3) -> void:
 		react_comic("bump")
 		bump_vibration.emit(pos)
 		SoundFX.play_wobble()
+		GameProfile.rumble(0.32, 0.48, 0.12)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

@@ -124,7 +124,7 @@ func _wet_crossings() -> void:
 		await _ticks(3)
 		var direction := -1 if index==0 else 1
 		_check(ground.state().warning==Ground.WET and ground._lean*direction>.5,"wet warning and direction")
-		var counter := KEY_E if index==0 else KEY_Q
+		var counter := KEY_D if index==0 else KEY_A
 		_key(counter,true)
 		await _ticks(18)
 		_check(ground._countered and is_zero_approx(ground._lean),"correct opposite step")

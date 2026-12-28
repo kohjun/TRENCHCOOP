@@ -119,7 +119,10 @@ func _resize() -> void:
 	var density := maxf(1., 1080. / physical.y)
 	density = minf(density, sqrt(MAX_VIEW_PIXELS / (physical.x * physical.y)))
 	var pixels := Vector2i((physical * density).round())
-	_view.msaa_3d = Viewport.MSAA_2X if pixels.x * pixels.y > 2560 * 1440 else Viewport.MSAA_4X
+	match GameProfile.graphics_preset:
+		"low": _view.msaa_3d = Viewport.MSAA_DISABLED
+		"medium": _view.msaa_3d = Viewport.MSAA_2X
+		_: _view.msaa_3d = Viewport.MSAA_2X if pixels.x * pixels.y > 2560 * 1440 else Viewport.MSAA_4X
 	_view.size = pixels
 	if visible:
 		_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -201,6 +204,9 @@ func clear(deliberate := false) -> void:
 	_socket = null
 
 
+var on_right_click: Callable
+
+
 func _front() -> void:
 	_turned = 0.
 	_yaw = 0.
@@ -209,43 +215,64 @@ func _front() -> void:
 	_dragging = false
 
 
+func reset_view() -> void:
+	if not visible:
+		return
+	if _yaw != 0. or _pitch != .035 or _zoom != 1.:
+		SoundFX.foley.play("rustle")
+	_front()
+	_pose()
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouse:
 		return
 	accept_event()
+	handle_mouse(event)
+
+
+func handle_mouse(event: InputEventMouse) -> void:
+	if not visible:
+		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = event.pressed
 		elif event.pressed:
 			match event.button_index:
 				MOUSE_BUTTON_RIGHT:
-					if _yaw != 0. or _pitch != .035 or _zoom != 1.:
-						SoundFX.foley.play("rustle")
-					_front()
+					if on_right_click.is_valid() and bool(on_right_click.call()):
+						return
+					reset_view()
+					return
 				MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN:
 					var direction := 1. if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.
 					var target := clampf(_zoom + direction*.12*event.factor,ZOOM_MIN,ZOOM_MAX)
 					if target != _zoom:
 						SoundFX.foley.play("zoom",int(direction>0.))
 						_zoom = target
-	elif event is InputEventMouseMotion and _dragging:
+	elif event is InputEventMouseMotion and (_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		_turned += event.relative.x*TURN
 		if absf(_turned) >= PI*.5:
 			_turned = fmod(_turned,PI*.5)
 			SoundFX.foley.play("rustle")
 		_yaw = wrapf(_yaw + event.relative.x*TURN,-PI,PI)
 		_pitch = clampf(_pitch + event.relative.y*TURN,-TILT,TILT)
-		var prev_side := seen_side
-		var prev_back := seen_back
-		if absf(_yaw) >= .72:
-			seen_side = true
-		if absf(_yaw) >= 2.05:
-			seen_back = true
-		if seen_side != prev_side or seen_back != prev_back:
-			face_discovered.emit(seen_side,seen_back)
+		_check_faces()
 	else:
 		return
 	_pose()
+
+
+func _check_faces() -> void:
+	var prev_side := seen_side
+	var prev_back := seen_back
+	if absf(_yaw) >= .72:
+		seen_side = true
+	if absf(_yaw) >= 2.05:
+		seen_back = true
+	if seen_side != prev_side or seen_back != prev_back:
+		face_discovered.emit(seen_side,seen_back)
+		GameProfile.rumble(0.14, 0.0, 0.05)
 
 
 func _notification(what: int) -> void:
@@ -254,8 +281,30 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	var dirty := false
 	if _lift < 1.:
 		_lift = minf(1.,_lift+delta*5.)
+		dirty = true
+	if GameProfile.Controls.has_gamepad():
+		var stick: Vector2 = GameProfile.Controls.joy_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
+		if stick != Vector2.ZERO:
+			var dx := stick.x * delta * 3.1
+			var dy := stick.y * delta * 2.4
+			_turned += dx
+			if absf(_turned) >= PI * .5:
+				_turned = fmod(_turned, PI * .5)
+				SoundFX.foley.play("rustle")
+			_yaw = wrapf(_yaw + dx, -PI, PI)
+			_pitch = clampf(_pitch + dy, -TILT, TILT)
+			_check_faces()
+			dirty = true
+		var zoom_in := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_RIGHT)
+		var zoom_out := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_LEFT)
+		var z_delta := (zoom_in - zoom_out) * delta * 0.9
+		if absf(z_delta) > 0.002:
+			_zoom = clampf(_zoom + z_delta, ZOOM_MIN, ZOOM_MAX)
+			dirty = true
+	if dirty:
 		_pose()
 
 

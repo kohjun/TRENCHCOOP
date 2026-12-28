@@ -29,8 +29,8 @@ func run() -> void:
 	press(KEY_3)
 	press(KEY_F)
 	press(KEY_1)
-	for key in [KEY_Q, KEY_E, KEY_F]:
-		press(key)
+	for _i in 3:
+		press(KEY_F)
 	check(main.relay.tuned and main.relay.face_clear(rig) and not main.reviewing,"ready for handoff")
 	# Simulate the host receiving a submission from their torso teammate.
 	var legs := OS.get_cmdline_user_args().has("--legs")

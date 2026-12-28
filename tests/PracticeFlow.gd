@@ -130,7 +130,7 @@ func _field_stage(stage: int) -> void:
 			check(m.phase == 2,"pressure lock")
 			press(KEY_1)
 			for j in posmod(int(m.clue(1))-m.setting,3):
-				press(KEY_E)
+				press(KEY_RIGHT)
 			await shot(prefix+"pipe%d"%i)
 			press(KEY_R)
 		else:
@@ -157,7 +157,7 @@ func _field_stage(stage: int) -> void:
 		await shot(prefix+"after%d"%i)
 		if i==0:
 			press(KEY_2)
-			press(KEY_G)
+			press(KEY_SHIFT)
 			await shot(prefix+"shield")
 			check(m.shield>0. and m.charge>0., "shield on")
 			press(KEY_1)
@@ -174,7 +174,7 @@ func _turn(yaw: float) -> void:
 	var angle := wrapf(yaw-rig.rotation.y,-PI,PI)
 	if absf(angle) < .022:
 		return
-	var key := KEY_A if angle > 0. else KEY_D
+	var key := KEY_LEFT if angle > 0. else KEY_RIGHT
 	edge(key,true)
 	for i in 220:
 		await get_tree().physics_frame
@@ -294,8 +294,8 @@ func _shop(kind: String) -> void:
 	press(KEY_1)
 	if rehearsal:
 		await shot("journey-disguise")
-	for k in [KEY_Q,KEY_E,KEY_F]:
-		press(k)
+	for _i in 3:
+		press(KEY_F)
 	press(KEY_2)
 	check(main.relay.tuned and not main.reviewing,"wait for handoff")
 	press(KEY_F)

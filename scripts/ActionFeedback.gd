@@ -171,21 +171,29 @@ func _team_signals(s: Dictionary) -> void:
 				draw_circle(pos,15.,UI.INK,true,-1.,true)
 				_opinion(pos,note.votes[note.who],UI.COLORS[note.who])
 			y += 30.
-	if s.choice > 0:
-		var mid := size*Vector2(.5,.70)
-		_pill(mid-Vector2(0,43),244,36,TRAY)
-		_caption(mid-Vector2(0,44),tr("Z 놓기  ·  의견 보내기"),UI.PAPER,18,226)
-		_pill(mid,528,58,TRAY)
-		_keycap(mid-Vector2(231,0),"A")
-		_keycap(mid+Vector2(231,0),"D")
+	if s.choice >= 0:
+		var mid := size*Vector2(.5,.56)
+		var ring_r := 82.
+		draw_circle(mid,ring_r+40.,Color(TRAY.r,TRAY.g,TRAY.b,.88),true,-1.,true)
+		draw_arc(mid,ring_r+40.,0.,TAU,64,UI.INK,3.,true)
+		var neutral: bool = s.choice == 0
+		draw_circle(mid,28.,UI.PAPER if neutral else Color("#3b2c52"),true,-1.,true)
+		_caption(mid,tr("핀"),UI.INK if neutral else Color("#c9bedc"),17,48)
+		var wv: Vector2 = s.get("wheel_vec",Vector2.ZERO)
+		if wv.length() > 6.:
+			var ptr := mid + wv.normalized()*minf(wv.length(),44.)
+			draw_line(mid,ptr,UI.YELLOW,4.,true)
+			draw_circle(ptr,5.,UI.YELLOW,true,-1.,true)
+		var offsets := [Vector2(-108,16),Vector2(0,-76),Vector2(108,16)]
 		for i in 3:
 			var selected: bool = s.choice == i+1
 			var hue: Color = [UI.MINT,UI.YELLOW,UI.CORAL][i]
-			var p := mid+Vector2((i-1)*138.,0)
-			if selected:
-				_pill(p,135,42,UI.PAPER)
-			_opinion(p-Vector2(46,0),i+1,hue)
-			_caption(p+Vector2(14,0),tr(Team.TOKENS[i+1]),UI.INK if selected else UI.PAPER,18,100)
+			var p: Vector2 = mid + offsets[i]
+			_pill(p,126.,42.,UI.PAPER if selected else Color("#3c2d54"))
+			_opinion(p-Vector2(42,0),i+1,hue)
+			_caption(p+Vector2(14,0),tr(Team.TOKENS[i+1]),UI.INK if selected else UI.PAPER,18,92)
+		_pill(mid+Vector2(0,92),318,34,TRAY)
+		_caption(mid+Vector2(0,91),tr("마우스로 고르고 놓기  ·  중앙=일반 핀"),UI.PAPER,17,304)
 
 
 func _pressure(s: Dictionary,foot: Dictionary) -> void:
@@ -216,13 +224,14 @@ func _pressure(s: Dictionary,foot: Dictionary) -> void:
 func _steer(c: Vector2,offset: float,centered: bool,sliding: bool) -> void:
 	# Let the player settle in the middle before the host confirms the stop.
 	var correcting := sliding or (not centered and absf(offset)*69. > 30.)
+	var classic := bool(state.get("classic_legs",false))
 	if centered:
 		_pill(c,176.,34.,TRAY)
 	else:
 		_pill(c,256.,68. if sliding else 52.,TRAY)
 		for side in [-1,1]:
 			var at := c+Vector2(side*99.,0)
-			var key := "Q" if side<0 else "E"
+			var key := ("Q" if side<0 else "E") if classic else ("A" if side<0 else "D")
 			if correcting and side*offset<0.:
 				_keycap(at,key,UI.YELLOW)
 			else:

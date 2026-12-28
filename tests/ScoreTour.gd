@@ -96,8 +96,8 @@ func run() -> void:
 	await wait(1.85)
 	press(KEY_1)
 	await wait(.48)
-	for key in [KEY_Q,KEY_E,KEY_F]:
-		press(key)
+	for _i in 3:
+		press(KEY_F)
 		await wait(.31)
 	check(main.relay.tuned and main.relay.face_clear(rig),"ready for handoff")
 	await wait(.62)

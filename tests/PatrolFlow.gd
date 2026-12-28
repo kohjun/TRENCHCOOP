@@ -29,9 +29,8 @@ func _run() -> void:
 		var exposed: float = main.suspicion
 		_check(scout.is_looking and scout.alert_level>.6 and exposed>last_risk and exposed>0., "escalating detection")
 		last_risk = exposed
-		_press(KEY_Q)
-		_press(KEY_E)
-		_press(KEY_F)
+		for _i in 3:
+			_press(KEY_F)
 		_press(KEY_2)
 		rig.arm_reach = 1.
 		_key(KEY_SHIFT,true)

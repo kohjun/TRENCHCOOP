@@ -59,7 +59,7 @@ func _run() -> void:
 	_press(KEY_R)
 	_check(field.phase==2 and main.wrong_count==2,"wrong pipe")
 	await _wait(.62)
-	_adjust(field.setting,field.clue(1),3,KEY_Q,KEY_E)
+	_adjust(field.setting,field.clue(1),3,KEY_LEFT,KEY_RIGHT)
 	_press(KEY_R)
 	_check(field.step==1 and field.phase==0,"pipe recovery")
 	rig.position = field.spawn()

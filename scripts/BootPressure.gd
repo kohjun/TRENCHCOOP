@@ -21,6 +21,8 @@ var _landed := [1.,1.]
 var _hit := 1.
 var _side := Vector2.ZERO
 var _sprint := false
+var _prev_yaw := 0.
+var _yaw_vel := 0.
 
 
 func setup(rig) -> void:
@@ -40,6 +42,8 @@ func _reset() -> void:
 	_age = 9.
 	_movement = Vector2.ZERO
 	_previous = _rig.global_position
+	_prev_yaw = _rig.rotation.y
+	_yaw_vel = 0.
 	_landed.fill(1.)
 	_hit = 1.
 	_sprint = false
@@ -90,6 +94,10 @@ func _process(dt: float) -> void:
 	_field = _rig.get_parent().mission.active
 	_time += dt
 	_wave += dt*(1.8+clampf(_movement.length()/5.5,0.,1.)*7.)
+	var dyaw := wrapf(_rig.rotation.y - _prev_yaw, -PI, PI)
+	_prev_yaw = _rig.rotation.y
+	var inst_yaw := dyaw / maxf(dt, 0.001)
+	_yaw_vel = lerpf(_yaw_vel, clampf(inst_yaw, -8., 8.), 1. - exp(-dt * 14.))
 	if _belt_steady:
 		_age += dt
 	_hit += dt
@@ -130,6 +138,7 @@ func _draw() -> void:
 	var color := UI.MINT if _plate and not _field else CYAN
 	if _sprint and load>.79:
 		color = UI.YELLOW
+	_heading_ring(center,k,color)
 	for i in 2:
 		_sole(i,k,load,color)
 	if not _field:
@@ -146,6 +155,31 @@ func _draw() -> void:
 		draw_set_transform(pos,n.angle()+PI*.5,Vector2.ONE*k)
 		_burst(UI.CORAL,weight,0. if _quiet else _hit*80.)
 		draw_set_transform(Vector2.ZERO)
+
+
+func _heading_ring(center: Vector2,k: float,tone: Color) -> void:
+	# Pure body-orientation ticks give instant 1:1 optical flow while turning blind,
+	# without revealing any shelf, landmark or waypoint.
+	var turn_glow := clampf(absf(_yaw_vel) * .24, 0., .45)
+	draw_set_transform(center,0.,Vector2(k,k*.54))
+	var r := 248.
+	draw_arc(Vector2.ZERO,r,0.,TAU,64,Color(tone,.07 + turn_glow*.14),2.,true)
+	var yaw: float = _rig.rotation.y
+	for i in 24:
+		var ang := TAU*float(i)/24. + yaw - PI*.5
+		var major := (i % 6) == 0
+		var mid := (i % 3) == 0
+		var len_px := 18. if major else (11. if mid else 6.)
+		var alpha := (.34 if major else (.20 if mid else .11)) + turn_glow * (.35 if major else .20)
+		var dir := Vector2.from_angle(ang)
+		draw_line(dir*(r-len_px),dir*r,Color(tone,alpha),3. if major else 2.,true)
+	# Fixed forward nose pip at top of the ring
+	draw_colored_polygon(PackedVector2Array([Vector2(0,-r-11.),Vector2(-6.,-r-2.),Vector2(6.,-r-2.)]),Color(FOAM,.55+turn_glow*.35))
+	if turn_glow > .08 and not _quiet:
+		var side_sign := -1. if _yaw_vel > 0. else 1.
+		var arc_mid := -PI*.5 + side_sign * .52
+		draw_arc(Vector2.ZERO,r+14.,arc_mid-.28,arc_mid+.28,18,Color(UI.YELLOW,turn_glow*.9),4.,true)
+	draw_set_transform(Vector2.ZERO)
 
 
 func _sole(i: int,k: float,load: float,color: Color) -> void:

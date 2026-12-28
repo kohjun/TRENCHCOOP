@@ -100,7 +100,7 @@ func _lift() -> void:
 	await _call_and_switch(KEY_2)
 	await _grip_to(field.clue(2))
 	await _call_and_switch(KEY_1)
-	await _dial_to(field.setting, field.clue(1), 3, KEY_Q, KEY_E)
+	await _dial_to(field.setting, field.clue(1), 3, KEY_LEFT, KEY_RIGHT)
 	_press(KEY_R)
 
 

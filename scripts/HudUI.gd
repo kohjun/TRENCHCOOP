@@ -112,7 +112,9 @@ func _ready() -> void:
 	_layer.add_child(_feedback)
 	# Render the held mesh below the timer, live clues and suspicion tools.
 	_layer.add_child(inspection)
-	inspection.visibility_changed.connect(func(): _feedback.visible = not inspection.visible)
+	inspection.visibility_changed.connect(_sync_inspection_focus)
+	GameProfile.graphics_changed.connect(_apply_graphics)
+	_apply_graphics()
 	_callout = _card(_layer,UI.SKY,9)
 	_pin(_callout,0,.5,22,0)
 	var talk := UI.row(_callout,9)
@@ -268,14 +270,35 @@ func _pass_input(node: Control) -> void:
 			_pass_input(child)
 
 
+func _sync_inspection_focus() -> void:
+	_feedback.visible = not inspection.visible
+	var dim := 0.36 if inspection.visible else 1.0
+	for panel in [_headset, _right, _progress, _dial]:
+		if is_instance_valid(panel):
+			panel.modulate.a = dim
+
+
+func _apply_graphics() -> void:
+	if _mirror and not GameProfile.mirror_enabled:
+		_mirror.hide()
+	if _glass and _glass.get_child_count() > 0:
+		var vp := _glass.get_child(0) as SubViewport
+		if vp != null:
+			match GameProfile.graphics_preset:
+				"low": vp.msaa_3d = Viewport.MSAA_DISABLED
+				"medium": vp.msaa_3d = Viewport.MSAA_2X
+				_: vp.msaa_3d = Viewport.MSAA_4X
+
+
 func _handling_hints() -> void:
-	_controls_language = GameProfile.language
-	var en := _controls_language == "en"
+	var drop_k := GameProfile.Controls.key_label("drop_item")
+	_controls_language = GameProfile.language + "|" + drop_k
+	var en := GameProfile.language == "en"
 	UI.clear(_actions)
 	_hint(_actions,"Left drag" if en else "왼쪽 드래그","Rub, lift or shake" if en else "쓸기 · 들기 · 흔들기",UI.MINT)
 	_hint(_actions,"Right button" if en else "오른쪽 버튼","Tap or squeeze" if en else "톡 치기 · 꾹 쥐기",UI.YELLOW)
 	_hint(_actions,"휠","돌리기")
-	_hint(_actions,"G","돌려놓기")
+	_hint(_actions,drop_k,"돌려놓기")
 	_go_checkout = UI.row(_actions,0)
 	_hint(_go_checkout,"휠 클릭","계산대로",UI.MINT)
 	_pass_input(_actions)
@@ -367,23 +390,26 @@ func _set_role(role: int, target: Dictionary) -> void:
 			_danger.add_child(_meter)
 			_repairs = UI.row(_tool,5)
 			_repairs.size_flags_horizontal = Control.SIZE_SHRINK_END
+			var fix_lbl := ("RMB / " if GameProfile.language == "en" else "우클릭 / ") + GameProfile.Controls.key_label("face_fix")
 			for i in 3:
 				var kind: String = ["mustache","eyes","mouth"][i]
-				var b := UI.btn(_repairs,["Q","E","F"][i],face_fix_clicked.emit.bind(kind),UI.CORAL,48,21,"face_"+kind)
-				b.custom_minimum_size.x = 78
-				b.accessibility_name = tr(["콧수염","눈","입꼬리"][i]) + "  " + b.text
+				var b := UI.btn(_repairs,fix_lbl,face_fix_clicked.emit.bind(kind),UI.CORAL,48,18,"face_"+kind)
+				b.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+				b.custom_minimum_size.x = 112
+				b.accessibility_name = tr(["콧수염","눈","입꼬리"][i]) + "  " + fix_lbl
 				b.focus_mode = Control.FOCUS_NONE
 				_face.append(b)
 		1:
 			_show_order(target)
 			_handling_hints()
+			var tuck_k := GameProfile.Controls.key_label("defend_tuck")
 			_hide_hands = _card(_tool,PLUM,6)
 			_hide_hands.size_flags_horizontal = Control.SIZE_SHRINK_END
-			_hide_hands.accessibility_name = tr("Shift 손 숨기기")
-			_hint(UI.row(_hide_hands,6),"Shift","손 숨기기")
+			_hide_hands.accessibility_name = tuck_k + " " + tr("손 숨기기")
+			_hint(UI.row(_hide_hands,6),tuck_k,"손 숨기기")
 		2:
 			if target.get("echo_id",-1) >= 0:
-				_hint(UI.row(_card(_clues,PLUM,6),0),"X","주문 소리 듣기",UI.SKY)
+				_hint(UI.row(_card(_clues,PLUM,6),0),"우클릭","주문 소리 듣기",UI.SKY)
 			var nav := UI.row(_tool,8)
 			nav.alignment = BoxContainer.ALIGNMENT_CENTER
 			_needle = Control.new()
@@ -394,14 +420,15 @@ func _set_role(role: int, target: Dictionary) -> void:
 			_bearing_label = UI.label(nav,"",20,UI.PURPLE,true)
 			_poses = UI.row(_tool,4)
 			_poses.alignment = BoxContainer.ALIGNMENT_CENTER
+			var k_low := GameProfile.Controls.key_label("stance_low")
+			var k_high := GameProfile.Controls.key_label("stance_high")
 			for i in 3:
 				var tile := _card(_poses,UI.PAPER,3)
 				tile.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 				var pose := UI.row(tile,2)
 				pose.alignment = BoxContainer.ALIGNMENT_CENTER
 				UI.image(pose,"height_"+["low","mid","high"][i],27)
-				if i != 1:
-					UI.label(pose,"C" if i == 0 else "Space",16,UI.INK,true)
+				UI.label(pose,k_low if i == 0 else ("휠" if i == 1 else k_high),16,UI.INK,true)
 				_height_bars.append(tile)
 			_staff = UI.row(_tool,4)
 			_staff.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -449,6 +476,9 @@ func announce_review(mismatch: int) -> void:
 
 func _show_stack(role: int, briefing: bool) -> void:
 	if not _mirror:
+		return
+	if not GameProfile.mirror_enabled:
+		_mirror.hide()
 		return
 	var game = get_parent()
 	var incident: bool = game.mishaps.card >= 0 and game.mishaps.cue.visible and not _callout.visible
@@ -594,7 +624,7 @@ func _update_rehearsal(s: Dictionary) -> void:
 	_rehearsal_mode = mode
 	UI.clear(_rehearsal_row)
 	var en := GameProfile.language == "en"
-	var titles := ["1. Warmup","2. Clues","3. Carry & B","4. Checkout"] if en else ["1. 역할 점검","2. 오감 대조","3. 운반·돌발","4. 계산대"]
+	var titles := ["1. Warmup","2. Clues","3. Carry & Space","4. Checkout"] if en else ["1. 역할 점검","2. 오감 대조","3. 운반·돌발","4. 계산대"]
 	for i in 4:
 		var done: bool = coach.beat_done(i)
 		var current := i == beat
@@ -619,17 +649,20 @@ func _update_guide(s: Dictionary) -> void:
 	var cue: String = get_parent().journey.guide(s,_coach.heard)
 	var inspect := inspection.visible
 	var start: bool = not s.departed and not s.training
-	var mode := str([GameProfile.language,s.role,inspect,inspection.seen_side,inspection.seen_back,s.training,start,cue])
-	_guide.visible = (inspect or not cue.is_empty()) and not _handling.visible and _speech_left <= 0. and not get_parent().input_blocked
+	var k_use := GameProfile.Controls.key_label("interact")
+	var mode := str([GameProfile.language,s.role,inspect,inspection.seen_side,inspection.seen_back,s.training,start,cue,k_use])
+	# HUD diet: suppress the bottom guide strip whenever an active shelf/checkout task card is already showing.
+	_guide.visible = (inspect or (not cue.is_empty() and not _task.visible)) and not _handling.visible and _speech_left <= 0. and not get_parent().input_blocked
 	if _guide_mode != mode:
 		_guide_mode = mode
 		UI.clear(_guide_row)
 		if inspect:
 			var en := GameProfile.language == "en"
-			var verbs := ["Drag to rotate","Scroll to zoom","Right-click to reset"] if en else ["왼쪽 드래그로 돌리기","휠로 확대·축소","우클릭으로 정면"]
+			var verbs := ["Move mouse to rotate","Scroll to zoom","R reset · RMB fix face"] if en else ["마우스로 돌리기","휠로 확대·축소","R 정면 · 우클릭 표정"]
 			for i in 3:
 				UI.image(_guide_row,"mouse_"+["rotate","zoom","reset"][i],57,36)
-				UI.label(_guide_row,verbs[i],21,UI.PAPER)
+				UI.label(_guide_row,verbs[i],19,UI.PAPER)
+			_hint(_guide_row,k_use + " / Esc","Close" if en else "닫기",UI.YELLOW)
 			var faces := [
 				[true, "Front" if en else "앞면"],
 				[inspection.seen_side, "Side · Extra" if en else "옆면·재료"],
@@ -644,8 +677,8 @@ func _update_guide(s: Dictionary) -> void:
 				fl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 			_guide.accessibility_name = "   ".join(verbs)
 		elif not cue.is_empty():
-			UI.image(_guide_row,UI.PORTRAITS[s.role],41)
-			UI.label(_guide_row,cue,26,UI.PAPER,true)
+			UI.image(_guide_row,UI.PORTRAITS[s.role],36)
+			UI.label(_guide_row,cue,22,UI.PAPER,true)
 			if start:
 				_hint(_guide_row,"F1","작전 수첩",UI.YELLOW)
 			_guide.accessibility_name = cue
@@ -814,7 +847,7 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 		UI.label(entry,str(stat[2]),26)
 	var note := "직원이 볼 때는 표정을 고치고 손을 숨겨 보세요."
 	if field:
-		note = "Z로 신호를 보내고 동료의 응답을 기다려요."
+		note = "Q나 휠클릭으로 신호를 보내고 동료의 응답을 기다려요."
 	elif not reason.is_empty():
 		note = "다음엔 출발 전에 단서와 이동 순서를 맞춰 보세요."
 	if NetworkManager.bot_test:
@@ -938,9 +971,14 @@ func _update_task(s: Dictionary) -> void:
 		_task.hide()
 		_task_key = ""
 		return
+	var k_use := GameProfile.Controls.key_label("interact")
+	var k_ping := GameProfile.Controls.key_label("ping_wheel")
+	var k_fix := GameProfile.Controls.key_label("face_fix")
+	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
 	var key := str([GameProfile.language,s.role,s.marks,s.reachable,s.shelf.tag,s.shelf.bay,s.shelf.braced,
 		s.shelf.sampled,s.role == 2 and s.stomp_cooldown > 0.,s.revision,
-		checkout and s.face_clear,s.tuned,s.solved,s.arms_tucked,s.near_checkout,checkout,hands])
+		checkout and s.face_clear,s.tuned,s.solved,s.arms_tucked,s.near_checkout,checkout,hands,s.get("classic_legs",false),
+		k_use,k_ping,k_fix,k_tuck])
 	if key == _task_key:
 		if at_shelf:
 			_place_shelf_hint(s)
@@ -954,7 +992,9 @@ func _update_task(s: Dictionary) -> void:
 	elif hands:
 		var row := UI.row(_task_row,6)
 		UI.image(row,"mission_checkout",34)
-		UI.label(row,"Shift 놓기" if s.arms_tucked else "G   벨트에 놓기",22)
+		var en := GameProfile.language == "en"
+		var lbl := UI.label(row,(k_tuck + (" Release" if en else " 놓기")) if s.arms_tucked else (k_use + ("   Place on belt" if en else "   벨트에 놓기")),22)
+		lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	else:
 		_shelf_display(s)
 	_task.show()
@@ -1007,26 +1047,33 @@ func _shelf_display(s: Dictionary) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var where := UI.row(_task_row,20)
 	where.alignment = BoxContainer.ALIGNMENT_CENTER
-	UI.label(where,s.shelf.tag,18,Color("#e1d5ef"))
-	_hint(where,"Z","여기 표시" if NetworkManager.bot_test else "위치 공유")
+	var classic := bool(s.get("classic_legs",false))
 	var en := GameProfile.language == "en"
+	var k_use := GameProfile.Controls.key_label("interact")
+	var k_ping := GameProfile.Controls.key_label("ping_wheel")
+	UI.label(where,s.shelf.tag,18,Color("#e1d5ef"))
+	var ping_key := ("MMB / Z" if en else "휠클릭 / Z") if (s.role == 2 and classic) else (k_ping + (" / MMB" if en else " / 휠클릭"))
+	_hint(where,ping_key,"여기 표시" if NetworkManager.bot_test else "위치 공유")
 	var practicing: bool = NetworkManager.is_solo and not NetworkManager.bot_test and s.training
 	if s.role == 1:
-		_hint(row,"좌클릭 꾹","집기",UI.YELLOW)
-		_task.accessibility_name = tr("좌클릭 꾹") + "  " + tr("집기")
+		var hold_key := ("Hold LMB / " + k_use) if en else ("좌클릭 / " + k_use + " 꾹")
+		_hint(row,hold_key,"집기",UI.YELLOW)
+		_task.accessibility_name = hold_key + "  " + tr("집기")
 		for child in _task.find_children("*","Control",true,false):
 			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		return
 	if s.role == 0:
-		_hint(row,"X 꾹","포장 살펴보기",UI.YELLOW)
+		var head_key := (k_use + " / LMB") if en else (k_use + " / 좌클릭")
+		_hint(row,head_key,"포장 살펴보기",UI.YELLOW)
 		if practicing:
 			_hint(row,"2","Switch to Arms to grab" if en else "몸통으로 바꿔 집기",UI.MINT)
 		if NetworkManager.bot_test and not (s.marks & Relay.HEAD):
 			_shelf_button(row,"R","이 상품 선택",-1,UI.YELLOW)
 	elif not (s.marks & Relay.LEGS):
+		var stomp_key := "F" if classic else (("LMB / " + k_use) if en else ("좌클릭 / " + k_use))
 		if not s.shelf.sampled:
 			if s.shelf.bay >= 0 and s.stomp_cooldown <= 0.:
-				_shelf_button(row,"F","Check your footing" if en else "발을 굴려 위치 확인",-3,UI.SKY)
+				_shelf_button(row,stomp_key,"Check your footing" if en else "발을 굴려 위치 확인",-3,UI.SKY)
 		elif s.shelf.braced and s.reachable:
 			_shelf_button(row,"R","발 고정",-1,UI.SKY)
 	if practicing and s.role == 2 and s.shelf.sampled:
@@ -1044,23 +1091,37 @@ func _checkout_display(s: Dictionary) -> void:
 		return
 	var row := UI.row(_task_row,7)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var classic := bool(s.get("classic_legs",false))
+	var en := GameProfile.language == "en"
+	var k_use := GameProfile.Controls.key_label("interact")
+	var k_fix := GameProfile.Controls.key_label("face_fix")
+	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
 	if s.role == 2 and not s.tuned:
-		var steady := UI.btn(row,"F    벨트 고정",_use_action.bind(-3),UI.YELLOW,46,21,"sonar_wave")
-		steady.custom_minimum_size.x = 192
+		var steady_lbl := ("F    Steady belt" if en else "F    벨트 고정") if classic else (("LMB / " + k_use + "   Steady belt") if en else ("좌클릭 / " + k_use + "   벨트 고정"))
+		var steady := UI.btn(row,steady_lbl,_use_action.bind(-3),UI.YELLOW,46,20,"sonar_wave")
+		steady.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		steady.custom_minimum_size.x = 228
 		steady.disabled = s.stomp_cooldown > 0.
 		steady.focus_mode = Control.FOCUS_NONE
 	elif not s.face_clear and (s.role == 0 or s.tuned):
 		UI.image(row,"role_head",32)
-		UI.label(row,"머리   표정 복구 대기",18,UI.INK,true)
+		if s.role == 0:
+			var fix_lbl := UI.label(row,("RMB / " + k_fix + "  Fix disguise") if en else ("우클릭 / " + k_fix + "  표정 수리"),18,UI.INK,true)
+			fix_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		else:
+			UI.label(row,"머리   표정 복구 대기",18,UI.INK,true)
 	elif not s.tuned:
 		UI.image(row,"role_legs",32)
 		UI.label(row,"다리   벨트 고정 대기",18,UI.INK,true)
 	elif s.role == 1 and not s.arms_tucked:
-		var submit := UI.btn(row,"F   직원에게 맡기기",_use_action.bind(-2),UI.YELLOW,44,19)
+		var submit_lbl := (k_use + " / LMB   Hand to clerk") if en else (k_use + " / 좌클릭   직원에게 맡기기")
+		var submit := UI.btn(row,submit_lbl,_use_action.bind(-2),UI.YELLOW,44,19)
+		submit.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		submit.focus_mode = Control.FOCUS_NONE
 	else:
 		UI.image(row,"role_torso",32)
 		if NetworkManager.bot_test and s.role != 1:
 			UI.label(row,"AI 동료가 직원에게 맡기는 중",18)
 		else:
-			UI.label(row,"Shift 놓기" if s.arms_tucked else "F",20)
+			var tucked_lbl := UI.label(row,(k_tuck + (" Release" if en else " 놓기")) if s.arms_tucked else k_use,20)
+			tucked_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED

@@ -1,7 +1,7 @@
 extends Node
 
 ## A grip only picks a shelf position. No material information leaves this node.
-const DURATION := .65
+const DURATION := .26
 enum Edge { DOWN, CANCEL, FINISH }
 var game
 var _id := ""
@@ -107,7 +107,7 @@ func tick(dt: float) -> void:
 		else:
 			cancel()
 		return
-	if not _remote and not _bot and not _finished and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	if not _remote and not _bot and not _finished and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or GameProfile.Controls.is_pressed("interact")):
 		cancel()
 		return
 	_elapsed += dt

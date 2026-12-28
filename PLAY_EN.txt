@@ -16,34 +16,35 @@ GET STARTED
   In Solo practice, choose Test with AI teammates and pick one role.
   The bots handle the other two. Test runs do not count toward your records.
   At Earth Mart, Head and Legs can press N to try another candidate.
-  Head presses R to select a pack. As Legs, press F at the shelf to get
-  your bearings. Line up with the slot and hold still. AI Arms will
-  shake the pack for you.
-  Compare it with the order sound on X before pressing R to select it.
-  As Arms, hold the left mouse button for 0.65 seconds to reach out
+  Head presses R to select a pack. As Legs, click LMB or press E (or F) at
+  the shelf to get your bearings. Line up with the slot and hold still. AI
+  Arms will shake the pack for you.
+  Compare it with the order sound on right-click (or X) before pressing R to select it.
+  As Arms, hold the left mouse button or E for 0.26 seconds to reach out
   and grab the cloud.
   Press G to put it back and the bots will take you to the next candidate.
   N is disabled for Arms. To keep the gift, click the mouse wheel and
-  the bots will walk you to checkout. Press G there to put it on the belt.
+  the bots will walk you to checkout. Press E (or G) there to put it on the belt.
 
 YOUR FIRST REHEARSAL
   Follow the arrows and your role's prompt. There's no timer or suspicion.
   Bays A and B hold 24 items. Two packs can match the label and feel.
   Ask Legs to compare the sound of each pack with the order.
 
-  1. Head guides Legs to a shelf and holds X to inspect a pack. Legs uses F
-     to sense the surroundings and lines up. Through the buttoned coat,
-     Arms sees faint grey shapes. Hold the left mouse button to reach.
-     Only the cloud between your hands sharpens. Keep holding for a total
-     of 0.65 seconds to grab it. It stays in hand after release.
+  1. Head guides Legs to a shelf and taps E or LMB to lift and inspect a pack
+     (E or Esc closes). Legs clicks LMB or presses E to sense the surroundings
+     and lines up. Through the buttoned coat, Arms sees faint grey shapes.
+     Hold LMB or E to reach. Only the cloud between your hands sharpens. Keep
+     holding for 0.26 seconds to grab it. It stays in hand after release.
      Left-drag sideways to rub or up to check the weight. Hold the right
      button to feel the temperature. Hold the left button and drag quickly
-     back and forth to shake. Legs presses X to compare the order sound.
-     In solo play, shake as Arms and switch to Legs with 3 to hear it.
-  2. Follow the yellow arrows. Arms puts the pack on the belt with G.
-     After the scan, Legs presses F to steady the belt. Head fixes any
-     red features with Q, E and F. Arms presses F to submit. If the robot
-     rejects the gift, go back and try again. There's no penalty.
+     back and forth to shake. Legs right-clicks (or presses X) to compare the
+     order sound. In solo play, shake as Arms and switch to Legs with 3 to hear it.
+  2. Follow the yellow arrows. Arms puts the pack on the belt with E (or G).
+     After the scan, Legs clicks LMB or presses E (or F) to steady the belt.
+     Head taps RMB or F to fix each red feature in order. Arms presses E or
+     clicks LMB to submit. If the robot rejects the gift, go back and try
+     again. There's no penalty.
   3. After approval, walk through the doors at the green arrows. A short
      scene takes you to Earth Mart. In solo play or as host, press Space
      to skip the scene. Stage 1 starts with a fresh order and 72 items.
@@ -119,11 +120,12 @@ TALK TO YOUR CREW
   have independent sliders. A headset helps keep room noise out of chat.
 
   Enter opens team chat. Enter again sends your message. Esc stops typing.
-  At a shelf, tap Z to pin the current item. To share an opinion, hold Z,
-  choose Candidate, Recheck or Rule out with A/D or Left/Right, then release Z.
+  At a shelf, middle-click (or tap Q / Z) to pin the current item. To share an
+  opinion, hold Q (or Z), flick the mouse Left (Candidate), Up (Recheck) or
+  Right (Rule out) — or use A/D / Left/Right — then release (center = Pin).
   The upper left shows each teammate's opinion on up to three recent items.
   A dash (–) means they haven't responded. You can change your opinion.
-  Away from the shelf, Z sends a short call based on what's happening.
+  Away from the shelf, Q or middle-click (or Z) sends a short call based on what's happening.
   You can complete checkout without sending a clue.
 
 STORY DIALOGUE
@@ -140,18 +142,19 @@ LISTEN FOR CLUES
   the sounds of Arms handling a pack.
 
 MISHAPS ON THE MOVE
-  Watch the three portraits as you travel. When yours lights up, tap B
-  before the bar runs out. Each role counts once. In solo play without bots, switch
-  with 1/2/3 and tap B separately for each role.
+  Watch the three portraits as you travel. When yours lights up, tap Space (or B)
+  before the bar runs out (Space won't trigger a stance jump during a mishap).
+  Each role counts once. In solo play without bots, switch with 1/2/3 and tap
+  Space separately for each role.
 
   PASS IT ON      Pepper sneeze / Brain freeze / Space hiccups
     Follow the arrows from left to right. Call out who's next.
   DODGE OR BLOCK  Runaway melon / Loose cooler / Duck!
-    Head calls the path. Legs steers clear, or all three tap B in any
+    Head calls the path. Legs steers clear, or all three tap Space in any
     order before impact to block it.
   PULL TOGETHER   Sticky tape / Rogue air hose / Tractor beam
     Head looks away from the pull. Arms holds Shift to tuck in.
-    Legs holds C to resist the pull. All three tap B in any order.
+    Legs holds C to resist the pull. All three tap Space in any order.
 
   Brake after a sprint and the coat can tip where Head is looking.
   Face forward, tuck in or crouch to catch your crewmates.
@@ -167,13 +170,16 @@ STAGE 1    EARTH MART
   for example “Shelf A  ·  Bottom row  ·  Slot 4”. Count slots from the left.
   Only one item matches all three players' clues. F1 opens the field guide.
 
-  HEAD   Guide Legs around carts and spills. Right-drag or use J/L to look
-         around. K centers your view. At a shelf, only you see three clues,
-         one per brand. The list can be in a different order from the rows.
+  HEAD   Guide Legs around carts and spills. Move the mouse for free-look
+         (or use J/L); K or R centers your view. Hold Alt to free the cursor.
+         At a shelf, only you see three clues, one per brand. The list can be
+         in a different order from the rows.
 
-         Aim at one pack and hold X to lift it in your gloved hands.
-         Hold the left mouse button and drag sideways to spin it or up and
-         down to tilt it. Scroll to zoom. Right-click to face the front again.
+         Aim at one pack and tap E or LMB to lift it in your gloved hands
+         (E or Esc puts it back; holding X also works).
+         Move the mouse directly to rotate and tilt (no cursor pop-up), scroll
+         to zoom, press R to reset front, or right-click to fix a red disguise
+         feature first (or reset front when clear).
 
          FRONT   Find the brand logo. Use the flavor to tell your crew
                  which pack you're looking at.
@@ -181,29 +187,32 @@ STAGE 1    EARTH MART
          BACK    Read the two digits after LOT. Match both digits.
 
          Each new order shuffles which flavor gets each ingredient and lot.
-         Release X to put the pack back. Changing roles or moving out of
-         reach also ends inspection. Pin a slot with Z. Compare the packaging
-         with what Arms feels and what Legs hears at the shelf.
+         Tap E or Esc to put the pack back. Changing roles or moving out of
+         reach also ends inspection. Pin a slot with Q or middle-click. Compare
+         the packaging with what Arms feels and what Legs hears at the shelf.
 
-  LEGS   You cannot see the shop. Use W/S to walk, A/D to turn, Q/E to step
-         sideways and Shift to run. F sends a pulse to locate nearby staff
+  LEGS   You cannot see the shop. Use W/S to walk, A/D to strafe, move the
+         mouse left/right (or use Left/Right arrows) to turn and Shift to run.
+         In Settings → Keybinds, customize keys or switch Legs turn (Mouse/Keys)
+         and Height mode (Hold/Toggle).
+         Click LMB or press E (or F) to send a pulse and locate nearby staff
          and obstacles. Stop to let carts pass.
-         On slippery ground, release W and step against the lean with Q or E.
-         Press F at the shelf to get your bearings. Line up with the center
-         of a slot. Hold C for low, release for middle, or hold Space for
-         high. Press R to brace if needed.
+         On slippery ground, release W and step against the lean with A or D
+         (Q or E in classic keyboard mode).
+         Scroll the mouse wheel up/down to toggle Low / Mid / High hands-free,
+         or use C/Ctrl for low and Space for high. Press R to brace if needed.
 
-         Only you can hear Arms handling the pack. Press X to hear the
-         order sound. Ask Arms to shake the pack, then pause. Compare
+         Only you can hear Arms handling the pack. Right-click (or press X) to
+         hear the order sound. Ask Arms to shake the pack, then pause. Compare
          what you hear with the sample. A glass ping fades differently
          from a metallic twang. Each shelf has two packs for each of the
          six sounds. A new delivery shuffles them.
 
   ARMS   The coat is buttoned shut. Ask Legs to line up with the shelf
-         and adjust your height. Hold the left mouse button to reach out.
+         and adjust your height. Hold LMB or E to reach out.
          Only the cloud between your hands comes into focus. Every pack
-         looks the same. Hold for a total of 0.65 seconds to grab it.
-         Neither teammate has to press R first. Release the mouse button.
+         looks the same. Hold for 0.26 seconds to grab it.
+         Neither teammate has to press R first. Release the button.
          The pack stays in your hands.
 
          Your order is at the upper left. Picking up a pack reveals none
@@ -218,38 +227,37 @@ STAGE 1    EARTH MART
          SHAKE    Hold the left button and drag quickly back and forth.
                   Pause between shakes so Legs can hear the sound fade.
          TAP      Click the right button briefly to tap the pack.
-         SQUEEZE  Hold the right button for at least 0.25 seconds. Drag up
-                  to squeeze harder, down to ease off. Watch the cloud dent
+         SQUEEZE  Hold the right button for immediate frost/warmth feedback.
+                  Drag up to squeeze harder, down to ease off. Watch the cloud dent
                   and spring back. Cold coats your gloves in blue frost
                   and makes them shiver in quick bursts. Warmth makes
                   your fingertips pulse slowly with an orange glow.
 
   In solo play without bots, shake the pack as Arms (2). Keep holding
   the same pack and switch to Legs (3) to hear the last shake once.
-  Press X to replay the order sound.
+  Right-click (or press X) to replay the order sound.
 
 CARRY IT TO CHECKOUT
-  Head watches for staff. Fix red features with Q for mustache, E for eyes
-  and F for mouth. Arms holds Shift to hide hands and grip the gift. Legs
+  Head watches for staff. Tap RMB or F to fix red features (mustache, eyes,
+  mouth) one by one. Arms holds Shift to hide hands and grip the gift. Legs
   should slow down on turns and stop when the balance indicator turns red.
   Outside checkout, press G to put the item back before taking another.
   An accidental drop returns the item and adds 10% suspicion outside rehearsal.
   At 100% suspicion, or if the store closes, your cover is blown.
 
-  When a patroller spots the parcel, watch for “Act natural!” Head taps R
-  and fixes any loose features. Arms holds Shift while Legs holds C.
+  When a patroller spots the parcel, watch for “Act natural!” Head taps E or
+  LMB (or R) and fixes any loose features. Arms holds Shift while Legs holds C.
   Stay in sync until the patroller nods to shed up to 14 suspicion points.
   Each patroller offers one chance per run. You can also keep walking.
   Playing solo without bots? Switch seats with 1, 2 and 3 to do each part.
 
-  1. Move to the yellow checkout. Arms releases Shift, then presses G to
+  1. Move to the yellow checkout. Arms releases Shift, then presses E (or G) to
      put the item on the belt. Wait for the barcode scan.
-  2. Legs presses F to steady the belt and stays at the counter.
-  3. Head fixes any red features with Q for mustache, E for eyes and F
-     for mouth.
-  4. Once the belt stops and the disguise is fixed, Arms presses F to
-     hand the pack to the clerk. Time and suspicion pause during review.
-     Wait for the robot to announce its verdict.
+  2. Legs clicks LMB or presses E (or F) to steady the belt and stays at the counter.
+  3. Head taps RMB or F to fix all red features in order.
+  4. Once the belt stops and the disguise is fixed, Arms presses E or clicks
+     LMB (or F) to hand the pack to the clerk. Time and suspicion pause during
+     review. Wait for the robot to announce its verdict.
 
   Approved? The gift is paid for. Walk through the green doors to finish.
   Rejected? Suspicion rises 18% outside rehearsal. The robot tells you
@@ -258,57 +266,60 @@ CARRY IT TO CHECKOUT
 
 AFTER EARTH MART
   In Triple Run, choose Next stop. Each new stage has three work pads.
-  Head guides Legs to the active pad. On the pad, press Z to share your
-  clue or call it out over voice or team chat. Solo without bots? Switch roles
-  with 1/2/3 to read each clue. A wrong setting or mistimed lock costs
-  3 seconds. Retry that action. The third pad completes the stage.
+  Head guides Legs to the active pad. On the pad, press Q or middle-click (or Z)
+  to share your clue or call it out over voice or team chat. Solo without bots?
+  Switch roles with 1/2/3 to read each clue. A wrong setting or mistimed lock
+  costs 3 seconds. Retry that action. The third pad completes the stage.
 
 STAGE 2    FROST DEPOT
   Take the west conveyor north to the crane. Hold C to limit sideways drift
   on ice. Cross east to the pressure valve. Duck under the cold vapor with C
-  or have Arms press G for cover. Head south to the freezer dock. Wait for
-  the piston to lift before crossing, even with protection.
+  or have Arms press Shift or right-click (or G) for cover. Head south to the
+  freezer dock. Wait for the piston to lift before crossing, even with protection.
 
   Repeat at each pad with fresh readings.
-  1. Head calls the height. Legs holds C for low, releases both height keys
-     for middle or holds Space for high. Tap F to brake, then release.
-  2. Legs calls the pressure (1–5). Arms holds F or the left mouse button
-     to turn the valve and releases it at the requested mark to lock it.
-  3. Arms calls the pipe (1–3). Head selects it with Q/E and starts with R.
+  1. Head calls the height. Legs sets Low/Mid/High with the mouse wheel (or
+     holds C for low, neither for middle, Space for high) and clicks LMB or
+     presses E (or F) to brake.
+  2. Legs calls the pressure (1–5). Arms holds LMB or E (or F) to turn the
+     valve and releases it at the requested mark to lock it.
+  3. Arms calls the pipe (1–3). Head scrolls the wheel or uses Left/Right
+     (A/D) to pick it and clicks LMB or presses E (or R) to start.
 
-  Once the crane loads the cargo, watch the heat gauge. Arms presses G to
-  vent heat and block vapor for 3.2 seconds. It recharges in 8 seconds.
-  Overheating, vapor hits and piston strikes cost 4 seconds each.
+  Once the crane loads the cargo, watch the heat gauge. Arms presses Shift or
+  right-click (or G) to vent heat and block vapor for 3.2 seconds. It recharges
+  in 8 seconds. Overheating, vapor hits and piston strikes cost 4 seconds each.
 
 STAGE 3    ORBITAL PORT
   Four islands form a ring. Start on the south island and take a bridge
   toward the marked antenna. Reach the opposite antenna around the outside,
   then head north to dock. The center is closed. Watch for thruster bursts.
-  Legs can hold C to engage magnetic boots. Arms can use G for a 3.2-second
-  shield every 8 seconds. A hit costs 2 seconds. Brake early on the two
-  northern bridges, where low gravity makes the crew glide.
+  Legs can hold C to engage magnetic boots. Arms can press Shift or right-click
+  (or G) for a 3.2-second shield every 8 seconds. A hit costs 2 seconds. Brake
+  early on the two northern bridges, where low gravity makes the crew glide.
 
   At each antenna and the docking station, use the new signal and dial.
-  1. Head calls the constellation. Arms holds F or the left mouse button
-     to turn the shuffled dial and releases it on the matching symbol.
-  2. Head presses R as the pointer enters the highlighted arc.
-  3. Legs watches a pointer moving the other way and presses F inside
-     their own arc. Listen for the cue. Each stop has a shorter window.
+  1. Head calls the constellation. Arms holds LMB or E (or F) to turn the
+     shuffled dial and releases it on the matching symbol.
+  2. Head clicks LMB or presses E (or R) as the pointer enters the highlighted arc.
+  3. Legs watches a pointer moving the other way and clicks LMB or presses E
+     (or F) inside their own arc. Listen for the cue. Each stop has a shorter window.
 
 ENCORE    LUNAR LAUNDRY
   Finish Triple Run and choose Lunar Laundry on the results screen.
   Later, choose it in Solo practice or have the host select it in the
   dressing room after buckling up. You have 240 seconds.
 
-  1. Legs approaches the floating sock. Head uses J/L to center the yellow
-     dot and presses R to reel it in.
-  2. Pick either washer. Legs holds C on suds. Arms uses G to shield the
-     crew from the brush. At the washer, Legs sends the cycle count with Z.
-     Arms holds F or the left mouse button and releases it at the requested
-     count to start the wash.
-  3. At the dryer, Arms sends the height with Z. Legs holds C for low,
-     neither key for middle or Space for high and presses F to anchor.
-     Head tracks the moving opening with J/L and fires with R.
+  1. Legs approaches the floating sock. Head aims with the mouse (or J/L) to
+     center the yellow dot and clicks LMB or presses E (or R) to reel it in.
+  2. Pick either washer. Legs holds C on suds. Arms presses Shift or right-click
+     (or G) to shield the crew from the brush. At the washer, Legs sends the
+     cycle count with Q or middle-click (or Z). Arms holds LMB or E (or F) and
+     releases it at the requested count to start the wash.
+  3. At the dryer, Arms sends the height with Q or middle-click (or Z). Legs
+     sets Low/Mid/High with the wheel (or C / neutral / Space) and clicks LMB
+     or presses E (or F) to anchor. Head tracks the moving opening with the
+     mouse (or J/L) and fires with LMB or E (or R).
 
   A missed shot costs 1 second. Aim again. A slip, brush hit, wrong cycle
   count or wrong height costs 2 seconds. If time runs out, choose
@@ -332,8 +343,7 @@ PLAY AGAIN
   Space advances story dialogue. Settings lets you switch between a dialogue
   box with captions, captions only and off.
   You can also switch fullscreen, reduce motion and change language there.
-  Under Camera, adjust Look speed (25–200%) or Invert Y for Head.
-  As Head, right-drag to look around. Inspecting a pack still uses the
-  left button. Under Display & language, set Frame limit to 60 or 120 FPS.
+  Under Camera, adjust Look speed (25–200%), Invert Y, or Legs turn (Mouse / Keys).
+  Mouse free-look captures automatically for Head and Mouse-turn Legs (hold Alt for cursor). Inspecting a pack still uses the left button. Under Display & language, set Frame limit to 60 or 120 FPS.
   With VSync on, your display’s refresh rate can limit FPS.
   Reduce motion also turns off the brief pause and camera kick on impact.

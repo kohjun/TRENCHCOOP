@@ -183,7 +183,7 @@ func _feedback(event: String, reason: String) -> void:
 		"slip","bad":
 			var hints := {
 				"foam":line("Soap slide! Hold C","비눗물에 미끌! C로 버텨요"),
-				"brush":line("Brush attack! Arms • G","솔이 왔어요! 몸통 • G"),
+				"brush":line("Brush attack! Arms • Shift / RMB","솔이 왔어요! 몸통 • Shift / 우클릭"),
 				"cycles":line("Suds everywhere! Check the cycles","거품 범벅! 세탁 횟수를 확인해요"),
 				"stance":line("Too springy! Check the height","통통 튀어요! 높이를 확인해요")}
 			game.hud.show_speech(hints[reason],1.35)

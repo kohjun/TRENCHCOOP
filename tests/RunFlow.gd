@@ -224,7 +224,7 @@ func _depot(state: Dictionary) -> void:
 	await _relay_clue(1,tr("배관  %d") % (values[1]+1))
 	if _seat(0):
 		await _wait(.12)
-		await _dial(&"setting", values[1], 3, KEY_Q, KEY_E)
+		await _dial(&"setting", values[1], 3, KEY_LEFT, KEY_RIGHT)
 		_press(KEY_R)
 
 
@@ -444,7 +444,7 @@ func _observe(action: String, state: Dictionary) -> void:
 			if legs:
 				if solo:
 					_press(KEY_3)
-				for key in [KEY_W, KEY_D, KEY_SHIFT]:
+				for key in [KEY_W, KEY_RIGHT, KEY_SHIFT]:
 					_key(key, action == "turn")
 			await _wait(.55 if action == "turn" else .38)
 			if action == "turn":

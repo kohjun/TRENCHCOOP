@@ -47,7 +47,7 @@ func temperature_and_weight(hz: int, quiet: bool) -> void:
 			# Sample every frame of a stationary grip and a short tap, including release.
 			for button in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
 				sense.button(button,true)
-				var frames := roundi(.9*hz) if button == MOUSE_BUTTON_LEFT else ceili(.25*hz)-1
+				var frames := roundi(.9*hz) if button == MOUSE_BUTTON_LEFT else ceili(Sense.HOLD_TIME*hz)-1
 				for frame in frames:
 					sense.update(1./hz,quiet)
 					hidden_peak = maxf(hidden_peak,_cue_size(sense))

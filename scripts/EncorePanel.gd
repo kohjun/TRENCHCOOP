@@ -22,10 +22,19 @@ func _draw() -> void:
 	var rig = m.game.rig
 	var hint: String
 	var role: int = m.operator_role()
+	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
+	var k_low := GameProfile.Controls.key_label("stance_low")
+	var k_high := GameProfile.Controls.key_label("stance_high")
+	var k_use := GameProfile.Controls.key_label("interact")
+	var k_ping := GameProfile.Controls.key_label("ping_wheel")
 	if seat == 1:
-		var status: String = "G   " + (m.line("Shield","방어막") if m.charge <= 0. else str(ceili(m.charge)))
-		_plate(Vector2(size.x-104,43),147,40)
-		_text(Vector2(size.x-104,43),status,19,UI.MINT if m.charge <= 0. else UI.PAPER)
+		var sp := Vector2(size.x-108,43)
+		_plate(sp,186,42,UI.MINT if m.shield > 0. else DARK)
+		if m.charge <= 0.:
+			var kw := _keycap(Vector2(sp.x - 42., sp.y), k_tuck, UI.YELLOW, 16)
+			_text(Vector2(sp.x + kw * .30 + 12., sp.y), m.line("Shield","방어막"), 18, UI.INK if m.shield > 0. else UI.MINT)
+		else:
+			_text(sp, m.line("Shield","방어막") + "   %d" % ceili(m.charge), 18, UI.PAPER)
 	if not m.inside():
 		var delta: Vector3 = rig.to_local(m.waypoint())
 		var vec := Vector2(delta.x,delta.z)
@@ -43,10 +52,10 @@ func _draw() -> void:
 			m.line("Left or right? Pick a washer","왼쪽이나 오른쪽 세탁기로 가요"),
 			m.line("Head for the dryer","건조기로 이동해요")][m.step]
 		if zone == "foam":
-			hint = m.line("Hold C to grip the suds","C를 눌러 거품을 버텨요")
+			hint = m.line("Hold %s to grip the suds" % k_low,"%s를 눌러 거품을 버텨요" % k_low)
 		elif zone == "brush":
 			role = 1
-			hint = m.line("Brush ahead! G to shield","청소 솔 주의! G로 방어해요")
+			hint = m.line("Brush ahead! %s / RMB to shield" % k_tuck,"청소 솔 주의! %s / 우클릭 방어" % k_tuck)
 	elif m.step == 1:
 		if seat == 2:
 			_plate(p,215,48)
@@ -62,23 +71,23 @@ func _draw() -> void:
 		else:
 			_plate(p,215,48)
 			_text(p,m.localize_ping("wash/%d"%m.setting),22,UI.YELLOW)
-		hint = m.line("Hold F or left click. Release at the cycle count.","F나 좌클릭을 꾹 누르고 원하는 세탁 횟수에서 놓아요")
+		hint = m.line("Hold LMB / %s. Release at the cycle count." % k_use,"좌클릭 / %s 꾹 누르고 원하는 세탁 횟수에서 놓아요" % k_use)
 		if seat == 2:
 			role = 2
-			hint = m.line("Z  Tell Arms the cycle count","Z  몸통에게 세탁 횟수를 알려요")
+			hint = m.line("%s / MMB  Tell Arms the cycle count" % k_ping,"%s / 휠클릭  몸통에게 세탁 횟수를 알려요" % k_ping)
 	elif m.step == 2 and m.phase == 0:
-		hint = m.line("C  Low    Space  High    F  Anchor","C  아래    Space  위    F  고정")
+		hint = m.line("Wheel / %s / %s  Height    LMB / %s  Anchor" % [k_low, k_high, k_use],"휠 · %s 아래 · %s 위    좌클릭 / %s  고정" % [k_low, k_high, k_use])
 		if seat == 1:
 			_plate(p,202,48)
 			_text(p,m.localize_ping("dry/%d"%m.clue(1)),22,UI.MINT)
 			role = 1
-			hint = m.line("Z  Tell Legs the height","Z  다리에게 높이를 알려요")
+			hint = m.line("%s / MMB  Tell Legs the height" % k_ping,"%s / 휠클릭  다리에게 높이를 알려요" % k_ping)
 		elif seat == 2:
 			var level := ["low","mid","high"].find(rig.height_stance)
 			_plate(p,185,48)
 			_text(p,tr(m.HEIGHTS[maxi(0,level)]),22,UI.YELLOW)
 	else:
-		hint = m.line("R  Reel in the sock","R  양말 낚기") if m.step==0 else m.line("R  Shoot for the dryer","R  건조기로 발사")
+		hint = m.line("LMB / %s  Reel in the sock" % k_use,"좌클릭 / %s  양말 낚기" % k_use) if m.step==0 else m.line("LMB / %s  Shoot for the dryer" % k_use,"좌클릭 / %s  건조기로 발사" % k_use)
 		if seat == 0:
 			var a: float = m.aim_error()
 			_plate(p,239,36)
@@ -87,7 +96,7 @@ func _draw() -> void:
 			var offset: float = 0. if m.aligned() else clampf(-a*85.,-94.,94.)
 			_disc(p+Vector2(offset,0),8.,UI.YELLOW)
 			if not m.aligned():
-				hint = m.line("J / L   Line up the yellow dot","J / L   노란 점을 가운데로")
+				hint = m.line("Move mouse   Line up the yellow dot","마우스로 노란 점을 가운데로")
 	if m.game.hud._speech_left > 0. or m.game.lobby.chat_visible() or m.game.hud._bot.visible:
 		return
 	_action_strip(hint,role)

@@ -3,13 +3,20 @@ extends Node
 ## Local records are kept separate from scene state and from QA sessions.
 const FONT_PATH := "res://assets/fonts/Jua-Regular.ttf"
 const English = preload("res://scripts/English.gd")
+const Controls = preload("res://scripts/Controls.gd")
 const LANGUAGES := ["en","ko"]
 const FPS_LIMITS := [60,120]
 const DEFAULT_FPS := 60
+const GRAPHICS_PRESETS := ["high","medium","low"]
 # A comment keeps old ConfigFile readers working. It also distinguishes a
 # valid empty profile from a torn write that happens to parse as an empty CFG.
 const STAMP := "; trio-v1 sha256 "
+signal graphics_changed
 var language := "en"
+var graphics_preset := "high"
+var outline_enabled := true
+var mirror_enabled := true
+var rumble_enabled := true
 var file := ConfigFile.new()
 var save_path := "user://trio.cfg"
 var font: Font
@@ -19,6 +26,7 @@ var temporary := false
 
 
 func _ready() -> void:
+	Controls.install()
 	temporary = DisplayServer.get_name() == "headless"
 	if OS.has_feature("editor"):
 		for arg in OS.get_cmdline_user_args():
@@ -31,12 +39,20 @@ func _ready() -> void:
 	if not temporary or save_path.ends_with("-qa.cfg"):
 		temporary = false
 		_load_profile()
+		Controls.load_saved()
 		if OS.get_cmdline_args().has("--resolution") == false and setting("fullscreen", false):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		if file.has_section_key("options","vsync"):
 			apply_vsync(setting("vsync",true))
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_args().has("--max-fps"):
 		apply_fps_limit(setting("fps_limit",DEFAULT_FPS),false)
+	var saved_preset := str(setting("graphics_preset","high"))
+	apply_graphics(saved_preset, false)
+	if file.has_section_key("options","outline_enabled"):
+		set_outline_enabled(bool(setting("outline_enabled",outline_enabled)), false)
+	if file.has_section_key("options","mirror_enabled"):
+		set_mirror_enabled(bool(setting("mirror_enabled",mirror_enabled)), false)
+	rumble_enabled = bool(setting("rumble_enabled",true))
 
 	English.install()
 	var preferred: String = setting("language","en")
@@ -68,6 +84,74 @@ func apply_fps_limit(limit: int, persist := true) -> void:
 func apply_vsync(enabled: bool) -> void:
 	if DisplayServer.get_name() != "headless" and not OS.get_cmdline_args().has("--disable-vsync"):
 		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if enabled else DisplayServer.VSYNC_DISABLED)
+
+
+func apply_graphics(preset: String, persist := true) -> void:
+	graphics_preset = preset if preset in GRAPHICS_PRESETS else "high"
+	outline_enabled = graphics_preset != "low"
+	mirror_enabled = graphics_preset != "low"
+	if DisplayServer.get_name() != "headless":
+		var vp := get_viewport()
+		if vp != null:
+			match graphics_preset:
+				"low":
+					vp.msaa_3d = Viewport.MSAA_DISABLED
+					vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+					RenderingServer.directional_shadow_atlas_set_size(1024, true)
+				"medium":
+					vp.msaa_3d = Viewport.MSAA_2X
+					vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+					RenderingServer.directional_shadow_atlas_set_size(2048, true)
+				_:
+					vp.msaa_3d = Viewport.MSAA_4X
+					vp.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+					RenderingServer.directional_shadow_atlas_set_size(4096, true)
+	if persist:
+		file.set_value("options","graphics_preset",graphics_preset)
+		file.set_value("options","outline_enabled",outline_enabled)
+		file.set_value("options","mirror_enabled",mirror_enabled)
+		save()
+	graphics_changed.emit()
+
+
+func set_outline_enabled(on: bool, persist := true) -> void:
+	outline_enabled = on
+	if persist:
+		set_option("outline_enabled", on)
+	graphics_changed.emit()
+
+
+func set_mirror_enabled(on: bool, persist := true) -> void:
+	mirror_enabled = on
+	if persist:
+		set_option("mirror_enabled", on)
+	graphics_changed.emit()
+
+
+func set_rumble_enabled(on: bool, persist := true) -> void:
+	rumble_enabled = on
+	if not on and DisplayServer.get_name() != "headless":
+		for pad in Input.get_connected_joypads():
+			Input.stop_joy_vibration(pad)
+	if persist:
+		set_option("rumble_enabled", on)
+
+
+func vfx_scale() -> float:
+	match graphics_preset:
+		"low": return 0.25
+		"medium": return 0.55
+		_: return 1.0
+
+
+func rumble(weak: float, strong: float, duration := 0.08) -> void:
+	if DisplayServer.get_name() == "headless" or not rumble_enabled:
+		return
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return
+	var scale := 0.5 if bool(setting("reduce_motion",false)) else 1.0
+	Input.start_joy_vibration(pads[0], clampf(weak * scale, 0.0, 1.0), clampf(strong * scale, 0.0, 1.0), clampf(duration, 0.02, 0.6))
 
 
 func set_language(code: String, persist := true) -> void:

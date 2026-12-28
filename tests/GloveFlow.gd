@@ -59,7 +59,7 @@ func unit() -> void:
 		sense.button(MOUSE_BUTTON_LEFT,false)
 		check(sense.turn==0. and sense.lift==0. and sense.pulse==0.,"no click clue")
 		sense.button(MOUSE_BUTTON_RIGHT,true)
-		for i in 12: sense.update(1./60.,false)
+		for i in 4: sense.update(1./60.,false)
 		check(sense.pulse==0.,"short squeeze")
 		sense.button(MOUSE_BUTTON_RIGHT,false)
 		sense.button(MOUSE_BUTTON_LEFT,true)

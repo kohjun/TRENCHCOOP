@@ -208,7 +208,7 @@ func _prediction() -> void:
 		# Walk sideways so the path is perpendicular to the coat's facing.
 		rig.position.x = 8.
 		rig.rotation.y = PI*.5
-		_key(KEY_E,true)
+		_key(KEY_D,true)
 		await _ticks(36)
 		var start: Vector3 = rig.position
 		incidents.begin_incident(4)
@@ -216,12 +216,12 @@ func _prediction() -> void:
 		lead.y = 0.
 		_check(-lead.z>4. and absf(lead.x)<.01 and absf(incidents.axis.x)>.99,"lead follows lateral motion")
 		if stop:
-			_key(KEY_E,false)
+			_key(KEY_D,false)
 		for tick in 310:
 			if incidents.card < 0:
 				break
 			await get_tree().physics_frame
-		_key(KEY_E,false)
+		_key(KEY_D,false)
 		var travel: float = start.z-rig.position.z
 		_check(incidents.banner==("dodge" if stop else "miss") and incidents.card<0,"predicted interception")
 		_check(travel<.3 if stop else absf(travel+lead.z)<.95,"actual approach to intercept")

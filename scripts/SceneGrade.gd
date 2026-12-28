@@ -5,17 +5,20 @@ extends RefCounted
 const STUDIO := -1
 const DEPOT := 2
 const PORT := 3
+const ENCORE := 4
 const KEY := {
 	STUDIO: [Color("ffe4c8"),1.58,Color("f3ddff"),.47,Color("ffe4d5")],
 	1: [Color("fff2d6"),1.7,Color("dbd6fa"),.44,Color("dbedff")],
 	DEPOT: [Color("c4eaff"),1.62,Color("c2d1ff"),.50,Color("adddff")],
-	PORT: [Color("ffdfcf"),1.32,Color("c7baff"),.41,Color("8176d1")]
+	PORT: [Color("ffdfcf"),1.32,Color("c7baff"),.41,Color("8176d1")],
+	ENCORE: [Color("ffe4f1"),1.48,Color("cab6f7"),.48,Color("6c5aa6")]
 }
 const TINT := {
 	STUDIO: [Color("efdfed"),Color(1.05,1.,.95),Color("32162b")],
 	1: [Color(.93,.95,1.06),Color(1.04,1.01,.95),Color(.16,.09,.21)],
 	DEPOT: [Color(.84,.94,1.08),Color(.99,1.03,1.06),Color("152049")],
-	PORT: [Color(.94,.85,1.13),Color(1.05,.99,1.04),Color("180e36")]
+	PORT: [Color(.94,.85,1.13),Color(1.05,.99,1.04),Color("180e36")],
+	ENCORE: [Color(.91,.87,1.08),Color(1.06,.99,1.03),Color("26133a")]
 }
 
 var environment: Environment
@@ -74,10 +77,10 @@ func apply(place: int, rig) -> void:
 	environment.ambient_light_color = lighting[2]
 	environment.ambient_light_energy = lighting[3]
 	environment.fog_light_color = lighting[4]
-	environment.fog_density = .0033 if stage == DEPOT else (.0004 if stage == PORT else .0016)
-	environment.glow_intensity = .62 if stage == PORT else .55
+	environment.fog_density = .0033 if stage == DEPOT else (.0004 if stage == PORT else (.0012 if stage == ENCORE else .0016))
+	environment.glow_intensity = .64 if stage == ENCORE else (.62 if stage == PORT else .55)
 	environment.glow_hdr_threshold = 1.15 if stage == DEPOT else 1.05
-	environment.adjustment_saturation = 1.03 if stage == DEPOT else 1.06
+	environment.adjustment_saturation = 1.03 if stage == DEPOT else (1.07 if stage == ENCORE else 1.06)
 	environment.adjustment_contrast = 1.025 if stage == PORT else 1.
 	for camera: Camera3D in [rig.cam_head,rig.cam_arms]:
 		var lens := camera.get_meta("lens") as ShaderMaterial
@@ -86,9 +89,10 @@ func apply(place: int, rig) -> void:
 		lens.set_shader_parameter("shadow_grade",tint[0])
 		lens.set_shader_parameter("light_grade",tint[1])
 		lens.set_shader_parameter("outline_color",tint[2])
-		lens.set_shader_parameter("vignette_strength",.26 if stage == PORT else .20)
+		lens.set_shader_parameter("outline_opacity",0.98 if GameProfile.outline_enabled else 0.0)
+		lens.set_shader_parameter("vignette_strength",.26 if stage == PORT else (.22 if stage == ENCORE else .20))
 		lens.set_shader_parameter("haze_color",lighting[4])
-		lens.set_shader_parameter("haze_amount",.105 if stage == DEPOT else (.052 if stage == PORT else .0))
+		lens.set_shader_parameter("haze_amount",.105 if stage == DEPOT else (.052 if stage == PORT else (.036 if stage == ENCORE else .0)))
 	for lamp in _accents:
 		lamp.hide()
 	match stage:
@@ -101,6 +105,9 @@ func apply(place: int, rig) -> void:
 		PORT:
 			_light(0,Vector3(-1.,3.2,-11.7),Color("73eaff"),2.4,7.)
 			_light(1,Vector3(1.,2.5,8.2),Color("fd78df"),1.8,6.)
+		ENCORE:
+			_light(0,Vector3(0.,3.6,-6.2),Color("7affec"),1.85,6.8)
+			_light(1,Vector3(0.,2.9,1.8),Color("ffd67a"),1.5,6.2)
 		_:
 			_light(0,Vector3(7.35,3.7,5.35),Color("ffdda0"),.8,5.)
 			_light(1,Vector3(-4.5,3.8,8.),Color("bcfaff"),.4,4.2)

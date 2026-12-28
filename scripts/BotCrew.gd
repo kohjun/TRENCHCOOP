@@ -164,7 +164,7 @@ func _incident() -> void:
 				_turn = .32
 				break
 	if event.can_press(_human):
-		say((_human+1)%3,"Your turn! Press B!","네 차례야! 지금 B 눌러!")
+		say((_human+1)%3,"Your turn! Press Space!","네 차례야! 지금 Space 눌러!")
 
 
 func _fix_face(delta: float) -> void:
@@ -186,7 +186,7 @@ func _cover() -> void:
 	if _human != LEGS:
 		stance = -1
 	match _human:
-		HEAD: say(ARMS,"Fix your disguise, then tip your hat with R!","변장부터 고치고 R로 모자를 살짝 들어 줘!")
+		HEAD: say(ARMS,"Fix your disguise (RMB/F), then tip your hat with E!","변장부터 고치고(우클릭/F) E로 모자를 살짝 들어 줘!")
 		ARMS: say(HEAD,"Quick, hold Shift to hide our hands!","손 보이겠다! Shift 꾹 눌러 줘!")
 		LEGS: say(HEAD,"Hold C! We need to duck!","C 꾹 눌러! 우리 좀 숙이자!")
 
@@ -234,7 +234,7 @@ func _shelf(delta: float) -> void:
 	if not relay.ready(item.item_id):
 		_ready_time = 0.
 		if _human == HEAD:
-			say(ARMS,"Hold X for a closer look. R to take it, N to skip.","X를 꾹 눌러 봐. 이거면 R, 다른 걸 보려면 N이야.")
+			say(ARMS,"Press E for a closer look. R to take it, N to skip.","E를 눌러 포장을 봐. 이거면 R, 다른 걸 보려면 N이야.")
 		return
 	if relay.felt_id != item.item_id:
 		say(ARMS,"Let me feel it first…","잠깐, 만져 볼게.")
@@ -245,13 +245,14 @@ func _shelf(delta: float) -> void:
 		_ready_time = 0.
 		_cooldown = .65
 	elif game.hud.inspection.visible:
-		say(ARMS,"Let go of X and I’ll grab it!","X를 놓으면 내가 집을게!")
+		say(ARMS,"Close the pack with E and I’ll grab it!","E로 포장을 닫으면 내가 집을게!")
 	else:
 		say(ARMS,"I'll take it!","내가 집을게!")
 
 
 func _guide_legs(item: Node3D, stand: Vector3, tag: String) -> void:
 	var rig = game.rig
+	var classic: bool = rig.classic_legs
 	var here: Vector3 = rig.global_position
 	here.y = 0.
 	stand.y = 0.
@@ -260,9 +261,14 @@ func _guide_legs(item: Node3D, stand: Vector3, tag: String) -> void:
 	_guide = Vector2(local.x,local.z)
 	var bay: int = item.bay_id
 	if game.mart.plate_at(here) != bay:
-		say(HEAD,"%s! Walk with W/S, turn with A/D. N to skip."%tag,"%s 칸이야! W/S로 걷고 A/D로 돌아 봐. 다음 건 N이야."%tag)
+		if classic:
+			say(HEAD,"%s! Walk with W/S, turn with A/D. N to skip."%tag,"%s 칸이야! W/S로 걷고 A/D로 돌아 봐. 다음 건 N이야."%tag)
+		else:
+			say(HEAD,"%s! Walk with WASD, steer with mouse. N to skip."%tag,"%s 칸이야! WASD로 걷고 마우스로 방향을 돌려 봐. 다음 건 N이야."%tag)
 	elif not game.team.sampled_bay(bay):
-		say(ARMS,"%s! Stomp with F to get your bearings."%tag,"%s 칸이야! 여기서 F로 발을 굴려 봐."%tag)
+		var stomp := "F" if classic else "LMB / E"
+		var stomp_ko := "F" if classic else "좌클릭 / E"
+		say(ARMS,"%s! Stomp with %s to get your bearings."%[tag,stomp],"%s 칸이야! 여기서 %s로 발을 굴려 봐."%[tag,stomp_ko])
 	elif game.team._sample_lock > 0.:
 		say(HEAD,"Hold still a sec…","잠깐만 그대로 있어 줘…")
 	elif here.distance_to(stand) > .26:
@@ -273,13 +279,18 @@ func _guide_legs(item: Node3D, stand: Vector3, tag: String) -> void:
 			side = "S"
 		say(HEAD,"%s! Tap %s to get closer, or N to skip."%[tag,side],"%s 칸까지 %s로 조금만 더! 다른 건 N으로 보자."%[tag,side])
 	elif absf(_yaw(item.home_pos)) > .10:
-		var turn := "A" if _yaw(item.home_pos) > 0 else "D"
-		say(HEAD,"%s! Turn with %s to face it, or N to skip."%[tag,turn],"%s 칸을 보게 %s로 돌아 줘. 다른 건 N으로 보자."%[tag,turn])
+		if classic:
+			var turn := "A" if _yaw(item.home_pos) > 0 else "D"
+			say(HEAD,"%s! Turn with %s to face it, or N to skip."%[tag,turn],"%s 칸을 보게 %s로 돌아 줘. 다른 건 N으로 보자."%[tag,turn])
+		else:
+			var dir_en := "left" if _yaw(item.home_pos) > 0 else "right"
+			var dir_ko := "왼쪽" if _yaw(item.home_pos) > 0 else "오른쪽"
+			say(HEAD,"%s! Turn mouse %s to face it, or N to skip."%[tag,dir_en],"%s 칸을 보게 마우스를 %s으로 돌려 줘. 다른 건 N으로 보자."%[tag,dir_ko])
 	elif item.height_tier != rig.height_stance:
-		say(HEAD,["Hold C so we can reach the bottom row.","Let go of C and Space for the middle row.","Hold Space to reach the top row."][item.row_idx]+" Press N to skip.",
-			["아래칸이야. C를 꾹 눌러 줘.","가운데 칸이야. C랑 Space에서 손을 떼 줘.","위칸이야. Space를 꾹 눌러 줘."][item.row_idx]+" 다른 건 N으로 보자.")
+		say(HEAD,["Scroll down (or hold C) for bottom row.","Scroll to middle row.","Scroll up (or hold Space) for top row."][item.row_idx]+" Press N to skip.",
+			["아래칸이야. 휠을 내리거나 C를 꾹 눌러 줘.","가운데 칸이야. 휠로 중간 높이에 맞춰 줘.","위칸이야. 휠을 올리거나 Space를 꾹 눌러 줘."][item.row_idx]+" 다른 건 N으로 보자.")
 	elif game.team.can_brace(item):
-		say(ARMS,"I’ll shake it! Press X to compare, R to take it or N to skip.","흔들어 볼게! X로 주문 소리랑 비교해 봐. 이거면 R, 다음 건 N이야.")
+		say(ARMS,"I’ll shake it! Right-click to compare, R to take it or N to skip.","흔들어 볼게! 우클릭으로 주문 소리랑 비교해 봐. 이거면 R, 다음 건 N이야.")
 	else:
 		say(ARMS,"Stand still so I can reach it. Press N to skip.","손이 닿게 잠깐 멈춰 줘. 다른 건 N으로 보자.")
 
@@ -299,7 +310,7 @@ func _carry() -> void:
 	if not game._near_checkout():
 		say(ARMS,"Follow the yellow marker to checkout.","노란 표시를 따라 계산대로 가 줘.")
 	elif _human == ARMS:
-		say(LEGS,"We’re here! Press G to set it on the belt.","다 왔다! G로 벨트에 올려 줘.")
+		say(LEGS,"We’re here! Press E to set it on the belt.","다 왔다! E로 벨트에 올려 줘.")
 	elif not rig.arms_tucked and _cooldown <= 0.:
 		rig._do_arms_place()
 		_cooldown = .55
@@ -319,16 +330,18 @@ func _checkout() -> void:
 		return
 	if not relay.tuned:
 		if _human == LEGS:
-			say(ARMS,"Can you stop the belt with F?","F로 벨트 좀 멈춰 줄래?")
+			var stomp := "F" if rig.classic_legs else "LMB / E"
+			var stomp_ko := "F" if rig.classic_legs else "좌클릭 / E"
+			say(ARMS,"Can you stop the belt with %s?"%stomp,"%s로 벨트 좀 멈춰 줄래?"%stomp_ko)
 		elif _cooldown <= 0. and game.stomp_cooldown <= 0.:
 			game._resolve_input(LEGS,"",-3,relay.revision)
 			_cooldown = .65
 		return
 	if not relay.face_clear(rig):
 		if _human == HEAD:
-			say(ARMS,"Quick! Fix the red bits with Q, E or F.","들키겠다! Q, E, F로 빨간 곳부터 고쳐 줘.")
+			say(ARMS,"Quick! Right-click or press F to fix the red bits.","들키겠다! 우클릭이나 F로 빨간 곳부터 고쳐 줘.")
 	elif _human == ARMS:
-		say(HEAD,"Press F to hand it over. Fingers crossed!","F로 건네 줘. 제발 맞아라!")
+		say(HEAD,"Press E (or left-click) to hand it over. Fingers crossed!","E(또는 좌클릭)로 건네 줘. 제발 맞아라!")
 	elif _cooldown <= 0. and not rig.arms_tucked:
 		rig._do_arms_grab_or_pay()
 

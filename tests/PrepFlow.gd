@@ -272,7 +272,7 @@ func _turn(yaw: float) -> void:
 	var offset := wrapf(yaw - main.rig.rotation.y, -PI, PI)
 	if absf(offset) < .022:
 		return
-	var key := KEY_A if offset > 0. else KEY_D
+	var key := KEY_LEFT if offset > 0. else KEY_RIGHT
 	_key(key,true)
 	while absf(wrapf(yaw - main.rig.rotation.y, -PI, PI)) > .022:
 		await get_tree().physics_frame
@@ -391,8 +391,8 @@ func _handoff() -> void:
 	if seat == 0:
 		_tap(KEY_F)
 	if seat == 2:
-		for key in [KEY_Q,KEY_E,KEY_F]:
-			_tap(key)
+		for _i in 3:
+			_tap(KEY_F)
 	await _wait_for(func(): return main.relay.tuned and main.relay.face_clear(main.rig), "Legs tune, Head repairs disguise")
 	if seat == 0:
 		_say("진동 확인")
