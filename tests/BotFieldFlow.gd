@@ -95,5 +95,5 @@ func _crane(seat: int) -> void:
 	elif seat == 1:
 		await _grip_to(field.clue(2))
 	else:
-		_adjust(field.setting,field.clue(1),3,KEY_Q,KEY_E)
+		_adjust(field.setting,field.clue(1),3,KEY_LEFT,KEY_RIGHT)
 		_press(KEY_R)

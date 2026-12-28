@@ -22,6 +22,7 @@ var _tint: ColorRect
 var _notice: Label
 var _chat
 var _page := ""
+var _listening_action := ""
 var _time := 0.0
 var _logo: TextureRect
 var _trio: Trio
@@ -319,6 +320,7 @@ func _close() -> void:
 		_prep.queue_free()
 		_prep = null
 	_page = ""
+	_listening_action = ""
 	_notice.show()
 	_sheet.hide()
 	_tint.hide()
@@ -337,6 +339,16 @@ func _input(event: InputEvent) -> void:
 		return
 	if _chat.editing:
 		return
+	if _page == "keybinds" and not _listening_action.is_empty():
+		get_viewport().set_input_as_handled()
+		if event.keycode == KEY_ESCAPE:
+			_listening_action = ""
+			_keybinds()
+			return
+		if GameProfile.Controls.rebind(_listening_action, event.keycode):
+			_listening_action = ""
+			_keybinds()
+		return
 	if _page == "guide" and not main.mission.active and event.keycode in [KEY_1,KEY_2,KEY_3,KEY_4,KEY_LEFT,KEY_RIGHT]:
 		get_viewport().set_input_as_handled()
 		var target: int = event.keycode - KEY_1
@@ -354,6 +366,8 @@ func _input(event: InputEvent) -> void:
 			_cancel_join()
 		elif _page == "stickers":
 			_records()
+		elif _page == "keybinds":
+			_settings()
 		elif _page == "internet":
 			_room()
 		elif _page == "room" and is_instance_valid(_entry) and _entry.has_focus():
@@ -362,6 +376,9 @@ func _input(event: InputEvent) -> void:
 			_leave()
 		elif _page != "":
 			_back()
+		elif main.playing and main.hud.inspection.visible:
+			main.hud.inspection.clear(true)
+			main._inspect_hold_x = false
 		elif main.playing:
 			_pause()
 	elif event.keycode in [KEY_ENTER, KEY_KP_ENTER] and _page in ["room","prep"] and is_instance_valid(_entry) and _entry.is_inside_tree() and not _entry.has_focus():
@@ -624,13 +641,83 @@ func _settings() -> void:
 	,UI.PAPER,43,20,"talk_head")
 	UI.label(display,"시점 조작",23,UI.PURPLE)
 	_slider(display,"시점 감도","look_speed",main.rig.look_speed,25,200)
+	var look_row := UI.row(display,8)
 	var invert: bool = main.rig.invert_y
-	UI.btn(display,tr("상하 반전") + "    " + tr("켜짐" if invert else "꺼짐"),func():
+	var inv_btn := UI.btn(look_row,tr("상하 반전") + "  " + tr("켜짐" if invert else "꺼짐"),func():
 		GameProfile.set_option("invert_y",not invert)
 		main.rig.load_look_options()
 		_settings()
-	,UI.MINT if invert else UI.PAPER,43,20).name = "InvertY"
-	UI.btn(list,"돌아가기",_back,UI.YELLOW)
+	,UI.MINT if invert else UI.PAPER,43,18)
+	inv_btn.name = "InvertY"
+	var classic: bool = main.rig.classic_legs
+	var legs_btn := UI.btn(look_row,tr("다리 회전") + "  " + tr("키보드" if classic else "마우스"),func():
+		GameProfile.set_option("classic_legs",not classic)
+		main.rig.load_look_options()
+		_settings()
+	,UI.YELLOW if classic else UI.MINT,43,18)
+	legs_btn.name = "ClassicLegs"
+	legs_btn.tooltip_text = tr("마우스: 마우스로 회전 · A/D 옆걸음 / 키보드: A/D 회전 · Q/E 옆걸음")
+	var nav := UI.row(list,12)
+	var kb := UI.btn(nav,"키 설정",_keybinds,UI.SKY,48,20)
+	kb.name = "Keybinds"
+	kb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var back_btn := UI.btn(nav,"돌아가기",_back,UI.YELLOW,48,20)
+	back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _keybinds(keep_listen := false) -> void:
+	if not keep_listen:
+		_listening_action = ""
+	var list := _panel("keybinds","키 설정",880,"menu_settings")
+	var modes := UI.row(list,12)
+	var classic: bool = main.rig.classic_legs
+	var legs_btn := UI.btn(modes,tr("다리 회전") + "    " + tr("키보드" if classic else "마우스"),func():
+		GameProfile.set_option("classic_legs",not classic)
+		main.rig.load_look_options()
+		_keybinds()
+	,UI.YELLOW if classic else UI.MINT,44,19)
+	legs_btn.name = "KeybindClassicLegs"
+	legs_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var st_toggle: bool = main.rig.stance_toggle
+	var st_btn := UI.btn(modes,tr("높이 조작") + "    " + tr("토글" if st_toggle else "홀드"),func():
+		GameProfile.set_option("stance_toggle",not st_toggle)
+		main.rig.load_look_options()
+		_keybinds()
+	,UI.MINT if st_toggle else UI.PAPER,44,19)
+	st_btn.name = "StanceToggle"
+	st_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",22)
+	grid.add_theme_constant_override("v_separation",10)
+	list.add_child(grid)
+	for entry in GameProfile.Controls.REBINDABLE:
+		var action: String = entry[0]
+		var desc: String = entry[1]
+		var row := UI.row(grid,10)
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var lbl := UI.label(row,desc,19,UI.INK)
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var waiting := _listening_action == action
+		var cap := tr("키 입력…") if waiting else GameProfile.Controls.key_label(action)
+		var btn := UI.btn(row,cap,func():
+			_listening_action = "" if waiting else action
+			_keybinds(not waiting)
+		,UI.CORAL if waiting else UI.PAPER,42,18)
+		btn.name = "Rebind_" + action
+		btn.custom_minimum_size.x = 128
+		if not waiting:
+			btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	UI.label(list,"Esc로 취소 · 좌/우클릭과 휠 조작은 기본 유지돼요",16,UI.PURPLE,true)
+	var foot := UI.row(list,12)
+	var reset_btn := UI.btn(foot,"기본값 복원",func():
+		GameProfile.Controls.reset_all()
+		_keybinds()
+	,UI.PAPER,46,19)
+	reset_btn.name = "ResetKeys"
+	reset_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var done_btn := UI.btn(foot,"돌아가기",_settings,UI.YELLOW,46,19)
+	done_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 
 func _frame_limit_buttons(parent: Control, sync: bool) -> void:

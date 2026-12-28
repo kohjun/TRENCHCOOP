@@ -341,7 +341,7 @@ func _tick_grip(delta: float) -> void:
 		if NetworkManager.local_role != 1 or game.input_blocked:
 			_interrupt_grip()
 			return
-		if not (Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
+		if not (GameProfile.Controls.is_pressed("interact") or Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
 			_local_grip = false
 			if NetworkManager.is_host_or_solo():
 				_release_grip(notch())
@@ -540,7 +540,7 @@ func tick(delta: float) -> void:
 		if cold and step > 0 and shield <= 0.:
 			heat = minf(1.,heat+delta*.014)
 			if host and heat >= 1.:
-				_hit("냉각 경고! 몸통 G로 열을 빼요",true)
+				_hit("냉각 경고! 몸통 Shift / 우클릭으로 열을 빼요",true)
 		if host and phase > 0 and not inside():
 			phase = 0
 			game.rig.brace = 0

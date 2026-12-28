@@ -69,8 +69,8 @@ func run() -> void:
 	check(game.hud._rehearsal.visible, "4-beat rehearsal bar visible at spawn")
 	check(not coach.beat_done(0) and coach.active_beat() == 0, "starts on Beat 1 warmup")
 
-	# Beat 1: Head Q fix, Arms Shift tuck, Legs F stomp + Space stance.
-	tap(KEY_Q)
+	# Beat 1: Head F fix, Arms Shift tuck, Legs F stomp + Space stance.
+	tap(KEY_F)
 	await dt(2)
 	check(coach.has(Coach.HEAD_READY), "Beat 1 Head ready")
 	tap(KEY_2)
@@ -135,21 +135,21 @@ func run() -> void:
 	check(coach.shake_ping_left > 0., "Arms receives shake-heard confirmation")
 	check(coach.beat_done(1), "Beat 2 complete")
 
-	# Beat 3: Carry past cardboard guard with Shift tucked + clear safe B drill.
+	# Beat 3: Carry past cardboard guard with Shift tucked + clear safe Space drill.
 	var before_stickers := GameProfile.mishap_stickers()
 	game.departed = true
 	rig.position = Vector3(-.5, .1, -1.8)
 	key(KEY_SHIFT, true)
 	await dt(8)
 	check(coach.has(Coach.CARRY_TUCK), "Beat 3 Arms carry tuck milestone")
-	check(game.mishaps.practice_drill and game.mishaps.card == 0, "safe practice B drill triggers mid-studio")
+	check(game.mishaps.practice_drill and game.mishaps.card == 0, "safe practice drill triggers mid-studio")
 	check(game.mishaps.cue.visible, "practice drill cue visible")
 	for role_key in [KEY_1, KEY_2, KEY_3]:
 		tap(role_key)
 		await dt(2)
-		tap(KEY_B)
+		tap(KEY_SPACE)
 		await dt(2)
-	check(coach.has(Coach.DRILL_SAVED) and coach.beat_done(2), "Beat 3 safe B drill cleared")
+	check(coach.has(Coach.DRILL_SAVED) and coach.beat_done(2), "Beat 3 safe drill cleared")
 	check(game.suspicion == 0. and game.mishaps.earned == 0 and GameProfile.mishap_stickers() == before_stickers,
 		"practice drill leaves suspicion and career stickers untouched")
 	key(KEY_SHIFT, false)
@@ -167,20 +167,20 @@ func run() -> void:
 	# Beat 4: Checkout handoff & approval.
 	tap(KEY_2)
 	await dt(2)
-	tap(KEY_G)
+	tap(KEY_E)
 	await dt(150)
 	check(game.belt_scanned and not game.paid, "item scanned on belt")
 	tap(KEY_3)
-	tap(KEY_F)
+	tap(KEY_E)
 	await dt(4)
 	check(coach.has(Coach.BELT_LOCK), "Beat 4 belt locked")
 	tap(KEY_1)
-	for k in [KEY_Q, KEY_E, KEY_F]:
-		tap(k)
+	for _i in 3:
+		tap(KEY_F)
 	await dt(4)
 	check(coach.has(Coach.FACE_CLEAR), "Beat 4 disguise cleared")
 	tap(KEY_2)
-	tap(KEY_F)
+	tap(KEY_E)
 	await dt(10)
 	check(game.reviewing and not game.hud._rehearsal.visible, "rehearsal strip hides during robot review")
 	await dt(185)

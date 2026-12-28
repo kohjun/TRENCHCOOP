@@ -104,8 +104,8 @@ func _systems() -> void:
 		var p := Vector2(x,96. if m.cold and m.step>0 else 43.)
 		var key := "냉각" if m.cold else "보호막"
 		var cooldown := m.shield if m.shield>0. else m.charge
-		_plate(p,169,43,UI.MINT if m.shield>0. else DARK)
-		_text(p,("G   "+tr(key)) if cooldown<=0. else (tr(key)+"   %.1f" % cooldown),20,UI.INK if m.shield>0. else UI.MINT)
+		_plate(p,188,43,UI.MINT if m.shield>0. else DARK)
+		_text(p,("Shift  "+tr(key)) if cooldown<=0. else (tr(key)+"   %.1f" % cooldown),19,UI.INK if m.shield>0. else UI.MINT)
 	if switches:
 		for i in 3:
 			var p := Vector2(129+i*68,49)
@@ -241,16 +241,19 @@ func _receiver() -> void:
 	draw_line(p,cursor,Color("ffd44077"),4.,true)
 	_disc(cursor,13.,UI.YELLOW)
 	_disc(p,42.,UI.MINT if m.in_window(seat) else UI.PAPER)
-	_text(p,"F" if seat==2 else "R",42,UI.INK)
+	_text(p,"E",42,UI.INK)
 
 
 func _hint() -> String:
 	var m := mission
+	var classic: bool = m.game.rig.classic_legs
 	if not m.inside():
 		if seat==2:
-			return tr("W S 이동    A D 회전    Q E 옆걸음    C 고정")
+			if classic:
+				return tr("W S 이동    A D 회전    Q E 옆걸음    C 고정")
+			return tr("W S 이동    A D 옆걸음    마우스 회전    C 고정")
 		if seat==1:
-			return tr("G로 화물 냉각   ·   분출 전 사용" if m.cold else "G로 3초간 분사 보호막 켜기")
+			return tr("Shift / 우클릭으로 화물 냉각   ·   분출 전 사용" if m.cold else "Shift / 우클릭으로 3초간 분사 보호막 켜기")
 		return tr("다리에게 다음 회전과 장애물을 알려요")
 	if m.operator_role()!=seat:
 		if NetworkManager.is_solo and not NetworkManager.bot_test:
@@ -260,11 +263,11 @@ func _hint() -> String:
 			return tr(["1  머리로 전환","2  몸통으로 전환","3  다리로 전환"][next])
 		if m.source_role() == seat:
 			if m.cold:
-				return tr(["Z로 다리에게 높이 전달","Z로 머리에게 배관 번호 전달","Z로 몸통에게 압력 전달"][seat])
-			return tr("Z로 몸통에게 별을 알려요")
+				return tr(["Q / 휠클릭으로 다리에게 높이 전달","Q / 휠클릭으로 머리에게 배관 번호 전달","Q / 휠클릭으로 몸통에게 압력 전달"][seat])
+			return tr("Q / 휠클릭으로 몸통에게 별을 알려요")
 		if m.cold:
 			return tr(["배관 연결 대기","압력 조절 대기","승강기 제동 대기"][m.operator_role()])
 		return tr(["머리의 신호 대기","몸통이 별을 찾고 있어요","다리의 추진 신호 대기"][m.operator_role()])
 	if m.cold:
-		return tr(["Q E 배관 선택   R 가동","F나 좌클릭을 꾹 누르고 원하는 압력에서 놓아요","C 아래   기본 가운데   Space 위   F 제동"][seat])
-	return tr(["초록 구간에서 R로 신호 포착","F나 좌클릭을 꾹 누르고 원하는 별에서 놓아요","초록 구간에서 F로 추진"][seat])
+		return tr(["휠로 배관 선택   좌클릭 / E 가동","좌클릭 / E 꾹 누르고 원하는 압력에서 놓아요","휠 · C 아래 · Space 위   좌클릭 / E 제동"][seat])
+	return tr(["초록 구간에서 좌클릭 / E 신호 포착","좌클릭 / E 꾹 누르고 원하는 별에서 놓아요","초록 구간에서 좌클릭 / E 추진"][seat])

@@ -24,9 +24,9 @@ func run() -> void:
 	edge(KEY_W,true)
 	await shot("en_slip")
 	edge(KEY_W,false)
-	edge(KEY_E,true)
+	edge(KEY_D,true)
 	await wait(.35)
-	edge(KEY_E,false)
+	edge(KEY_D,false)
 	await wait(.65)
 	check(absf(main.ground.snapshot().y)<.01,"counterstep")
 	rig.velocity = Vector3.ZERO

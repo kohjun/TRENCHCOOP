@@ -89,9 +89,9 @@ func _travel(m, pos: Vector3) -> void:
 	if NetworkManager.local_role != 0:
 		pilot.aim_at(goal + Vector3.UP*1.4)
 	elif m.cold:
-		pilot.say(2,"On the pad, send me the height with Z.","발판에 도착하면 Z로 높이를 알려 줘!")
+		pilot.say(2,"On the pad, send me the height with Q or middle-click.","발판에 도착하면 Q나 휠클릭으로 높이를 알려 줘!")
 	else:
-		pilot.say(2,"On the pad, send Arms the star with Z.","발판에 도착하면 Z로 몸통에게 별을 알려 줘!")
+		pilot.say(2,"On the pad, send Arms the star with Q or middle-click.","발판에 도착하면 Q나 휠클릭으로 몸통에게 별을 알려 줘!")
 
 
 func _squeeze(goal: int) -> void:

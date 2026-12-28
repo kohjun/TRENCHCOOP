@@ -3,6 +3,7 @@ extends Node
 ## Local records are kept separate from scene state and from QA sessions.
 const FONT_PATH := "res://assets/fonts/Jua-Regular.ttf"
 const English = preload("res://scripts/English.gd")
+const Controls = preload("res://scripts/Controls.gd")
 const LANGUAGES := ["en","ko"]
 const FPS_LIMITS := [60,120]
 const DEFAULT_FPS := 60
@@ -19,6 +20,7 @@ var temporary := false
 
 
 func _ready() -> void:
+	Controls.install()
 	temporary = DisplayServer.get_name() == "headless"
 	if OS.has_feature("editor"):
 		for arg in OS.get_cmdline_user_args():
@@ -31,6 +33,7 @@ func _ready() -> void:
 	if not temporary or save_path.ends_with("-qa.cfg"):
 		temporary = false
 		_load_profile()
+		Controls.load_saved()
 		if OS.get_cmdline_args().has("--resolution") == false and setting("fullscreen", false):
 			DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 		if file.has_section_key("options","vsync"):

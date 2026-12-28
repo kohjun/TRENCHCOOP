@@ -384,21 +384,21 @@ func run() -> void:
 	check(not main.relay.tuned and not main.reviewing,"lock before stomp")
 	press(KEY_3)
 	await shot("listen")
-	await click("F    벨트 고정")
+	await click("좌클릭 / E   벨트 고정")
 	check(main.relay.tuned, "belt held steady")
 	await wait(.4)
 	await shot("belt_steady")
 	press(KEY_1)
 	await shot("repair")
-	for key in [KEY_Q,KEY_E,KEY_F]:
-		press(key)
+	for _i in 3:
+		press(KEY_F)
 	press(KEY_2)
 	await wait(.2)
 	for key in [KEY_J,KEY_K,KEY_L]:
 		press(key)
 	check(not main.relay.solved and not main.reviewing, "typing cannot submit")
 	await shot("submit")
-	await click("F   직원에게 맡기기")
+	await click("E / 좌클릭   직원에게 맡기기")
 	await shot("review")
 	check(main.relay.solved and main.reviewing and main.hud.review.waiting and not main.paid and main.mart.review_ring.visible,"robot still checking")
 	check(score.scene_name()=="jury", "confirmation starts review music")
@@ -503,8 +503,8 @@ func wrong_checkout() -> void:
 	press(KEY_F)
 	press(KEY_1)
 	await shot("decoy_repair")
-	for key in [KEY_Q,KEY_E,KEY_F]:
-		press(key)
+	for _i in 3:
+		press(KEY_F)
 	press(KEY_2)
 	press(KEY_F)
 	await wait(1.)

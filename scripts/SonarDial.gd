@@ -46,13 +46,15 @@ func refresh(s: Dictionary) -> void:
 	_button.visible = s.stomp_cooldown > 0. or not (shelf_prompt or pending)
 	_button.disabled = s.stomp_cooldown > 0 or (pending and not s.near_checkout)
 	_button.icon = VisualAssets.get_texture("res://assets/icons/foot_plate.svg" if reading else "res://assets/icons/foot_echo.svg")
-	var label := "F   " + tr("위치 파악") if reading and not pending else tr("F   발 구르기")
+	var classic := bool(s.get("classic_legs",false))
+	var key_text := "F" if classic else "E"
+	var label := (key_text + "   " + tr("위치 파악")) if reading and not pending else (key_text + "   " + tr("발 구르기"))
 	if s.stomp_cooldown > 0:
 		var remaining := maxf(.1,s.stomp_cooldown)
 		_button.text = "%.1f" % remaining
 		label = tr("충전   %.1f초") % remaining
 	else:
-		_button.text = "F"
+		_button.text = key_text
 	_button.accessibility_name = label
 	_button.tooltip_text = label
 	queue_redraw()

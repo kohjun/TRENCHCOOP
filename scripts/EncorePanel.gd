@@ -23,9 +23,9 @@ func _draw() -> void:
 	var hint: String
 	var role: int = m.operator_role()
 	if seat == 1:
-		var status: String = "G   " + (m.line("Shield","방어막") if m.charge <= 0. else str(ceili(m.charge)))
-		_plate(Vector2(size.x-104,43),147,40)
-		_text(Vector2(size.x-104,43),status,19,UI.MINT if m.charge <= 0. else UI.PAPER)
+		var status: String = "Shift  " + (m.line("Shield","방어막") if m.charge <= 0. else str(ceili(m.charge)))
+		_plate(Vector2(size.x-104,43),168,40)
+		_text(Vector2(size.x-104,43),status,18,UI.MINT if m.charge <= 0. else UI.PAPER)
 	if not m.inside():
 		var delta: Vector3 = rig.to_local(m.waypoint())
 		var vec := Vector2(delta.x,delta.z)
@@ -46,7 +46,7 @@ func _draw() -> void:
 			hint = m.line("Hold C to grip the suds","C를 눌러 거품을 버텨요")
 		elif zone == "brush":
 			role = 1
-			hint = m.line("Brush ahead! G to shield","청소 솔 주의! G로 방어해요")
+			hint = m.line("Brush ahead! Shift / RMB to shield","청소 솔 주의! Shift / 우클릭 방어")
 	elif m.step == 1:
 		if seat == 2:
 			_plate(p,215,48)
@@ -62,23 +62,23 @@ func _draw() -> void:
 		else:
 			_plate(p,215,48)
 			_text(p,m.localize_ping("wash/%d"%m.setting),22,UI.YELLOW)
-		hint = m.line("Hold F or left click. Release at the cycle count.","F나 좌클릭을 꾹 누르고 원하는 세탁 횟수에서 놓아요")
+		hint = m.line("Hold LMB / E. Release at the cycle count.","좌클릭 / E 꾹 누르고 원하는 세탁 횟수에서 놓아요")
 		if seat == 2:
 			role = 2
-			hint = m.line("Z  Tell Arms the cycle count","Z  몸통에게 세탁 횟수를 알려요")
+			hint = m.line("Q / MMB  Tell Arms the cycle count","Q / 휠클릭  몸통에게 세탁 횟수를 알려요")
 	elif m.step == 2 and m.phase == 0:
-		hint = m.line("C  Low    Space  High    F  Anchor","C  아래    Space  위    F  고정")
+		hint = m.line("Wheel / C / Space  Height    LMB / E  Anchor","휠 · C 아래 · Space 위    좌클릭 / E  고정")
 		if seat == 1:
 			_plate(p,202,48)
 			_text(p,m.localize_ping("dry/%d"%m.clue(1)),22,UI.MINT)
 			role = 1
-			hint = m.line("Z  Tell Legs the height","Z  다리에게 높이를 알려요")
+			hint = m.line("Q / MMB  Tell Legs the height","Q / 휠클릭  다리에게 높이를 알려요")
 		elif seat == 2:
 			var level := ["low","mid","high"].find(rig.height_stance)
 			_plate(p,185,48)
 			_text(p,tr(m.HEIGHTS[maxi(0,level)]),22,UI.YELLOW)
 	else:
-		hint = m.line("R  Reel in the sock","R  양말 낚기") if m.step==0 else m.line("R  Shoot for the dryer","R  건조기로 발사")
+		hint = m.line("LMB / E  Reel in the sock","좌클릭 / E  양말 낚기") if m.step==0 else m.line("LMB / E  Shoot for the dryer","좌클릭 / E  건조기로 발사")
 		if seat == 0:
 			var a: float = m.aim_error()
 			_plate(p,239,36)
@@ -87,7 +87,7 @@ func _draw() -> void:
 			var offset: float = 0. if m.aligned() else clampf(-a*85.,-94.,94.)
 			_disc(p+Vector2(offset,0),8.,UI.YELLOW)
 			if not m.aligned():
-				hint = m.line("J / L   Line up the yellow dot","J / L   노란 점을 가운데로")
+				hint = m.line("Move mouse   Line up the yellow dot","마우스로 노란 점을 가운데로")
 	if m.game.hud._speech_left > 0. or m.game.lobby.chat_visible() or m.game.hud._bot.visible:
 		return
 	_action_strip(hint,role)

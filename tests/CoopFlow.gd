@@ -104,8 +104,8 @@ func _press(key: Key) -> void:
 
 
 func _repair() -> void:
-	for key in [KEY_Q, KEY_E, KEY_F]:
-		_press(key)
+	for _i in 3:
+		_press(KEY_F)
 
 
 func _pick_item(id: String) -> void:
@@ -215,11 +215,7 @@ func _process(delta: float) -> void:
 	_fix_cd -= delta
 	if _fix_cd <= 0.0:
 		_fix_cd = 0.4
-		if rig.mustache_glitch > 0.3:
-			_press(KEY_Q)
-		if rig.eye_glitch > 0.3:
-			_press(KEY_E)
-		if rig.mouth_glitch > 0.3:
+		if rig.mustache_glitch > 0.3 or rig.eye_glitch > 0.3 or rig.mouth_glitch > 0.3:
 			_press(KEY_F)
 
 
@@ -245,13 +241,13 @@ func _steady_coat() -> void:
 	for role in main.mishaps.seat_order:
 		if main.mishaps.can_press(role):
 			_press(keys[role])
-			_press(KEY_B)
+			_press(KEY_SPACE)
 	_press(keys[previous])
 
 
 func _turn(yaw: float) -> void:
 	var diff := wrapf(yaw - rig.rotation.y, -PI, PI)
-	var key := KEY_A if diff > 0 else KEY_D
+	var key := KEY_LEFT if diff > 0 else KEY_RIGHT
 	_key(key, true)
 	while absf(wrapf(yaw - rig.rotation.y, -PI, PI)) > 0.021 and not main.match_ended:
 		_steady_coat()
@@ -290,28 +286,28 @@ func _sidestep() -> void:
 	var yaw: float = rig.rotation.y
 	var right := Vector2(cos(yaw), -sin(yaw))
 	if legs:
-		_key(KEY_Q, true)
+		_key(KEY_A, true)
 	await _wait(.60)
 	var left := _position() - start
-	_check(left.dot(right) < -.48 and absf(left.cross(right)) < .04, "Q steps left without advancing")
+	_check(left.dot(right) < -.48 and absf(left.cross(right)) < .04, "A steps left without advancing")
 	if legs and NetworkManager.is_host_or_solo():
 		_check(absf(rig.velocity.dot(rig.global_basis.x) + 1.6) < .04, "left speed")
 	if legs:
-		_key(KEY_E, true)
+		_key(KEY_D, true)
 	await _wait(.45)
 	var stopped := _position()
 	_check(absf((stopped - start).dot(right) + .96) < .25, "opposing keys cancel")
 	await _wait(.16)
-	_check(_position().distance_to(stopped) < .05, "no drift while Q and E held")
+	_check(_position().distance_to(stopped) < .05, "no drift while A and D held")
 	if legs:
-		_key(KEY_Q, false)
+		_key(KEY_A, false)
 		_key(KEY_SHIFT, true)
 	await _wait(.60)
-	_check((_position() - stopped).dot(right) > .48, "E steps right")
+	_check((_position() - stopped).dot(right) > .48, "D steps right")
 	if legs and NetworkManager.is_host_or_solo():
 		_check(absf(rig.velocity.dot(rig.global_basis.x) - 1.6) < .04, "sprint does not accelerate sidesteps")
 	if legs:
-		_key(KEY_E, false)
+		_key(KEY_D, false)
 		_key(KEY_SHIFT, false)
 	await _wait(.48)
 	_check(_position().distance_to(start) < .24 and absf(rig.rotation.y - yaw) < .01, "sidestep recovery")
@@ -319,33 +315,31 @@ func _sidestep() -> void:
 
 func _solo_sidestep() -> void:
 	var start := _position()
-	# Solo shared movement must still leave Q and E free for face repair.
+	# Q and E stay free for ping and interact in standard mode.
 	for view in [KEY_1, KEY_2]:
 		_press(view)
 		for key in [KEY_Q, KEY_E]:
 			_key(key, true)
 			await _wait(.2)
 			_key(key, false)
-			_check(_position().distance_to(start) < .01, "no sidestep outside legs view")
+			_check(_position().distance_to(start) < .01, "Q/E do not sidestep in standard mode")
 	_press(KEY_3)
 	await _turn(PI * .5)
 	await _sidestep()
 	_key(KEY_C, true)
-	_key(KEY_E, true)
+	_key(KEY_D, true)
 	await _wait(.5)
 	_check(absf(rig.velocity.dot(rig.global_basis.x) - .928) < .04, "crouching slows sidesteps")
 	_key(KEY_C, false)
-	_press(KEY_2)
-	await _wait(.5)
-	_check(rig.velocity.length() < .04, "leaving legs view stops held E")
-	_key(KEY_E, false)
+	_key(KEY_D, false)
+	await _wait(.4)
 	_press(KEY_3)
 	_key(KEY_W, true)
-	_key(KEY_Q, true)
+	_key(KEY_A, true)
 	await _wait(.5)
 	_check(absf(rig.velocity.length() - rig.MOVE_SPEED) < .06 and rig.velocity.dot(rig.global_basis.x) < -1., "diagonal speed capped")
 	_key(KEY_W, false)
-	_key(KEY_Q, false)
+	_key(KEY_A, false)
 	await _wait(.5)
 	print("SIDESTEP PASS")
 
@@ -769,7 +763,7 @@ func _execute(action: String, code: Array) -> void:
 			_key(KEY_W, false)
 		"fix":
 			if head:
-				_press(KEY_Q)
+				_press(KEY_F)
 				auto_fix = true
 		"stance":
 			if legs:

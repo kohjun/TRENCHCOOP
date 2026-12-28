@@ -201,6 +201,9 @@ func clear(deliberate := false) -> void:
 	_socket = null
 
 
+var on_right_click: Callable
+
+
 func _front() -> void:
 	_turned = 0.
 	_yaw = 0.
@@ -209,26 +212,42 @@ func _front() -> void:
 	_dragging = false
 
 
+func reset_view() -> void:
+	if not visible:
+		return
+	if _yaw != 0. or _pitch != .035 or _zoom != 1.:
+		SoundFX.foley.play("rustle")
+	_front()
+	_pose()
+
+
 func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouse:
 		return
 	accept_event()
+	handle_mouse(event)
+
+
+func handle_mouse(event: InputEventMouse) -> void:
+	if not visible:
+		return
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_dragging = event.pressed
 		elif event.pressed:
 			match event.button_index:
 				MOUSE_BUTTON_RIGHT:
-					if _yaw != 0. or _pitch != .035 or _zoom != 1.:
-						SoundFX.foley.play("rustle")
-					_front()
+					if on_right_click.is_valid() and bool(on_right_click.call()):
+						return
+					reset_view()
+					return
 				MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN:
 					var direction := 1. if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1.
 					var target := clampf(_zoom + direction*.12*event.factor,ZOOM_MIN,ZOOM_MAX)
 					if target != _zoom:
 						SoundFX.foley.play("zoom",int(direction>0.))
 						_zoom = target
-	elif event is InputEventMouseMotion and _dragging:
+	elif event is InputEventMouseMotion and (_dragging or Input.mouse_mode == Input.MOUSE_MODE_CAPTURED):
 		_turned += event.relative.x*TURN
 		if absf(_turned) >= PI*.5:
 			_turned = fmod(_turned,PI*.5)

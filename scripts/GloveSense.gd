@@ -5,7 +5,7 @@ extends RefCounted
 signal gesture(action: String, strength: float, pitch: float)
 
 const MaterialData = preload("res://scripts/ParcelMaterial.gd")
-const HOLD_TIME := .25
+const HOLD_TIME := .09
 const DRAG_SLOP := 5.
 const BREAKAWAY := .27
 var dragging := false
@@ -295,7 +295,7 @@ func update(dt: float, quiet: bool) -> void:
 		return
 	# Temperature is felt only through the glove after sustained contact.
 	var dwell := _pressure_time-HOLD_TIME
-	var spread := smoothstep(0.,.34,dwell)
+	var spread := smoothstep(0.,.22,dwell)
 	contact_heat = (-1. if _cold else 1.) * maxf(spread,absf(contact_heat))
 	var phase := dwell*TAU*(5.0 if _cold else 1.05)
 	var wave := sin(phase) if _cold else .5-.5*cos(phase)

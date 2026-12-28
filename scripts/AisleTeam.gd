@@ -2,7 +2,7 @@ extends Node
 
 ## One authoritative focus, independent opinions. Pins identify a shelf position,
 ## never the product name, attributes, or the result of comparing it to the order.
-const HOLD := .32
+const HOLD := .14
 const REPEAT := .32
 const TOKENS := ["위치 표시","후보","재확인","제외"]
 const CALLS := ["여기를 봐요","이건 어때요?","다시 확인해요","이건 빼요"]
@@ -16,6 +16,8 @@ var _last := {}
 var _press := -1.
 var _picked := -1
 var _sender := -1
+var _trigger := 0
+var _wheel_vec := Vector2.ZERO
 var _item := ""
 var _sample_lock := 0.
 var _hold_time := 0.
@@ -47,31 +49,77 @@ static func address(item: Node3D, short := false) -> String:
 func _cancel() -> void:
 	_press = -1.
 	_picked = -1
-	_item = ""
 	_sender = -1
+	_trigger = 0
+	_wheel_vec = Vector2.ZERO
+	_item = ""
 	game.rig.choosing = false
 
 
+func _trigger_id(event: InputEvent) -> int:
+	var role := NetworkManager.local_role
+	if event is InputEventKey:
+		if event.echo:
+			return 0
+		if event.keycode == KEY_Q and role == 2 and game.rig.classic_legs:
+			return 0
+		if GameProfile.Controls.matches_key("ping_wheel", event.keycode):
+			return int(event.keycode)
+	return 0
+
+
 func key(event: InputEventKey) -> bool:
-	if event.echo:
-		return false
-	if _press >= 0. and event.pressed and event.keycode in [KEY_LEFT,KEY_RIGHT,KEY_A,KEY_D]:
-		var direction := -1 if event.keycode in [KEY_A,KEY_LEFT] else 1
-		_picked = 1+posmod(maxi(1,_picked)-1+direction,3)
-		game.rig.choosing = true
+	return handle_input(event)
+
+
+func handle_input(event: InputEvent) -> bool:
+	# MMB is a clean single-tap quick ping/pin (never forces hold-dragging a scroll wheel).
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE:
+		var role := NetworkManager.local_role
+		if NetworkManager.bot_test and role == 1 and game.held_item_node != null and not game.mission.active:
+			return false
+		if event.pressed and _press < 0.:
+			var nearest: Node3D = null if game.mission.active else game._select_item(game.rig.get_grab_world_position())
+			if nearest == null:
+				game._ping()
+			else:
+				submit(nearest.item_id, 0)
 		return true
-	if event.keycode != KEY_Z:
+	if _press >= 0.:
+		if event is InputEventKey and event.pressed and not event.echo and event.keycode in [KEY_LEFT,KEY_RIGHT,KEY_A,KEY_D]:
+			var direction := -1 if event.keycode in [KEY_A,KEY_LEFT] else 1
+			_picked = 1+posmod(maxi(1,_picked)-1+direction,3)
+			game.rig.choosing = true
+			return true
+		if event is InputEventMouseMotion and _press >= HOLD:
+			_wheel_vec = (_wheel_vec + event.relative).limit_length(96.)
+			if _wheel_vec.length() >= 20.:
+				if _wheel_vec.y < -12. and absf(_wheel_vec.x) < absf(_wheel_vec.y) * 1.15:
+					_picked = 2
+				elif _wheel_vec.x < 0.:
+					_picked = 1
+				else:
+					_picked = 3
+				game.rig.choosing = true
+			elif _wheel_vec.length() < 14.:
+				_picked = 0
+			return true
+	var trig := _trigger_id(event)
+	if trig == 0:
 		return false
-	if event.pressed:
+	var pressed: bool = event.pressed
+	if pressed:
 		if _press < 0.:
-			var nearest: Node3D = game._select_item(game.rig.get_grab_world_position())
+			var nearest: Node3D = null if game.mission.active else game._select_item(game.rig.get_grab_world_position())
 			if nearest == null:
 				game._ping()
 			else:
 				_press = 0.
+				_trigger = trig
+				_wheel_vec = Vector2.ZERO
 				_item = nearest.item_id
 				_sender = NetworkManager.local_role
-	elif _press >= 0.:
+	elif _press >= 0. and trig == _trigger:
 		if _sender == NetworkManager.local_role:
 			submit(_item,maxi(_picked,0))
 		_cancel()
@@ -144,7 +192,7 @@ func tick(delta: float,focus: Node3D) -> void:
 		else:
 			_press += delta
 			if _press >= HOLD and _picked < 0:
-				_picked = 1
+				_picked = 0
 				game.rig.choosing = true
 	_sample_lock = maxf(0.,_sample_lock - delta)
 	if current != _focus_id or current.is_empty():
@@ -216,5 +264,6 @@ func state(focus: Node3D,role: int) -> Dictionary:
 		"offset":game.rig.to_local(focus.home_pos).x if focus else 0.,
 		"tag":address(focus) if focus else "",
 		"notes":markers(focus,role,bay) if visible else [],"choice":_picked,
+		"wheel_vec":_wheel_vec,
 		"row":focus.row_idx if focus else -1,"col":focus.column_idx if focus else -1,
 		"has_guide":game.paid or game.held_item_node != null or game.item_on_belt}

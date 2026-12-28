@@ -62,7 +62,7 @@ func _run() -> void:
 	_press(KEY_R)
 	await _wait(.4)
 	_check(act.mask == 6 and act.wins == 0,"loose fake moustache")
-	_press(KEY_Q)
+	_press(KEY_F)
 	await _wait(.15)
 	_check(act.mask == 7 and act.wins == 0,"short overlap")
 	var before: float = main.suspicion

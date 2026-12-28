@@ -57,6 +57,11 @@ var input_blocked: bool = false:
 				probe.cancel()
 		if value and hud != null:
 			hud.inspection.clear()
+		if value:
+			_inspect_hold_x = false
+			_head_rmb_down = false
+			if DisplayServer.get_name() != "headless":
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		if value and team != null and team.game != null:
 			team._cancel()
 
@@ -103,6 +108,9 @@ var finish_reason := ""
 var _danger_time := 0.0
 var _last_warning := 31
 var _latched_pos := Vector3.ZERO
+var _inspect_hold_x := false
+var _head_rmb_down := false
+var _head_rmb_drag := 0.0
 
 
 func _ready() -> void:
@@ -308,6 +316,7 @@ func _setup_ui() -> void:
 	hud.face_fix_clicked.connect(_on_hud_face_fix_clicked)
 	hud.team_input.connect(_team_input)
 	hud.inspection.face_discovered.connect(_on_pack_face_discovered)
+	hud.inspection.on_right_click = _on_inspection_right_click
 
 	lobby = LobbyUIScript.new()
 	lobby.name = "Lobby"
@@ -638,20 +647,75 @@ func _on_rig_footstep_vibration(world_pos: Vector3, loud: bool, yaw: float, _sid
 	mart.add_footprint(world_pos, yaw, Color(0.36, 1.0, 0.66), false, 4.5)
 
 
-func _input(event: InputEvent) -> void:
-	if not event is InputEventKey or event.keycode != KEY_SPACE:
+func _sync_mouse_mode() -> void:
+	if DisplayServer.get_name() == "headless" or not get_window().has_focus():
 		return
-	# Route a dialogue press before Space can activate a focused result button.
-	# Keep that press out of held-key stance polling, even on the last line.
-	if event.pressed and not event.echo:
-		var in_entrance := not match_ended and not departed and rig.global_position.distance_to(_spawn()) > .5
-		rig.dialogue_space_held = playing and not walking and not input_blocked and not in_entrance and hud.story._box.is_visible_in_tree()
+	if rig != null and rig._glove_captured:
+		return
+	var role := NetworkManager.local_role
+	var want_capture := playing and not match_ended and not walking and not reviewing \
+		and _caught_left <= 0. and not input_blocked \
+		and lobby._page.is_empty() and not lobby.chat_visible() \
+		and not Input.is_key_pressed(KEY_ALT) \
+		and (role != NetworkManager.Role.LEGS or not rig.classic_legs)
+	var target_mode := Input.MOUSE_MODE_CAPTURED if want_capture else Input.MOUSE_MODE_VISIBLE
+	if Input.mouse_mode != target_mode:
+		Input.mouse_mode = target_mode
+
+
+func _on_inspection_right_click() -> bool:
+	if not rig.next_face_glitch().is_empty():
+		rig.trigger_head_fix_next()
+		journey.coach.report(journey.coach.HEAD_READY)
+		return true
+	return false
+
+
+func _toggle_inspection(hold_x: bool) -> void:
+	if hud.inspection.visible:
+		hud.inspection.clear(true)
+		_inspect_hold_x = false
+		_sync_mouse_mode()
+		return
+	var item := _select_item(rig.get_grab_world_position())
+	if item:
+		_inspect_hold_x = hold_x
+		hud.inspection.lift(item)
+		journey.coach.report(journey.coach.HEAD_READY)
+		_sync_mouse_mode()
+
+
+func _input(event: InputEvent) -> void:
+	if not event is InputEventKey:
+		return
+	var code: int = event.keycode
+	if code == KEY_SPACE:
+		# Route a dialogue press before Space can activate a focused result button.
+		# Keep that press out of held-key stance polling, even on the last line.
+		if event.pressed and not event.echo:
+			var in_entrance := not match_ended and not departed and rig.global_position.distance_to(_spawn()) > .5
+			rig.dialogue_space_held = playing and not walking and not input_blocked and not in_entrance and hud.story._box.is_visible_in_tree()
+			if rig.dialogue_space_held:
+				hud.story.advance()
 		if rig.dialogue_space_held:
-			hud.story.advance()
-	if rig.dialogue_space_held:
-		get_viewport().set_input_as_handled()
-		if not event.pressed:
-			rig.dialogue_space_held = false
+			get_viewport().set_input_as_handled()
+			if not event.pressed:
+				rig.dialogue_space_held = false
+			return
+	if GameProfile.Controls.matches_key("mishap_brace", code):
+		if playing and not walking and not input_blocked and not match_ended and not reviewing and _caught_left <= 0. and mishaps.card >= 0:
+			if event.pressed and not event.echo:
+				if code == KEY_SPACE:
+					rig.mishap_space_held = true
+				mishaps.press()
+				get_viewport().set_input_as_handled()
+			elif not event.pressed and code == KEY_SPACE and rig.mishap_space_held:
+				rig.mishap_space_held = false
+				get_viewport().set_input_as_handled()
+			elif code == KEY_SPACE and rig.mishap_space_held:
+				get_viewport().set_input_as_handled()
+		elif not event.pressed and code == KEY_SPACE and rig.mishap_space_held:
+			rig.mishap_space_held = false
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -661,97 +725,237 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and not event.pressed:
 		probe.release()
+	if event is InputEventKey and not event.pressed and GameProfile.Controls.matches_key("interact", event.keycode):
+		probe.release()
 	if event is InputEventKey and event.keycode == KEY_X and not event.pressed:
-		hud.inspection.clear(true)
+		if _inspect_hold_x:
+			hud.inspection.clear(true)
+			_inspect_hold_x = false
+			_sync_mouse_mode()
 		return
 	if not playing or input_blocked or match_ended:
 		return
 	if (reviewing or _caught_left > 0.) and not (event is InputEventKey and event.keycode == KEY_M):
 		return
-	if event is InputEventKey and event.keycode == KEY_B and event.pressed and not event.echo:
+	if event is InputEventKey and event.pressed and not event.echo and GameProfile.Controls.matches_key("mishap_brace", event.keycode) and mishaps.card >= 0:
 		mishaps.press()
 		return
-	if event is InputEventKey and team.key(event):
+	if team.handle_input(event):
 		return
+	var role: int = NetworkManager.local_role
 	if event is InputEventKey and event.pressed and not event.echo:
-		var role: int = NetworkManager.local_role
-		if NetworkManager.bot_test and role != NetworkManager.Role.ARMS and not mission.active and event.keycode == KEY_N:
+		var code: int = event.keycode
+		if NetworkManager.bot_test and role != NetworkManager.Role.ARMS and not mission.active and code == KEY_N:
 			bots.next_candidate()
 			return
-		if mission.active and event.keycode not in [KEY_1,KEY_2,KEY_3,KEY_TAB,KEY_M,KEY_K]:
-			mission.action(event.keycode)
+		if mission.active and code not in [KEY_1,KEY_2,KEY_3,KEY_TAB,KEY_M,KEY_K]:
+			_handle_mission_key(role, code)
 			return
-		match event.keycode:
-			KEY_X:
-				if role == NetworkManager.Role.LEGS:
-					parcel.listen()
-				elif role == NetworkManager.Role.HEAD and not rig.choosing:
-					var item := _select_item(rig.get_grab_world_position())
-					if item:
-						hud.inspection.lift(item)
-						journey.coach.report(journey.coach.HEAD_READY)
-			KEY_1, KEY_2, KEY_3:
-				var desired: int = event.keycode - KEY_1
-				if desired != role and NetworkManager.can_view_role(desired):
-					hud.inspection.clear()
-					probe.cancel()
-					rig.cancel_glove()
-					NetworkManager.local_role = desired
-					rig.set_role_camera(desired)
-					parcel.change_seat()
-			KEY_TAB:
-				if NetworkManager.is_solo and not NetworkManager.bot_test:
-					NetworkManager.solo_strict_controls = not NetworkManager.solo_strict_controls
-					hud.show_speech("다리 시점에서만 이동" if NetworkManager.solo_strict_controls else "모든 시점에서 이동", 1.8)
-			KEY_R:
-				if cover.active and role == NetworkManager.Role.HEAD:
-					cover.tip()
-				else:
-					_team_input(-1)
-
-			KEY_K:
-				if role == NetworkManager.Role.HEAD:
-					rig.head_pitch = -0.05
-					rig.head_yaw_offset = 0.0
-			KEY_Q:
-				if role == NetworkManager.Role.HEAD:
-					rig.trigger_head_fix_face("mustache")
-					journey.coach.report(journey.coach.HEAD_READY)
-			KEY_E:
-				if role == NetworkManager.Role.HEAD:
-					rig.trigger_head_fix_face("eyes")
-					journey.coach.report(journey.coach.HEAD_READY)
-			KEY_F:
-				if role == NetworkManager.Role.HEAD:
-					rig.trigger_head_fix_face("mouth")
-					journey.coach.report(journey.coach.HEAD_READY)
-				elif role == NetworkManager.Role.ARMS and item_on_belt:
-					rig.trigger_arms_grab_or_pay()
-				elif role == NetworkManager.Role.LEGS:
-					_team_input(-3)
-					journey.coach.report(journey.coach.LEGS_STOMP)
-			KEY_G:
-				if role == NetworkManager.Role.ARMS:
-					rig.trigger_arms_place()
-			KEY_M:
-				var m: bool = SoundFX.toggle_mute()
-				hud.show_speech("사운드 OFF" if m else "사운드 ON", 1.5)
-	elif NetworkManager.local_role == NetworkManager.Role.ARMS and event is InputEventMouse:
-		if held_item_node and not mission.active:
-			if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and event.pressed:
-				if NetworkManager.bot_test and not rig.arms_tucked:
-					bots.go_checkout()
+		if code in [KEY_1, KEY_2, KEY_3]:
+			var desired: int = code - KEY_1
+			if desired != role and NetworkManager.can_view_role(desired):
+				hud.inspection.clear()
+				_inspect_hold_x = false
+				probe.cancel()
+				rig.cancel_glove()
+				NetworkManager.local_role = desired
+				rig.set_role_camera(desired)
+				parcel.change_seat()
+				_sync_mouse_mode()
+			return
+		if code == KEY_TAB:
+			if NetworkManager.is_solo and not NetworkManager.bot_test:
+				NetworkManager.solo_strict_controls = not NetworkManager.solo_strict_controls
+				hud.show_speech("다리 시점에서만 이동" if NetworkManager.solo_strict_controls else "모든 시점에서 이동", 1.8)
+			return
+		if code == KEY_M:
+			var m: bool = SoundFX.toggle_mute()
+			hud.show_speech("사운드 OFF" if m else "사운드 ON", 1.5)
+			return
+		if code == KEY_K and role == NetworkManager.Role.HEAD:
+			rig.head_pitch = -0.05
+			rig.head_yaw_offset = 0.0
+			return
+		if code == KEY_X:
+			if role == NetworkManager.Role.LEGS:
+				parcel.listen()
+			elif role == NetworkManager.Role.HEAD and not rig.choosing:
+				_toggle_inspection(true)
+			return
+		if code == KEY_R:
+			if role == NetworkManager.Role.HEAD and hud.inspection.visible:
+				hud.inspection.reset_view()
+			elif cover.active and role == NetworkManager.Role.HEAD:
+				cover.tip()
+			elif role == NetworkManager.Role.HEAD and _select_item(rig.get_grab_world_position()) == null:
+				rig.head_pitch = -0.05
+				rig.head_yaw_offset = 0.0
 			else:
-				rig.glove_input(event)
-		elif event is InputEventMouseButton and event.pressed:
-			if mission.active:
-				if event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT]:
-					mission.action(KEY_F if event.button_index == MOUSE_BUTTON_LEFT else KEY_G)
-			elif event.button_index == MOUSE_BUTTON_LEFT:
-				if item_on_belt:
+				_team_input(-1)
+			return
+		if GameProfile.Controls.matches_key("interact", code):
+			if role == NetworkManager.Role.HEAD:
+				if hud.inspection.visible:
+					hud.inspection.clear(true)
+					_inspect_hold_x = false
+					_sync_mouse_mode()
+				elif cover.active:
+					cover.tip()
+				elif not rig.choosing:
+					_toggle_inspection(false)
+				return
+			if role == NetworkManager.Role.ARMS:
+				if held_item_node != null and _near_checkout():
+					rig.trigger_arms_place()
+				elif item_on_belt:
 					rig.trigger_arms_grab_or_pay()
-				else:
+				elif held_item_node == null:
 					probe.press()
+				return
+			if role == NetworkManager.Role.LEGS and not rig.classic_legs:
+				_team_input(-3)
+				journey.coach.report(journey.coach.LEGS_STOMP)
+				return
+		if GameProfile.Controls.matches_key("face_fix", code):
+			if role == NetworkManager.Role.HEAD:
+				rig.trigger_head_fix_next()
+				journey.coach.report(journey.coach.HEAD_READY)
+				return
+		if GameProfile.Controls.matches_key("drop_item", code) and role == NetworkManager.Role.ARMS:
+			rig.trigger_arms_place()
+			return
+		if code == KEY_F:
+			if role == NetworkManager.Role.ARMS and item_on_belt:
+				rig.trigger_arms_grab_or_pay()
+			elif role == NetworkManager.Role.LEGS:
+				_team_input(-3)
+				journey.coach.report(journey.coach.LEGS_STOMP)
+	elif event is InputEventMouse:
+		if mission.active:
+			_handle_mission_mouse(role, event)
+			return
+		match role:
+			NetworkManager.Role.HEAD:
+				_handle_head_mouse(event)
+			NetworkManager.Role.ARMS:
+				if held_item_node:
+					if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_MIDDLE and event.pressed:
+						if NetworkManager.bot_test and not rig.arms_tucked:
+							bots.go_checkout()
+					else:
+						rig.glove_input(event)
+				elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+					if item_on_belt:
+						rig.trigger_arms_grab_or_pay()
+					else:
+						probe.press()
+			NetworkManager.Role.LEGS:
+				_handle_legs_mouse(event)
+
+
+func _handle_head_mouse(event: InputEventMouse) -> void:
+	if hud.inspection.visible:
+		hud.inspection.handle_mouse(event)
+		return
+	if event is InputEventMouseMotion and _head_rmb_down:
+		_head_rmb_drag += event.relative.length()
+		return
+	if not event is InputEventMouseButton:
+		return
+	match event.button_index:
+		MOUSE_BUTTON_LEFT:
+			if not event.pressed:
+				return
+			var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+			if cover.active:
+				cover.tip()
+			elif captured and not rig.choosing and _select_item(rig.get_grab_world_position()) != null:
+				_toggle_inspection(false)
+			else:
+				_sync_mouse_mode()
+		MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+					rig.trigger_head_fix_next()
+					journey.coach.report(journey.coach.HEAD_READY)
+				else:
+					_head_rmb_down = true
+					_head_rmb_drag = 0.0
+			elif _head_rmb_down:
+				_head_rmb_down = false
+				if _head_rmb_drag < 8.0:
+					rig.trigger_head_fix_next()
+					journey.coach.report(journey.coach.HEAD_READY)
+
+
+func _handle_legs_mouse(event: InputEventMouse) -> void:
+	if not event is InputEventMouseButton or not event.pressed:
+		return
+	match event.button_index:
+		MOUSE_BUTTON_LEFT:
+			_team_input(-3)
+			journey.coach.report(journey.coach.LEGS_STOMP)
+			_sync_mouse_mode()
+		MOUSE_BUTTON_RIGHT:
+			parcel.listen()
+		MOUSE_BUTTON_WHEEL_UP:
+			rig.step_wheel_stance(1)
+		MOUSE_BUTTON_WHEEL_DOWN:
+			rig.step_wheel_stance(-1)
+
+
+func _handle_mission_key(role: int, code: int) -> void:
+	match role:
+		NetworkManager.Role.HEAD:
+			if GameProfile.Controls.matches_key("interact", code) or code == KEY_R:
+				mission.action(KEY_R)
+			elif code == KEY_LEFT or (code == KEY_A and mission.cold and mission.inside() and mission.phase == 2):
+				mission.action(KEY_Q)
+			elif code == KEY_RIGHT or (code == KEY_D and mission.cold and mission.inside() and mission.phase == 2):
+				mission.action(KEY_E)
+			else:
+				mission.action(code)
+		NetworkManager.Role.ARMS:
+			if GameProfile.Controls.matches_key("interact", code) or code == KEY_F:
+				mission.action(KEY_F)
+			elif GameProfile.Controls.matches_key("defend_tuck", code) or code == KEY_G:
+				mission.action(KEY_G)
+			else:
+				mission.action(code)
+		NetworkManager.Role.LEGS:
+			if code == KEY_F or (GameProfile.Controls.matches_key("interact", code) and not rig.classic_legs):
+				mission.action(KEY_F)
+			else:
+				mission.action(code)
+
+
+func _handle_mission_mouse(role: int, event: InputEventMouse) -> void:
+	if not event is InputEventMouseButton or not event.pressed:
+		return
+	match role:
+		NetworkManager.Role.HEAD:
+			match event.button_index:
+				MOUSE_BUTTON_LEFT:
+					mission.action(KEY_R)
+					_sync_mouse_mode()
+				MOUSE_BUTTON_WHEEL_UP:
+					mission.action(KEY_E)
+				MOUSE_BUTTON_WHEEL_DOWN:
+					mission.action(KEY_Q)
+		NetworkManager.Role.ARMS:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				mission.action(KEY_F)
+			elif event.button_index == MOUSE_BUTTON_RIGHT:
+				mission.action(KEY_G)
+		NetworkManager.Role.LEGS:
+			match event.button_index:
+				MOUSE_BUTTON_LEFT:
+					mission.action(KEY_F)
+					_sync_mouse_mode()
+				MOUSE_BUTTON_WHEEL_UP:
+					rig.step_wheel_stance(1)
+				MOUSE_BUTTON_WHEEL_DOWN:
+					rig.step_wheel_stance(-1)
 
 
 func _near_checkout() -> bool:
@@ -936,9 +1140,11 @@ func _process(delta: float) -> void:
 
 	var state: Dictionary = _build_hud_state(nearest_item)
 	# An inspection is tied to the original reach, never the next item that
-	# happens to enter range as the team moves. X must be pressed again.
-	if hud.inspection.visible and (state.role != 0 or nearest_item != hud.inspection.subject or input_blocked or state.shelf.choice >= 0 or not Input.is_key_pressed(KEY_X)):
+	# happens to enter range as the team moves. E or X must be pressed again.
+	if hud.inspection.visible and (state.role != 0 or nearest_item != hud.inspection.subject or input_blocked or state.shelf.choice >= 0 or (_inspect_hold_x and not Input.is_key_pressed(KEY_X))):
 		hud.inspection.clear()
+		_inspect_hold_x = false
+	_sync_mouse_mode()
 	hud.update_role_hud(state)
 	if suspicion >= 66. and not paid and not item_on_belt:
 		hud.story.cue("alarm")
@@ -957,6 +1163,7 @@ func _process_field(delta: float) -> void:
 	mission.tick(delta)
 	if match_ended:
 		return
+	_sync_mouse_mode()
 	hud.update_field(mission)
 	hud.story.obstructed(input_blocked or lobby.chat_visible() or hud._speech_left > 0.)
 
@@ -1039,6 +1246,7 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 		"tactile_scan": tactile_scan,
 		"arms_tucked": rig.arms_tucked,
 		"stance": rig.height_stance,
+		"classic_legs": rig.classic_legs,
 		"nearest_staff_dist": _nearest_staff_dist,
 		"watch_dir": _watch_dir,
 		"watch_alert": _watch_alert,
@@ -1541,7 +1749,7 @@ func _resolve_input(role: int, id: String, action: int, version: int) -> void:
 			return
 		var tune := item_on_belt and belt_scanned and not paid and not relay.solved and not relay.tuned
 		if tune and not _near_checkout():
-			_broadcast_speech("계산대 앞으로 돌아가서 F로 바닥을 두드리세요.")
+			_broadcast_speech("계산대 앞으로 돌아가서 좌클릭이나 E로 벨트를 고정하세요.")
 			return
 		var origin := rig.global_position
 		if held_item_node == null and not paid and not item_on_belt:
@@ -1564,7 +1772,7 @@ func _resolve_input(role: int, id: String, action: int, version: int) -> void:
 			return
 		if role == 2 and not team.can_brace(item):
 			if not team.sampled_bay(item.bay_id):
-				_broadcast_speech("발을 고정하려면 F로 위치를 먼저 확인해요.")
+				_broadcast_speech("발을 고정하려면 좌클릭이나 E로 위치를 먼저 확인해요.")
 			else:
 				_broadcast_speech("칸 중앙에서 잠시 멈춰요.")
 			return
@@ -1572,7 +1780,7 @@ func _resolve_input(role: int, id: String, action: int, version: int) -> void:
 			var dir: Vector3 = item.global_position - rig.global_position
 			var gaze := wrapf(atan2(-dir.x,-dir.z)-rig.rotation.y-rig.head_yaw_offset,-PI,PI)
 			if absf(gaze) > .91:
-				_broadcast_speech("머리가 K로 정면을 본 뒤 다시 확인하세요.")
+				_broadcast_speech("머리가 진열대 정면을 본 뒤 다시 확인하세요.")
 				return
 		if relay.candidate == id and relay.stamps & (1 << role):
 			return

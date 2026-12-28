@@ -35,14 +35,14 @@ func _draw() -> void:
 			return
 		var word := "휘청!" if ko else "Whoops!"
 		if d.game != null and d.game.training:
-			word = ("돌발 리허설 완료!" if ko else "Drill cleared!") if d.banner == "save" else ("연습! 본편에선 B" if ko else "Practice! Press B")
+			word = ("돌발 리허설 완료!" if ko else "Drill cleared!") if d.banner == "save" else ("연습! 본편에선 Space" if ko else "Practice! Press Space")
 		elif d.banner == "save":
 			word = ("새 스티커!" if ko else "New sticker!") if d._fresh else ("합이 척척!" if ko else "Nice catch!")
 		elif d.banner == "dodge":
 			word = "아슬아슬!" if ko else "Close one!"
-		draw_style_box(_short,Rect2(0,0,197,52))
+		draw_style_box(_short,Rect2(0,0,214,52))
 		_icon(Vector2(27,25),"mishap_%d"%d.last_result,43.)
-		_text(Vector2(119,26),word,21,UI.CORAL if d.banner=="miss" else UI.MINT)
+		_text(Vector2(127,26),word,20,UI.CORAL if d.banner=="miss" else UI.MINT)
 		return
 	var role := NetworkManager.local_role
 	var relay: bool = d.card%3 == d.RELAY
@@ -53,16 +53,16 @@ func _draw() -> void:
 	draw_style_box(_frame,panel)
 	draw_circle(Vector2(36,33),26.,UI.PAPER,true,-1.,true)
 	_icon(Vector2(36,33),"mishap_%d"%d.card,50.)
-	_text(Vector2(149,23),d.LABELS[d.card][int(ko)],21,fill)
+	_text(Vector2(138,23),d.LABELS[d.card][int(ko)],20,fill)
 	var job := ["Pass it on","Dodge or block","Pull together"][d.card%3] as String
 	if d.game != null and d.game.training:
-		job = "연습 돌발 · 순서대로 B" if ko else "Practice drill · B in order"
+		job = "연습 돌발 · 순서대로 Space" if ko else "Practice drill · Space"
 	elif ko:
 		job = ["차례대로 버텨요","피하거나 막아요","함께 당겨요"][d.card%3]
-	_text(Vector2(149,47),job,17)
+	_text(Vector2(138,47),job,16)
 	if lit:
-		draw_style_box(_key,Rect2(232,14,39,36))
-		_text(Vector2(251,32),"B",24,UI.INK)
+		draw_style_box(_key,Rect2(208,14,66,36))
+		_text(Vector2(241,32),"Space",18,UI.INK)
 	elif d.mask & (1<<role):
 		_icon(Vector2(250,32),"check_done",30.)
 	for i in 3:
