@@ -741,6 +741,16 @@ const MESSAGES := {
 	"위칸": "High row",
 	"핀 · 의견 휠 · 단서": "Pin · Opinion wheel · Clue",
 	"돌발 대처": "Mishap brace",
+	"그래픽 품질": "Graphics",
+	"높음": "High",
+	"보통": "Med",
+	"낮음": "Low",
+	"외곽선": "Ink",
+	"3D 거울": "Mirror",
+	"패드 진동": "Rumble",
+	"고정": "Brace",
+	"낮추기": "Duck",
+	"패드: 좌스틱 이동 · 우스틱 시점/회전 · A 상호작용 · B 낮추기/반납 · X 수리/듣기 · Y 핑": "Gamepad: L-Stick Move · R-Stick Look/Turn · A Interact · B Duck/Drop · X Fix/Listen · Y Pin",
 }
 
 

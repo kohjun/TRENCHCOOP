@@ -50,6 +50,7 @@ func build(decor) -> void:
 	_moving = not GameProfile.setting("reduce_motion",false)
 	for key in SWATCHES:
 		d._mats[key] = VisualAssets.toon(Color(SWATCHES[key]),.56)
+	d._mats["floor_frost"] = VisualAssets.toon(Color.WHITE, .54, {"tex":"res://assets/textures/frost_floor.png", "uv":Vector2(.35,.35), "triplanar":true, "rim":0.0})
 	d._mats["strip"] = VisualAssets.glow(Color("caffff"),1.5)
 	d._mats["guide"] = VisualAssets.glow(Color("ffae36"),1.33)
 	d._mats["rime"] = VisualAssets.glow(Color("93ecff"),1.24)
@@ -65,8 +66,57 @@ func build(decor) -> void:
 	_crane()
 	_pump()
 	_dock()
+	_hero_props()
 	_flush()
+	VfxManager.spawn_frost_flakes(self)
 	sync(0,0,0.,false,false,0.)
+
+
+func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Vector3.ONE) -> Node3D:
+	var inst: Node3D = VisualAssets.instantiate_glb(res_path)
+	if not inst:
+		return null
+	VisualAssets.cartoon_cast(inst)
+	inst.position = at
+	inst.rotation_degrees = rot_deg
+	inst.scale = sc
+	add_child(inst)
+	return inst
+
+
+func _hero_props() -> void:
+	# Wall-mounted cryo turbines high along the corridor walls (above player clearance).
+	for spec in [
+		[Vector3(-12.92, 4.35, -3.5), Vector3(0, 90, 0), Vector3.ONE * 0.92],
+		[Vector3(-12.92, 4.35, 5.5), Vector3(0, 90, 0), Vector3.ONE * 0.92],
+		[Vector3(12.92, 4.35, -3.5), Vector3(0, -90, 0), Vector3.ONE * 0.92],
+		[Vector3(12.92, 4.35, 4.5), Vector3(0, -90, 0), Vector3.ONE * 0.92],
+	]:
+		_place_glb("res://assets/models/frost_turbine.glb", spec[0], spec[1], spec[2])
+	# Sculpted cryo-storage canisters in non-walkable corner equipment alcoves.
+	for spec in [
+		[Vector3(-10.8, 0.0, -9.85), Vector3(0, 28, 0), Vector3.ONE * 0.95],
+		[Vector3(10.1, 0.0, -9.85), Vector3(0, -28, 0), Vector3.ONE * 0.95],
+		[Vector3(-10.8, 0.0, 11.15), Vector3(0, 150, 0), Vector3.ONE * 0.92],
+		[Vector3(10.1, 0.0, 11.15), Vector3(0, -150, 0), Vector3.ONE * 0.92],
+	]:
+		_place_glb("res://assets/models/frost_cryo_pod.glb", spec[0], spec[1], spec[2])
+	# Framed vector-ink safety signs along the cold-room walls & central spine.
+	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_frost_warn.png")
+	for pspec in [
+		[Vector3(-3.6, 2.55, -11.12), 0.0, 1.55],
+		[Vector3(2.4, 2.55, -11.12), 0.0, 1.55],
+		[Vector3(-3.58, 2.55, 0.4), -90.0, 1.45],
+		[Vector3(2.58, 2.55, 4.2), 90.0, 1.45],
+	]:
+		var holder := _group(pspec[0], float(pspec[1]))
+		var sz: float = float(pspec[2])
+		d.box(Vector3.ZERO, Vector3(sz + 0.14, sz + 0.14, 0.06), d.M("beam"), 0.03, Vector3.ZERO, holder)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(sz, sz)
+		var face: MeshInstance3D = d.prim(qm, Vector3(0, 0, 0.036), sign_mat, Vector3.ZERO, Vector3.ONE, holder)
+		face.layers = 16
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 # Repeated geometry is submitted in batches. Moving parts use individual
@@ -140,9 +190,9 @@ func get_bounds() -> Array:
 
 func _shell() -> void:
 	_box(Vector3(0,-.155,0),Vector3(27,.25,27),"beam")
-	for i in range(-4,5):
-		for j in range(-4,5):
-			_box(Vector3(3*i,-.04,3*j),Vector3(2.975,.08,2.975),"frost" if (i+j)%2 else "ice")
+	var floor_plate := BoxMesh.new()
+	floor_plate.size = Vector3(26.95,.08,26.95)
+	d.prim(floor_plate,Vector3(0,-.04,0),d.M("floor_frost"),Vector3.ZERO,Vector3.ONE,self)
 	_box(Vector3(0,7.68,0),Vector3(27,.3,27),"slate")
 	for s in [-1.,1.]:
 		_box(Vector3(13.25*s,3.8,0),Vector3(.5,7.6,27),"frost")

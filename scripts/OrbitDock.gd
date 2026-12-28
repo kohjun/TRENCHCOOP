@@ -92,6 +92,7 @@ func build(decor) -> void:
 	}
 	for key in palette:
 		decor._mats[key] = VisualAssets.toon(Color(palette[key]),.57)
+	decor._mats["deck_tex"] = VisualAssets.toon(Color.WHITE, .54, {"tex":"res://assets/textures/orbit_deck.png", "uv":Vector2(.42,.42), "triplanar":true, "rim":0.0})
 	var emitters := {"rose":"ff66be","aqua":"56fbfd","gold":"ffcd59","beam":"98bbff"}
 	for key in emitters:
 		var color: String = emitters[key]
@@ -106,8 +107,47 @@ func build(decor) -> void:
 	_dish(0)
 	_dish(1)
 	_launch_bay()
+	_hero_props()
 	_flush()
+	VfxManager.spawn_orbit_stardust(self)
 	sync(0,-1,0.,false,false,0.)
+
+
+func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Vector3.ONE, parent: Node3D = null) -> Node3D:
+	var inst: Node3D = VisualAssets.instantiate_glb(res_path)
+	if not inst:
+		return null
+	VisualAssets.cartoon_cast(inst)
+	inst.position = at
+	inst.rotation_degrees = rot_deg
+	inst.scale = sc
+	(parent if parent else self).add_child(inst)
+	return inst
+
+
+func _hero_props() -> void:
+	# Docking guidance pylons outside perimeter rails flanking the mooring islands.
+	for spec in [
+		[Vector3(-12.75, 0.0, 2.75), Vector3(0, 35, 0), Vector3.ONE * 0.96],
+		[Vector3(12.75, 0.0, 2.75), Vector3(0, -35, 0), Vector3.ONE * 0.96],
+		[Vector3(-3.35, 0.0, -13.65), Vector3(0, 15, 0), Vector3.ONE * 1.05],
+		[Vector3(3.35, 0.0, -13.65), Vector3(0, -15, 0), Vector3.ONE * 1.05],
+	]:
+		_place_glb("res://assets/models/orbit_beacon_pylon.glb", spec[0], spec[1], spec[2])
+	# Spaceport magnetic-boot safety signage flanking the launch bay entrance.
+	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_orbit_dock.png")
+	for pspec in [
+		[Vector3(-2.85, 2.35, -14.2), 18.0, 1.48],
+		[Vector3(2.85, 2.35, -14.2), -18.0, 1.48],
+	]:
+		var holder := _node(self, pspec[0], deg_to_rad(float(pspec[1])))
+		var sz: float = float(pspec[2])
+		_decor.box(Vector3.ZERO, Vector3(sz + 0.14, sz + 0.14, 0.07), _decor.M("hull"), 0.03, Vector3.ZERO, holder)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(sz, sz)
+		var face: MeshInstance3D = _decor.prim(qm, Vector3(0, 0, 0.04), sign_mat, Vector3.ZERO, Vector3.ONE, holder)
+		face.layers = 16
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _node(parent: Node3D, at: Vector3, yaw := 0.) -> Node3D:
@@ -315,7 +355,7 @@ func _deck() -> void:
 		_tube(origin-Vector3.UP*.91,3.24,1.31,"blackout",Vector3.ZERO,null,4.06,32)
 		_tube(origin-Vector3.UP*.339,4.14,.11,tint,Vector3.ZERO,null,-1.,32)
 		_tube(origin-Vector3.UP*.169,4.22,.32,"hull",Vector3.ZERO,null,-1.,32)
-		_tube(origin-Vector3.UP*.092,4.02,.184,"slate",Vector3.ZERO,null,-1.,32)
+		_tube(origin-Vector3.UP*.092,4.02,.184,"deck_tex",Vector3.ZERO,null,-1.,32)
 		_ring(origin,3.58,.055,tint)
 		_ring(origin,2.43,.045,"blackout")
 		for j in 16:
@@ -363,7 +403,7 @@ func _bridge(side: int, z: int) -> void:
 	_box(mid-Vector3.UP*.44,Vector3(5.61,.72,length),"blackout",rot)
 	for i in 11:
 		var c := mid+along*((i-5)*length/11.)
-		_box(c-Vector3.UP*.085,Vector3(5.51,.144,length/11.-.015),"slate" if i%2 else "panel",rot)
+		_box(c-Vector3.UP*.085,Vector3(5.51,.144,length/11.-.015),"deck_tex" if i%2 else "panel",rot)
 		for x in [-1.,1.]:
 			_box(c+normal*2.28*x-Vector3.UP*.011,Vector3(.085,.028,length/11.-.12),tint,rot)
 			_box(c+normal*1.91*x-Vector3.UP*.011,Vector3(.24,.027,.10),"hull",rot)
@@ -384,14 +424,18 @@ func _bridge(side: int, z: int) -> void:
 	for j in [-1,0,1]:
 		var basis: Vector3 = mid+along*j*.91
 		var mouth := basis-normal*2.46+Vector3.UP*.59
-		_box(mouth,Vector3(.72,1.14,.81),"hull",rot, null,.13)
-		_tube(mouth+normal*.40,.348,.19,"sun",rot+SIDE,null,.28)
-		_tube(mouth+normal*.53,.237,.086,"vent",rot+SIDE)
+		if j == 0:
+			_place_glb("res://assets/models/orbit_thruster_pod.glb", basis-normal*2.42, rot, Vector3.ONE * 0.96)
+		else:
+			_box(mouth,Vector3(.72,1.14,.81),"hull",rot, null,.13)
+			_tube(mouth+normal*.40,.348,.19,"sun",rot+SIDE,null,.28)
+			_tube(mouth+normal*.53,.237,.086,"vent",rot+SIDE)
 		for i in range(-2,3):
 			for k in [-1.,1.]:
 				_box(basis+normal*i*.85+along*k*.122,Vector3(.10,.032,.36),"vent",rot+Vector3(0,k*-34.,0))
 		_orb(Vector3(-.83,.62,j*.91),Vector3(1.13,.145,.145),"gold",stream)
 		_orb(Vector3(-1.14,.62,j*.91),Vector3(.78,.17,.17),"bulb",stream)
+		VfxManager.spawn_thruster_plume(stream, Vector3(-1.85, .62, j*.91), Vector3.RIGHT)
 		for y in [0.,.23]:
 			_box(Vector3(.81-2.*y,.57+y,j*.91),Vector3(1.21,.08,.086),"gold",Vector3.ZERO,stream)
 

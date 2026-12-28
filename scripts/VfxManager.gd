@@ -225,9 +225,13 @@ func _process_mat(spread: float, v_min: float, v_max: float, grav: Vector3, scal
 
 # ---------------------------------------------------------------- ambient
 
+func _ambient_amount(base: int) -> int:
+	return maxi(12, roundi(float(base) * GameProfile.vfx_scale()))
+
+
 func spawn_ambient_sun_dust(parent: Node3D) -> void:
 	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 2.3, 1.0), 16, true)
-	p.amount = 260
+	p.amount = _ambient_amount(260)
 	p.lifetime = 9.0
 	p.preprocess = 9.0
 	p.visibility_aabb = AABB(Vector3(-12, -3, -14), Vector3(24, 6, 28))
@@ -245,7 +249,7 @@ func spawn_ambient_sun_dust(parent: Node3D) -> void:
 
 func spawn_cooler_mist(parent: Node3D, pos: Vector3, width: float) -> void:
 	var p: GPUParticles3D = _emitter(parent, pos, 16, true)
-	p.amount = 46
+	p.amount = _ambient_amount(46)
 	p.lifetime = 3.4
 	p.preprocess = 3.4
 	p.visibility_aabb = AABB(Vector3(-width, -1.5, -1.5), Vector3(width * 2.0, 3.5, 4.0))
@@ -256,6 +260,87 @@ func spawn_cooler_mist(parent: Node3D, pos: Vector3, width: float) -> void:
 	pm.scale_curve = _grow_curve
 	p.process_material = pm
 	p.draw_pass_1 = _sprite_quad("puff", 0.75)
+
+
+func spawn_frost_flakes(parent: Node3D) -> void:
+	var quiet := bool(GameProfile.setting("reduce_motion", false))
+	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 4.2, 0.0), 16, true)
+	p.amount = _ambient_amount(200)
+	p.lifetime = 7.5
+	p.preprocess = 7.5
+	p.visibility_aabb = AABB(Vector3(-14, -5, -14), Vector3(28, 10, 28))
+	var speed := 0.12 if quiet else 0.42
+	var pm: ParticleProcessMaterial = _process_mat(45.0, speed * 0.4, speed, Vector3(0.08, -0.22 if not quiet else -0.06, 0.04), 0.55, 1.35, Color(0.84, 0.96, 1.0, 0.72))
+	pm.direction = Vector3(0.25, -1.0, 0.15)
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(12.2, 3.1, 12.2)
+	pm.angular_velocity_min = -45.0 if not quiet else 0.0
+	pm.angular_velocity_max = 45.0 if not quiet else 0.0
+	pm.turbulence_enabled = not quiet
+	pm.turbulence_noise_strength = 0.55
+	pm.turbulence_noise_scale = 2.4
+	pm.turbulence_influence_min = 0.04
+	pm.turbulence_influence_max = 0.12
+	p.process_material = pm
+	p.draw_pass_1 = _sprite_quad("flake", 0.085, true)
+
+
+func spawn_orbit_stardust(parent: Node3D) -> void:
+	var quiet := bool(GameProfile.setting("reduce_motion", false))
+	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 2.8, 0.0), 16, true)
+	p.amount = _ambient_amount(190)
+	p.lifetime = 8.5
+	p.preprocess = 8.5
+	p.visibility_aabb = AABB(Vector3(-16, -4, -16), Vector3(32, 10, 32))
+	var pm: ParticleProcessMaterial = _process_mat(180.0, 0.02, 0.08 if quiet else 0.22, Vector3(0.0, 0.015, 0.0), 0.45, 1.35, Color.WHITE)
+	pm.color_initial_ramp = _ramp([0.0, 0.45, 0.8, 1.0], [Color(0.50, 0.96, 1.0, 0.72), Color(1.0, 0.85, 0.45, 0.70), Color(1.0, 0.52, 0.82, 0.65), Color(0.86, 0.92, 1.0, 0.72)])
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(13.5, 3.0, 13.5)
+	pm.turbulence_enabled = not quiet
+	pm.turbulence_noise_strength = 0.40
+	pm.turbulence_noise_scale = 2.8
+	pm.turbulence_influence_min = 0.02
+	pm.turbulence_influence_max = 0.08
+	p.process_material = pm
+	p.draw_pass_1 = _sprite_quad("spark", 0.075, true)
+
+
+func spawn_thruster_plume(parent: Node3D, local_pos: Vector3, local_dir := Vector3.RIGHT) -> GPUParticles3D:
+	var p: GPUParticles3D = _emitter(parent, local_pos, 16, true)
+	p.amount = _ambient_amount(28)
+	p.lifetime = 0.48
+	p.preprocess = 0.35
+	p.visibility_aabb = AABB(Vector3(-2, -2, -2), Vector3(8, 4, 4))
+	var pm: ParticleProcessMaterial = _process_mat(14.0, 6.2, 8.8, Vector3(0.0, 0.2, 0.0), 0.55, 1.45, Color(1.0, 0.74, 0.32, 0.92))
+	pm.direction = local_dir.normalized()
+	pm.color_ramp = _ramp([0.0, 0.25, 0.72, 1.0], [Color(1.0, 0.98, 0.78, 0.95), Color(1.0, 0.70, 0.28, 0.85), Color(1.0, 0.36, 0.30, 0.45), Color(1.0, 0.32, 0.30, 0.0)])
+	pm.scale_curve = _grow_curve
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
+	pm.emission_sphere_radius = 0.14
+	p.process_material = pm
+	p.draw_pass_1 = _sprite_quad("spark", 0.36, true)
+	return p
+
+
+func spawn_laundry_bubbles(parent: Node3D) -> void:
+	var quiet := bool(GameProfile.setting("reduce_motion", false))
+	var p: GPUParticles3D = _emitter(parent, Vector3(0.0, 1.1, 0.0), 16, true)
+	p.amount = _ambient_amount(115)
+	p.lifetime = 7.2
+	p.preprocess = 7.2
+	p.visibility_aabb = AABB(Vector3(-11, -1, -11), Vector3(22, 8, 22))
+	var lift := 0.12 if quiet else 0.42
+	var pm: ParticleProcessMaterial = _process_mat(38.0, lift * 0.45, lift, Vector3(0.0, 0.09 if not quiet else 0.03, 0.0), 0.55, 1.65, Color.WHITE)
+	pm.color_initial_ramp = _ramp([0.0, 0.4, 0.75, 1.0], [Color(0.54, 0.96, 0.98, 0.62), Color(1.0, 0.76, 0.90, 0.58), Color(1.0, 0.96, 0.80, 0.58), Color(0.68, 0.92, 1.0, 0.62)])
+	pm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	pm.emission_box_extents = Vector3(8.8, 0.9, 8.8)
+	pm.turbulence_enabled = not quiet
+	pm.turbulence_noise_strength = 0.65
+	pm.turbulence_noise_scale = 2.1
+	pm.turbulence_influence_min = 0.04
+	pm.turbulence_influence_max = 0.14
+	p.process_material = pm
+	p.draw_pass_1 = _sprite_quad("ring", 0.19, true)
 
 
 # ---------------------------------------------------------------- bursts

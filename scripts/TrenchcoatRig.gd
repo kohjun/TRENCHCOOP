@@ -195,6 +195,10 @@ var _previous_view: Transform3D
 var _previous_fov: float
 
 
+var _joy_glove_drag := false
+var _joy_glove_press := false
+
+
 func _ready() -> void:
 	_build_collision()
 	_build_visuals()
@@ -203,6 +207,30 @@ func _ready() -> void:
 	set_reduce_motion(GameProfile.setting("reduce_motion",false))
 	load_look_options()
 	set_role_camera(0)
+	GameProfile.graphics_changed.connect(_apply_graphics)
+	_touch.gesture.connect(_on_glove_gesture)
+	_apply_graphics()
+
+
+func _apply_graphics() -> void:
+	var op := 0.98 if GameProfile.outline_enabled else 0.0
+	for cam in [cam_head, cam_arms]:
+		if cam != null:
+			var lens: ShaderMaterial = cam.get_meta("lens", null)
+			if lens != null:
+				lens.set_shader_parameter("outline_opacity", op)
+
+
+func _on_glove_gesture(action: String, strength: float, _pitch: float) -> void:
+	if not active or active_role_view != 1:
+		return
+	var s := clampf(strength, 0.2, 1.0)
+	match action:
+		"tap": GameProfile.rumble(0.16, 0.0, 0.04)
+		"shake": GameProfile.rumble(0.28 * s, 0.16 * s, 0.07)
+		"press": GameProfile.rumble(0.12 + 0.18 * s, 0.08 * s, 0.06)
+		"release": GameProfile.rumble(0.10, 0.0, 0.03)
+		_: GameProfile.rumble(0.08 * s, 0.0, 0.03)
 
 
 func set_style(index: int) -> void:
@@ -743,6 +771,8 @@ func set_held_item_visual(spec: Dictionary) -> void:
 	var visual := Cloud.make_held()
 	_held_cloud = visual
 	_held_item_holder.add_child(visual)
+	if active and active_role_view == 1:
+		GameProfile.rumble(0.20, 0.12, 0.07)
 	if reduce_motion:
 		return
 	# Juicy pop-in scale when grabbing into hands!
@@ -1000,11 +1030,13 @@ func _physics_process(delta: float) -> void:
 	# Releases can be consumed by an overlay midway through a gesture.
 	if _touch.dragging or _touch.pressing:
 		if not _can_handle():
+			_joy_glove_drag = false
+			_joy_glove_press = false
 			cancel_glove()
 		else:
-			if _touch.dragging and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+			if _touch.dragging and not _joy_glove_drag and not Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 				_touch.button(MOUSE_BUTTON_LEFT,false)
-			if _touch.pressing and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+			if _touch.pressing and not _joy_glove_press and not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 				_touch.button(MOUSE_BUTTON_RIGHT,false)
 			if not _touch.dragging and not _touch.pressing:
 				_free_pointer()
@@ -1041,6 +1073,9 @@ func _physics_process(delta: float) -> void:
 	var head_picking_pipe: bool = NetworkManager.is_viewing_role(NetworkManager.Role.HEAD) \
 		and ground != null and ground.game != null and ground.game.mission.active \
 		and ground.game.mission.cold and ground.game.mission.inside() and ground.game.mission.phase == 2
+	var has_pad := GameProfile.Controls.has_gamepad()
+	var lstick := GameProfile.Controls.joy_stick(JOY_AXIS_LEFT_X, JOY_AXIS_LEFT_Y) if has_pad else Vector2.ZERO
+	var rstick := GameProfile.Controls.joy_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y) if has_pad else Vector2.ZERO
 	if owns_legs and not input_blocked and not choosing:
 		if Input.is_key_pressed(KEY_W):
 			local_move.y += 1.0
@@ -1069,8 +1104,50 @@ func _physics_process(delta: float) -> void:
 				var rate := _legs_mouse_rad / maxf(delta * TURN_SPEED * fine_mult, 0.001)
 				local_move.x = clampf(local_move.x + rate, -5.5, 5.5)
 				_legs_mouse_rad = 0.0
+		if has_pad:
+			if absf(lstick.y) > 0.01:
+				local_move.y = clampf(local_move.y - lstick.y, -1.0, 1.0)
+			if not head_picking_pipe and absf(lstick.x) > 0.15:
+				if classic_legs:
+					local_move.x = clampf(local_move.x + lstick.x, -1.5, 1.5)
+				else:
+					local_side = clampi(local_side + (1 if lstick.x > 0.25 else (-1 if lstick.x < -0.25 else 0)), -1, 1)
+			if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+				if GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_LEFT) > 0.35:
+					local_sprint = true
+				if absf(rstick.x) > 0.01:
+					local_move.x = clampf(local_move.x + rstick.x * 1.45 * look_speed, -5.5, 5.5)
 	else:
 		_legs_mouse_rad = 0.0
+	# Gamepad analog look (Head) and tactile rub/squeeze (Arms)
+	if has_pad and not input_blocked and not choosing:
+		var inspecting_now: bool = ground != null and ground.game != null and ground.game.hud.inspection.visible
+		if not inspecting_now and owns_head and NetworkManager.is_viewing_role(NetworkManager.Role.HEAD) and rstick != Vector2.ZERO:
+			var y_sign := -1.0 if invert_y else 1.0
+			head_pitch = clampf(head_pitch - rstick.y * y_sign * delta * 1.85 * look_speed, -0.78, 0.52)
+			var raw_yaw := head_yaw_offset - rstick.x * delta * 2.35 * look_speed
+			if not classic_legs and NetworkManager.is_solo and not NetworkManager.bot_test and owns_legs:
+				var lim := 0.55 if absf(local_move.y) > 0.15 else 1.35
+				if absf(raw_yaw) > lim:
+					var cl := clampf(raw_yaw, -lim, lim)
+					local_move.x = clampf(local_move.x + (cl - raw_yaw) / maxf(delta * TURN_SPEED, 0.001), -5.5, 5.5)
+					raw_yaw = cl
+			head_yaw_offset = clampf(raw_yaw, -1.35, 1.35)
+		if _can_handle():
+			var rt := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_RIGHT)
+			var want_press := rt > 0.35
+			if want_press != _joy_glove_press:
+				_joy_glove_press = want_press
+				_touch.button(MOUSE_BUTTON_RIGHT, want_press)
+			var want_drag := rstick.length() > 0.12
+			if want_drag != _joy_glove_drag:
+				_joy_glove_drag = want_drag
+				_touch.button(MOUSE_BUTTON_LEFT, want_drag)
+			if want_drag or want_press:
+				_touch.move(rstick * delta * 540.0)
+		elif _joy_glove_drag or _joy_glove_press:
+			_joy_glove_drag = false
+			_joy_glove_press = false
 	# Opening the vote strip consumes turns, but must preserve a held row key.
 	var high_key := GameProfile.Controls.key_for("stance_high")
 	var space_blocked := high_key == KEY_SPACE and (dialogue_space_held or mishap_space_held)
@@ -1186,8 +1263,11 @@ func _client_side_cues() -> void:
 			_step_accum = 0.0
 			_step_side = -_step_side
 			_half_step = not _half_step
+			var fast := _client_stride.length() > MOVE_SPEED*1.15
 			if _half_step:
-				SoundFX.play_step(_client_stride.length() > MOVE_SPEED*1.15)
+				SoundFX.play_step(fast)
+				if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+					GameProfile.rumble(0.18 if fast else 0.07, 0.12 if fast else 0.0, 0.05)
 			var right: Vector3 = global_transform.basis.x
 			var fwd: Vector3 = -global_transform.basis.z
 			footstep_vibration.emit(global_position + right * _step_side * 0.19 + fwd * 0.25, false, rotation.y, _step_side)
@@ -1284,6 +1364,8 @@ func _simulate_host(move_in: Vector2, sprint_in: bool, stance_in: int, tucked: b
 			_half_step = not _half_step
 			if _half_step:
 				SoundFX.play_step(sprint)
+				if NetworkManager.is_viewing_role(NetworkManager.Role.LEGS):
+					GameProfile.rumble(0.18 if sprint else 0.07, 0.12 if sprint else 0.0, 0.05)
 			var right: Vector3 = global_transform.basis.x
 			var fwd: Vector3 = -global_transform.basis.z
 			footstep_vibration.emit(global_position + right * _step_side * 0.19 + fwd * 0.25, sprint, rotation.y, _step_side)
@@ -1707,6 +1789,7 @@ func _rpc_bump(id: int, pos: Vector3) -> void:
 		react_comic("bump")
 		bump_vibration.emit(pos)
 		SoundFX.play_wobble()
+		GameProfile.rumble(0.32, 0.48, 0.12)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

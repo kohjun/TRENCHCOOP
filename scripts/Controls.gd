@@ -34,6 +34,19 @@ const MOUSE_BINDINGS := {
 	"legs_listen": [MOUSE_BUTTON_RIGHT],
 }
 
+const JOY_BINDINGS := {
+	"interact": [JOY_BUTTON_A],
+	"drop_item": [JOY_BUTTON_B],
+	"defend_tuck": [JOY_BUTTON_LEFT_SHOULDER],
+	"stance_low": [JOY_BUTTON_B],
+	"stance_high": [JOY_BUTTON_RIGHT_SHOULDER],
+	"ping_wheel": [JOY_BUTTON_Y],
+	"mishap_brace": [JOY_BUTTON_A],
+	"face_fix": [JOY_BUTTON_X],
+	"legs_stomp": [JOY_BUTTON_A],
+	"legs_listen": [JOY_BUTTON_X],
+}
+
 const REBINDABLE := [
 	["interact", "상호작용 · 검사 · 발구르기"],
 	["face_fix", "표정 수리"],
@@ -81,6 +94,10 @@ static func _sync_action(action: String, primary: int) -> void:
 		var mev := InputEventMouseButton.new()
 		mev.button_index = btn
 		InputMap.action_add_event(action, mev)
+	for jbtn in JOY_BINDINGS.get(action, []):
+		var jev := InputEventJoypadButton.new()
+		jev.button_index = jbtn
+		InputMap.action_add_event(action, jev)
 
 
 static func key_for(action: String) -> int:
@@ -117,7 +134,38 @@ static func is_pressed(action: String) -> bool:
 		var code := int(alias)
 		if not _claimed_by_other(action, code) and Input.is_key_pressed(code):
 			return true
+	var pads := Input.get_connected_joypads()
+	if not pads.is_empty():
+		var pad: int = pads[0]
+		for jbtn in JOY_BINDINGS.get(action, []):
+			if Input.is_joy_button_pressed(pad, int(jbtn)):
+				return true
+		if action == "defend_tuck" and Input.get_joy_axis(pad, JOY_AXIS_TRIGGER_LEFT) > 0.35:
+			return true
 	return false
+
+
+static func has_gamepad() -> bool:
+	return not Input.get_connected_joypads().is_empty()
+
+
+static func joy_stick(axis_x: JoyAxis, axis_y: JoyAxis, deadzone := 0.18) -> Vector2:
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return Vector2.ZERO
+	var pad: int = pads[0]
+	var v := Vector2(Input.get_joy_axis(pad, axis_x), Input.get_joy_axis(pad, axis_y))
+	var mag := v.length()
+	if mag < deadzone:
+		return Vector2.ZERO
+	return v.normalized() * clampf((mag - deadzone) / (1.0 - deadzone), 0.0, 1.0)
+
+
+static func joy_trigger(axis: JoyAxis) -> float:
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		return 0.0
+	return clampf(Input.get_joy_axis(pads[0], axis), 0.0, 1.0)
 
 
 static func rebind(action: String, code: int) -> bool:

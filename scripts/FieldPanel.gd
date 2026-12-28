@@ -80,23 +80,33 @@ func _draw() -> void:
 	_action_strip(hint,role)
 
 
+func _keycap(center: Vector2, key_text: String, fill := UI.YELLOW, px := 17) -> float:
+	var font := GameProfile.font
+	var w := maxf(30., font.get_string_size(key_text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x + 16.)
+	var h := 28.
+	var box := UI.box(fill, 8, 2, 0, 2)
+	draw_style_box(box, Rect2(center - Vector2(w, h) * .5, Vector2(w, h)))
+	_text(center, key_text, px, UI.INK)
+	return w
+
+
 func _action_strip(hint: String, role: int) -> void:
-	var width := GameProfile.font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,26).x+98.
+	var width := GameProfile.font.get_string_size(hint,HORIZONTAL_ALIGNMENT_LEFT,-1,23).x+92.
 	var x := size.x*.5
-	var y := size.y-49.
-	_plate(Vector2(x,y),width,58,UI.INK)
-	var center := Vector2(x-width*.5+33,y)
-	_disc(center,20.,UI.COLORS[role])
-	_icon(center,UI.PORTRAITS[role],38.)
-	_text(Vector2(x+21,y),hint,26)
+	var y := size.y-46.
+	_plate(Vector2(x,y),width,54,UI.INK)
+	var center := Vector2(x-width*.5+31,y)
+	_disc(center,19.,UI.COLORS[role])
+	_icon(center,UI.PORTRAITS[role],36.)
+	_text(Vector2(x+20,y),hint,23)
 
 
 func _systems() -> void:
 	var m := mission
-	var x := size.x-105.
+	var x := size.x-108.
 	if m.cold and m.step>0:
-		_plate(Vector2(x,43),169,46)
-		_icon(Vector2(x-57,43),"feel_warm",29.)
+		_plate(Vector2(x,43),172,46)
+		_icon(Vector2(x-58,43),"feel_warm",29.)
 		draw_line(Vector2(x-34,44),Vector2(x+62,44),UI.SOFT,12.)
 		draw_line(Vector2(x-34,44),Vector2(x-34+96.*m.heat,44),UI.CORAL if m.heat>.68 else UI.SKY,12.)
 	var switches := NetworkManager.is_solo and not NetworkManager.bot_test
@@ -104,8 +114,13 @@ func _systems() -> void:
 		var p := Vector2(x,96. if m.cold and m.step>0 else 43.)
 		var key := "냉각" if m.cold else "보호막"
 		var cooldown := m.shield if m.shield>0. else m.charge
-		_plate(p,188,43,UI.MINT if m.shield>0. else DARK)
-		_text(p,("Shift  "+tr(key)) if cooldown<=0. else (tr(key)+"   %.1f" % cooldown),19,UI.INK if m.shield>0. else UI.MINT)
+		var tuck_key := GameProfile.Controls.key_label("defend_tuck")
+		_plate(p,192,44,UI.MINT if m.shield>0. else DARK)
+		if cooldown <= 0.:
+			var kw := _keycap(Vector2(p.x - 42., p.y), tuck_key, UI.YELLOW, 16)
+			_text(Vector2(p.x + kw * .32 + 12., p.y), tr(key), 19, UI.INK if m.shield>0. else UI.MINT)
+		else:
+			_text(p, tr(key) + "   %.1f" % cooldown, 19, UI.INK if m.shield>0. else UI.MINT)
 	if switches:
 		for i in 3:
 			var p := Vector2(129+i*68,49)
@@ -136,11 +151,17 @@ func _route() -> void:
 	var closing: bool = m.closing(zone) and not safe
 	var p := Vector2(size.x*.5,179.)
 	var warning: String = {"vapor":"냉기 분출","ice":"미끄럼","press":"압축기","jets":"추진기"}[zone]
-	var action := "통과"
+	var low_k := GameProfile.Controls.key_label("stance_low")
+	var action := tr("통과")
 	if hot or closing:
-		action = "정지" if zone=="press" else ("C 고정" if zone=="jets" else "C 낮추기")
-	_plate(p,255.,46.,UI.CORAL if hot else (UI.YELLOW if closing else UI.MINT))
-	_text(p,tr(warning)+"   ·   "+tr(action),20,UI.INK)
+		if zone == "press":
+			action = tr("정지")
+		elif zone == "jets":
+			action = low_k + "  " + tr("고정")
+		else:
+			action = low_k + "  " + tr("낮추기")
+	_plate(p,262.,46.,UI.CORAL if hot else (UI.YELLOW if closing else UI.MINT))
+	_text(p,tr(warning)+"   ·   "+action,20,UI.INK)
 
 
 func _sonar(vec: Vector2) -> void:
@@ -241,19 +262,27 @@ func _receiver() -> void:
 	draw_line(p,cursor,Color("ffd44077"),4.,true)
 	_disc(cursor,13.,UI.YELLOW)
 	_disc(p,42.,UI.MINT if m.in_window(seat) else UI.PAPER)
-	_text(p,"E",42,UI.INK)
+	_text(p,GameProfile.Controls.key_label("interact"),40,UI.INK)
 
 
 func _hint() -> String:
 	var m := mission
 	var classic: bool = m.game.rig.classic_legs
+	var k_use := GameProfile.Controls.key_label("interact")
+	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
+	var k_low := GameProfile.Controls.key_label("stance_low")
+	var k_high := GameProfile.Controls.key_label("stance_high")
+	var k_ping := GameProfile.Controls.key_label("ping_wheel")
+	var en := GameProfile.language == "en"
 	if not m.inside():
 		if seat==2:
 			if classic:
-				return tr("W S 이동    A D 회전    Q E 옆걸음    C 고정")
-			return tr("W S 이동    A D 옆걸음    마우스 회전    C 고정")
+				return ("W S Move    A D Turn    Q E Strafe    %s Brace" if en else "W S 이동    A D 회전    Q E 옆걸음    %s 고정") % k_low
+			return ("W S Move    A D Strafe    Mouse Turn    %s Brace" if en else "W S 이동    A D 옆걸음    마우스 회전    %s 고정") % k_low
 		if seat==1:
-			return tr("Shift / 우클릭으로 화물 냉각   ·   분출 전 사용" if m.cold else "Shift / 우클릭으로 3초간 분사 보호막 켜기")
+			if m.cold:
+				return ("%s / RMB  Cool cargo and block the next vent" if en else "%s / 우클릭으로 화물 냉각   ·   분출 전 사용") % k_tuck
+			return ("%s / RMB  Shield against jets for 3 seconds" if en else "%s / 우클릭으로 3초간 분사 보호막 켜기") % k_tuck
 		return tr("다리에게 다음 회전과 장애물을 알려요")
 	if m.operator_role()!=seat:
 		if NetworkManager.is_solo and not NetworkManager.bot_test:
@@ -263,11 +292,22 @@ func _hint() -> String:
 			return tr(["1  머리로 전환","2  몸통으로 전환","3  다리로 전환"][next])
 		if m.source_role() == seat:
 			if m.cold:
-				return tr(["Q / 휠클릭으로 다리에게 높이 전달","Q / 휠클릭으로 머리에게 배관 번호 전달","Q / 휠클릭으로 몸통에게 압력 전달"][seat])
-			return tr("Q / 휠클릭으로 몸통에게 별을 알려요")
+				var cold_msg: Array[String] = ["%s / MMB  Tell Legs the lift height","%s / MMB  Send the pipe number to Head","%s / MMB  Tell Arms the pressure"] if en else ["%s / 휠클릭으로 다리에게 높이 전달","%s / 휠클릭으로 머리에게 배관 번호 전달","%s / 휠클릭으로 몸통에게 압력 전달"]
+				return cold_msg[seat] % k_ping
+			return ("%s / MMB  Send the constellation to Arms" if en else "%s / 휠클릭으로 몸통에게 별을 알려요") % k_ping
 		if m.cold:
 			return tr(["배관 연결 대기","압력 조절 대기","승강기 제동 대기"][m.operator_role()])
 		return tr(["머리의 신호 대기","몸통이 별을 찾고 있어요","다리의 추진 신호 대기"][m.operator_role()])
 	if m.cold:
-		return tr(["휠로 배관 선택   좌클릭 / E 가동","좌클릭 / E 꾹 누르고 원하는 압력에서 놓아요","휠 · C 아래 · Space 위   좌클릭 / E 제동"][seat])
-	return tr(["초록 구간에서 좌클릭 / E 신호 포착","좌클릭 / E 꾹 누르고 원하는 별에서 놓아요","초록 구간에서 좌클릭 / E 추진"][seat])
+		var cold_ops: Array[String] = [
+			("Scroll  Select pipe     LMB / %s  Start" if en else "휠로 배관 선택   좌클릭 / %s 가동") % k_use,
+			("Hold LMB / %s. Release at the called pressure." if en else "좌클릭 / %s 꾹 누르고 원하는 압력에서 놓아요") % k_use,
+			("Wheel · %s Low · %s High     LMB / %s  Brake" if en else "휠 · %s 아래 · %s 위   좌클릭 / %s 제동") % [k_low, k_high, k_use],
+		]
+		return cold_ops[seat]
+	var port_ops: Array[String] = [
+		("Press LMB / %s in the green arc to lock on" if en else "초록 구간에서 좌클릭 / %s 신호 포착") % k_use,
+		("Hold LMB / %s. Release on the called star." if en else "좌클릭 / %s 꾹 누르고 원하는 별에서 놓아요") % k_use,
+		("Press LMB / %s in the green arc to thrust" if en else "초록 구간에서 좌클릭 / %s 추진") % k_use,
+	]
+	return port_ops[seat]

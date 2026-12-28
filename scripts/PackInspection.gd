@@ -119,7 +119,10 @@ func _resize() -> void:
 	var density := maxf(1., 1080. / physical.y)
 	density = minf(density, sqrt(MAX_VIEW_PIXELS / (physical.x * physical.y)))
 	var pixels := Vector2i((physical * density).round())
-	_view.msaa_3d = Viewport.MSAA_2X if pixels.x * pixels.y > 2560 * 1440 else Viewport.MSAA_4X
+	match GameProfile.graphics_preset:
+		"low": _view.msaa_3d = Viewport.MSAA_DISABLED
+		"medium": _view.msaa_3d = Viewport.MSAA_2X
+		_: _view.msaa_3d = Viewport.MSAA_2X if pixels.x * pixels.y > 2560 * 1440 else Viewport.MSAA_4X
 	_view.size = pixels
 	if visible:
 		_view.render_target_update_mode = SubViewport.UPDATE_ONCE
@@ -254,17 +257,22 @@ func handle_mouse(event: InputEventMouse) -> void:
 			SoundFX.foley.play("rustle")
 		_yaw = wrapf(_yaw + event.relative.x*TURN,-PI,PI)
 		_pitch = clampf(_pitch + event.relative.y*TURN,-TILT,TILT)
-		var prev_side := seen_side
-		var prev_back := seen_back
-		if absf(_yaw) >= .72:
-			seen_side = true
-		if absf(_yaw) >= 2.05:
-			seen_back = true
-		if seen_side != prev_side or seen_back != prev_back:
-			face_discovered.emit(seen_side,seen_back)
+		_check_faces()
 	else:
 		return
 	_pose()
+
+
+func _check_faces() -> void:
+	var prev_side := seen_side
+	var prev_back := seen_back
+	if absf(_yaw) >= .72:
+		seen_side = true
+	if absf(_yaw) >= 2.05:
+		seen_back = true
+	if seen_side != prev_side or seen_back != prev_back:
+		face_discovered.emit(seen_side,seen_back)
+		GameProfile.rumble(0.14, 0.0, 0.05)
 
 
 func _notification(what: int) -> void:
@@ -273,8 +281,30 @@ func _notification(what: int) -> void:
 
 
 func _process(delta: float) -> void:
+	var dirty := false
 	if _lift < 1.:
 		_lift = minf(1.,_lift+delta*5.)
+		dirty = true
+	if GameProfile.Controls.has_gamepad():
+		var stick: Vector2 = GameProfile.Controls.joy_stick(JOY_AXIS_RIGHT_X, JOY_AXIS_RIGHT_Y)
+		if stick != Vector2.ZERO:
+			var dx := stick.x * delta * 3.1
+			var dy := stick.y * delta * 2.4
+			_turned += dx
+			if absf(_turned) >= PI * .5:
+				_turned = fmod(_turned, PI * .5)
+				SoundFX.foley.play("rustle")
+			_yaw = wrapf(_yaw + dx, -PI, PI)
+			_pitch = clampf(_pitch + dy, -TILT, TILT)
+			_check_faces()
+			dirty = true
+		var zoom_in := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_RIGHT)
+		var zoom_out := GameProfile.Controls.joy_trigger(JOY_AXIS_TRIGGER_LEFT)
+		var z_delta := (zoom_in - zoom_out) * delta * 0.9
+		if absf(z_delta) > 0.002:
+			_zoom = clampf(_zoom + z_delta, ZOOM_MIN, ZOOM_MAX)
+			dirty = true
+	if dirty:
 		_pose()
 
 

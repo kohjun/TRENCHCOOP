@@ -71,17 +71,14 @@ func build(decor) -> void:
 	_reduced = GameProfile.setting("reduce_motion",false)
 	for key in PAINT:
 		d._mats[key] = VisualAssets.toon(Color(PAINT[key]),.43)
+	d._mats["floor_encore"] = VisualAssets.toon(Color.WHITE, .46, {"tex":"res://assets/textures/encore_tile.png", "uv":Vector2(.45,.45), "triplanar":true, "rim":0.0})
 	d._mats["neon"] = VisualAssets.glow(Color("7fffee"),1.15)
 	d._mats["orange"] = VisualAssets.glow(Color("ffd84d"),1.21)
 	d._mats["soap"] = VisualAssets.glass(Color("a0f6ff"),.32)
 	d.collide(Vector3(0,-.2,0),Vector3(20,.4,20))
 	for solid in LIMITS:
 		d.collide(Vector3(solid.x,3,solid.y),Vector3(solid.z*2,6,solid.w*2))
-	d.box(Vector3(0,-.15,0),Vector3(20,.3,20),d.M("water"))
-	for i in 10:
-		for j in 10:
-			if (i+j)%2:
-				d.box(Vector3(i*2-9,.001,j*2-9),Vector3(1.98,.012,1.98),d.M("shell"),.004)
+	d.box(Vector3(0,-.15,0),Vector3(20,.3,20),d.M("floor_encore"))
 	for i in 4:
 		var wall := _group(Vector3.ZERO)
 		wall.rotation.y = i*PI/2.
@@ -159,6 +156,48 @@ func build(decor) -> void:
 	for part in _sock.find_children("*","GeometryInstance3D",true,false):
 		part.layers = 16
 		part.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hero_props()
+	VfxManager.spawn_laundry_bubbles(self)
+
+
+func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Vector3.ONE, parent: Node3D = null) -> Node3D:
+	var inst: Node3D = VisualAssets.instantiate_glb(res_path)
+	if not inst:
+		return null
+	VisualAssets.cartoon_cast(inst)
+	inst.position = at
+	inst.rotation_degrees = rot_deg
+	inst.scale = sc
+	(parent if parent else self).add_child(inst)
+	return inst
+
+
+func _hero_props() -> void:
+	# Oversized retro detergent jugs in non-walkable corners + a spinning mini jug on the carousel.
+	for spec in [
+		[Vector3(-8.45, 0.0, -8.35), Vector3(0, 35, 0), Vector3.ONE * 0.95],
+		[Vector3(8.45, 0.0, -8.35), Vector3(0, -140, 0), Vector3.ONE * 0.95],
+		[Vector3(-8.45, 0.0, 8.35), Vector3(0, 125, 0), Vector3.ONE * 0.90],
+		[Vector3(8.45, 0.0, 8.35), Vector3(0, -55, 0), Vector3.ONE * 0.90],
+	]:
+		_place_glb("res://assets/models/encore_detergent_jug.glb", spec[0], spec[1], spec[2])
+	_place_glb("res://assets/models/encore_detergent_jug.glb", Vector3(0, 0.26, 0), Vector3(0, 20, 0), Vector3.ONE * 0.56, _spin)
+	# Retro framed laundrette rules posters along north & south walls.
+	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_laundry_rules.png")
+	for pspec in [
+		[Vector3(-5.55, 2.95, -9.68), 0.0, 1.55],
+		[Vector3(5.55, 2.95, -9.68), 0.0, 1.55],
+		[Vector3(0.0, 2.95, 9.68), 180.0, 1.65],
+	]:
+		var holder := _group(pspec[0])
+		holder.rotation_degrees.y = float(pspec[1])
+		var sz: float = float(pspec[2])
+		d.box(Vector3.ZERO, Vector3(sz + 0.14, sz + 0.14, 0.06), d.M("edge"), 0.03, Vector3.ZERO, holder)
+		var qm := QuadMesh.new()
+		qm.size = Vector2(sz, sz)
+		var face: MeshInstance3D = d.prim(qm, Vector3(0, 0, 0.036), sign_mat, Vector3.ZERO, Vector3.ONE, holder)
+		face.layers = 16
+		face.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _pin(at: Vector3) -> void:

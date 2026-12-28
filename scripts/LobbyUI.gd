@@ -111,14 +111,14 @@ func _build_title() -> void:
 	_logo = UI.image(_title, "res://assets/ui/title.png", 604, 300)
 	_logo.position = Vector2(42,39)
 	_logo.pivot_offset = Vector2(302,150)
-	var list := UI.column(_title,20)
-	list.position = Vector2(120,369)
+	var list := UI.column(_title,18)
+	list.position = Vector2(120,356)
 	list.size.x = 446
 	var together := UI.btn(list,"친구와 잠입   3인",_room,UI.YELLOW,84,32,"menu_crew")
 	var solo := UI.btn(list,"혼자 잠입   연습",_solo,UI.MINT,70,27,"talk_head")
 	_menu_style(together,UI.YELLOW,27)
 	_menu_style(solo,UI.MINT,24)
-	var shortcuts := UI.row(list,24)
+	var shortcuts := UI.row(list,22)
 	shortcuts.alignment = BoxContainer.ALIGNMENT_CENTER
 	_shortcut(shortcuts,"작전 수첩","menu_guide",_guide)
 	_shortcut(shortcuts,"수집 기록","menu_album",_records)
@@ -158,16 +158,23 @@ func _menu_style(button: Button, color: Color, radius: int) -> void:
 
 
 func _shortcut(parent: Container, key: String, icon: String, action: Callable) -> void:
-	var b := UI.btn(parent,"",action,UI.PAPER,72,22,icon)
+	var cell := UI.column(parent,5)
+	cell.alignment = BoxContainer.ALIGNMENT_CENTER
+	cell.custom_minimum_size.x = 86
+	var b := UI.btn(cell,"",action,UI.PAPER,72,22,icon)
 	b.name = icon
 	b.custom_minimum_size.x = 72
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_menu_style(b,UI.PAPER,36)
-	_describe(b,key)
+	_describe(b,key,false)
+	var cap := UI.label(cell,key,15,UI.PAPER,true)
+	cap.add_theme_color_override("font_outline_color",UI.INK)
+	cap.add_theme_constant_override("outline_size",5)
+	cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
-func _describe(button: Button, key: String) -> void:
-	if not _icon_names.has(button):
+func _describe(button: Button, key: String, focus_caption := true) -> void:
+	if focus_caption and not _icon_names.has(button):
 		button.draw.connect(_keyboard_caption.bind(button))
 	_icon_names[button] = key
 	button.tooltip_text = tr(key)
@@ -331,13 +338,41 @@ func _close() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if main.walking or _chat.editing:
+		return
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_START:
+			get_viewport().set_input_as_handled()
+			if _page == "pause":
+				_close()
+			elif _page != "":
+				_back()
+			elif main.playing and not main.match_ended:
+				_pause()
+			return
+		if event.button_index == JOY_BUTTON_B and _page != "":
+			get_viewport().set_input_as_handled()
+			if _page == "keybinds" and not _listening_action.is_empty():
+				_listening_action = ""
+				_keybinds()
+			elif _page == "keybinds":
+				_settings()
+			elif _page == "stickers":
+				_records()
+			elif _page == "connecting":
+				_cancel_join()
+			elif _page == "internet":
+				_room()
+			elif _page == "room":
+				_leave()
+			elif _page == "prep":
+				_prep.back()
+			else:
+				_back()
+			return
 	if not event is InputEventKey:
 		return
-	if main.walking:
-		return
 	if not event.pressed or event.echo:
-		return
-	if _chat.editing:
 		return
 	if _page == "keybinds" and not _listening_action.is_empty():
 		get_viewport().set_input_as_handled()
@@ -608,38 +643,66 @@ func _settings() -> void:
 	_slider(sound,"통화 음량","voice_volume",VoiceChat.voice_volume)
 	_slider(sound,"마이크 감도","mic_volume",VoiceChat.mic_volume)
 	_microphone(sound)
-	var display := UI.column(cols,11)
+	var display := UI.column(cols,8)
 	display.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UI.label(display,"화면과 언어",23,UI.PURPLE)
+	UI.label(display,"화면과 언어",22,UI.PURPLE)
 	_language_buttons(display)
 	var full := DisplayServer.window_get_mode() == DisplayServer.WINDOW_MODE_FULLSCREEN
 	UI.btn(display,"창 모드로 전환" if full else "전체 화면으로 전환",func():
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_WINDOWED if full else DisplayServer.WINDOW_MODE_FULLSCREEN)
 		GameProfile.set_option("fullscreen",not full)
 		_settings.call_deferred()
-	,UI.PAPER,43,20)
+	,UI.PAPER,38,19)
 	var sync := DisplayServer.window_get_vsync_mode() != DisplayServer.VSYNC_DISABLED
 	_frame_limit_buttons(display,sync)
-	var vsync := UI.btn(display,tr("수직 동기화") + "    " + tr("켜짐" if sync else "꺼짐"),func():
+	_graphics_preset_buttons(display)
+	var gfx_row := UI.row(display,6)
+	var out_on := GameProfile.outline_enabled
+	var out_btn := UI.btn(gfx_row,tr("외곽선") + " " + tr("켜짐" if out_on else "꺼짐"),func():
+		GameProfile.set_outline_enabled(not out_on)
+		_settings()
+	,UI.MINT if out_on else UI.PAPER,38,16)
+	out_btn.name = "OutlineToggle"
+	out_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var mir_on := GameProfile.mirror_enabled
+	var mir_btn := UI.btn(gfx_row,tr("3D 거울") + " " + tr("켜짐" if mir_on else "꺼짐"),func():
+		GameProfile.set_mirror_enabled(not mir_on)
+		_settings()
+	,UI.MINT if mir_on else UI.PAPER,38,16)
+	mir_btn.name = "MirrorToggle"
+	mir_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var rum_on := GameProfile.rumble_enabled
+	var rum_btn := UI.btn(gfx_row,tr("패드 진동") + " " + tr("켜짐" if rum_on else "꺼짐"),func():
+		GameProfile.set_rumble_enabled(not rum_on)
+		if GameProfile.rumble_enabled:
+			GameProfile.rumble(0.25, 0.25, 0.10)
+		_settings()
+	,UI.MINT if rum_on else UI.PAPER,38,16)
+	rum_btn.name = "RumbleToggle"
+	rum_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var vsync_row := UI.row(display,6)
+	var vsync := UI.btn(vsync_row,tr("수직 동기화") + " " + tr("켜짐" if sync else "꺼짐"),func():
 		GameProfile.apply_vsync(not sync)
 		GameProfile.set_option("vsync",not sync)
 		_settings.call_deferred()
-	,UI.MINT if sync else UI.PAPER,43,20)
+	,UI.MINT if sync else UI.PAPER,38,17)
 	vsync.name = "VSync"
+	vsync.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	vsync.disabled = OS.get_cmdline_args().has("--disable-vsync")
 	var reduce := _trio.reduce_motion
-	UI.btn(display,tr("화면 흔들림 줄이기") + "    " + tr("켜짐" if reduce else "꺼짐"),func():
+	var red_btn := UI.btn(vsync_row,tr("화면 흔들림 줄이기") + " " + tr("켜짐" if reduce else "꺼짐"),func():
 		GameProfile.set_option("reduce_motion",not reduce)
 		_trio.reduce_motion = not reduce
 		main.rig.set_reduce_motion(not reduce)
 		_settings()
-	,UI.MINT if reduce else UI.PAPER,43,20)
+	,UI.MINT if reduce else UI.PAPER,38,17)
+	red_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var mode := Dialogue.preference()
 	UI.btn(display,tr("대사 표시") + "    " + tr(Dialogue.MODES[mode]),func():
 		GameProfile.set_option("dialogue",(mode+1) % Dialogue.MODES.size())
 		_settings()
-	,UI.PAPER,43,20,"talk_head")
-	UI.label(display,"시점 조작",23,UI.PURPLE)
+	,UI.PAPER,38,18,"talk_head")
+	UI.label(display,"시점 조작",22,UI.PURPLE)
 	_slider(display,"시점 감도","look_speed",main.rig.look_speed,25,200)
 	var look_row := UI.row(display,8)
 	var invert: bool = main.rig.invert_y
@@ -647,22 +710,44 @@ func _settings() -> void:
 		GameProfile.set_option("invert_y",not invert)
 		main.rig.load_look_options()
 		_settings()
-	,UI.MINT if invert else UI.PAPER,43,18)
+	,UI.MINT if invert else UI.PAPER,38,17)
 	inv_btn.name = "InvertY"
+	inv_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var classic: bool = main.rig.classic_legs
 	var legs_btn := UI.btn(look_row,tr("다리 회전") + "  " + tr("키보드" if classic else "마우스"),func():
 		GameProfile.set_option("classic_legs",not classic)
 		main.rig.load_look_options()
 		_settings()
-	,UI.YELLOW if classic else UI.MINT,43,18)
+	,UI.YELLOW if classic else UI.MINT,38,17)
 	legs_btn.name = "ClassicLegs"
+	legs_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	legs_btn.tooltip_text = tr("마우스: 마우스로 회전 · A/D 옆걸음 / 키보드: A/D 회전 · Q/E 옆걸음")
 	var nav := UI.row(list,12)
-	var kb := UI.btn(nav,"키 설정",_keybinds,UI.SKY,48,20)
+	var kb := UI.btn(nav,"키 설정",_keybinds,UI.SKY,46,20)
 	kb.name = "Keybinds"
 	kb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var back_btn := UI.btn(nav,"돌아가기",_back,UI.YELLOW,48,20)
+	var back_btn := UI.btn(nav,"돌아가기",_back,UI.YELLOW,46,20)
 	back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _graphics_preset_buttons(parent: Control) -> void:
+	var row := UI.row(parent,6)
+	UI.label(row,"그래픽 품질",19).custom_minimum_size.x = 114
+	var group := ButtonGroup.new()
+	var names := {"high":"높음", "medium":"보통", "low":"낮음"}
+	for preset in GameProfile.GRAPHICS_PRESETS:
+		var active: bool = GameProfile.graphics_preset == preset
+		var b := UI.btn(row,str(names[preset]),func():
+			GameProfile.apply_graphics(preset)
+			_settings()
+		,UI.MINT if active else UI.PAPER,38,17)
+		b.name = "Gfx" + preset.capitalize()
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.toggle_mode = true
+		b.button_group = group
+		b.button_pressed = active
+		b.add_theme_stylebox_override("pressed",UI.box(UI.MINT,16,3,7,2))
+		b.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.15),16,3,7,2))
 
 
 func _keybinds(keep_listen := false) -> void:
@@ -709,6 +794,7 @@ func _keybinds(keep_listen := false) -> void:
 		if not waiting:
 			btn.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	UI.label(list,"Esc로 취소 · 좌/우클릭과 휠 조작은 기본 유지돼요",16,UI.PURPLE,true)
+	UI.label(list,"패드: 좌스틱 이동 · 우스틱 시점/회전 · A 상호작용 · B 낮추기/반납 · X 수리/듣기 · Y 핑",15,UI.SOFT,true)
 	var foot := UI.row(list,12)
 	var reset_btn := UI.btn(foot,"기본값 복원",func():
 		GameProfile.Controls.reset_all()
@@ -722,11 +808,12 @@ func _keybinds(keep_listen := false) -> void:
 
 func _frame_limit_buttons(parent: Control, sync: bool) -> void:
 	var row := UI.row(parent,8)
-	UI.label(row,"프레임 제한",20).custom_minimum_size.x = 123
+	UI.label(row,"프레임 제한",19).custom_minimum_size.x = 114
 	var group := ButtonGroup.new()
 	for limit in GameProfile.FPS_LIMITS:
-		var button := UI.btn(row,"%d FPS" % limit,GameProfile.apply_fps_limit.bind(limit),UI.PAPER,43,20)
+		var button := UI.btn(row,"%d FPS" % limit,GameProfile.apply_fps_limit.bind(limit),UI.PAPER,38,18)
 		button.name = "Fps%d" % limit
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		button.toggle_mode = true
 		button.button_group = group
 		button.button_pressed = Engine.max_fps == limit

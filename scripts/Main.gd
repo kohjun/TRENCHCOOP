@@ -482,7 +482,7 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	_nearest_staff_dist = 99.0
 
 	target_spec = mart.build_mart(layout if layout >= 0 else match_seed,-1 if training else maxi(1,run_stage))
-	grade.apply(3 if run_stage == 4 else mart.location,rig)
+	grade.apply(4 if run_stage == 4 else mart.location,rig)
 	mission.reset(run_stage,target_spec.get("layout",0))
 	team.reset(self)
 	ground.reset(match_seed,difficulty)
@@ -851,6 +851,95 @@ func _unhandled_input(event: InputEvent) -> void:
 						probe.press()
 			NetworkManager.Role.LEGS:
 				_handle_legs_mouse(event)
+	elif event is InputEventJoypadButton and event.pressed:
+		_handle_joy_button(role, event.button_index)
+
+
+func _handle_joy_button(role: int, btn: JoyButton) -> void:
+	if mishaps.card >= 0 and btn == JOY_BUTTON_A:
+		mishaps.press()
+		GameProfile.rumble(0.28, 0.22, 0.09)
+		return
+	if btn in [JOY_BUTTON_DPAD_LEFT, JOY_BUTTON_DPAD_UP, JOY_BUTTON_DPAD_RIGHT]:
+		var desired := 0 if btn == JOY_BUTTON_DPAD_LEFT else (1 if btn == JOY_BUTTON_DPAD_UP else 2)
+		if desired != role and NetworkManager.can_view_role(desired):
+			hud.inspection.clear()
+			_inspect_hold_x = false
+			probe.cancel()
+			rig.cancel_glove()
+			NetworkManager.local_role = desired
+			rig.set_role_camera(desired)
+			parcel.change_seat()
+			_sync_mouse_mode()
+		return
+	if mission.active:
+		match btn:
+			JOY_BUTTON_A:
+				_handle_mission_key(role, GameProfile.Controls.key_for("interact"))
+			JOY_BUTTON_X:
+				if role == NetworkManager.Role.ARMS:
+					mission.action(KEY_G)
+				else:
+					_handle_mission_key(role, KEY_Z)
+			JOY_BUTTON_Y:
+				mission.action(KEY_Z)
+			JOY_BUTTON_LEFT_SHOULDER:
+				if role == NetworkManager.Role.HEAD:
+					mission.action(KEY_Q)
+				elif role == NetworkManager.Role.LEGS:
+					rig.step_wheel_stance(-1)
+			JOY_BUTTON_RIGHT_SHOULDER:
+				if role == NetworkManager.Role.HEAD:
+					mission.action(KEY_E)
+				elif role == NetworkManager.Role.LEGS:
+					rig.step_wheel_stance(1)
+		return
+	match btn:
+		JOY_BUTTON_A:
+			if role == NetworkManager.Role.HEAD:
+				if hud.inspection.visible:
+					hud.inspection.clear(true)
+					_inspect_hold_x = false
+					_sync_mouse_mode()
+				elif cover.active:
+					cover.tip()
+				elif not rig.choosing:
+					_toggle_inspection(false)
+			elif role == NetworkManager.Role.ARMS:
+				if held_item_node != null and _near_checkout():
+					rig.trigger_arms_place()
+				elif item_on_belt:
+					rig.trigger_arms_grab_or_pay()
+				elif held_item_node == null:
+					probe.press()
+			elif role == NetworkManager.Role.LEGS:
+				_team_input(-3)
+				journey.coach.report(journey.coach.LEGS_STOMP)
+				GameProfile.rumble(0.28, 0.42, 0.10)
+		JOY_BUTTON_B:
+			if role == NetworkManager.Role.HEAD and hud.inspection.visible:
+				hud.inspection.clear(true)
+				_inspect_hold_x = false
+				_sync_mouse_mode()
+			elif role == NetworkManager.Role.ARMS:
+				rig.trigger_arms_place()
+		JOY_BUTTON_X:
+			if role == NetworkManager.Role.HEAD:
+				if hud.inspection.visible and rig.get_face_weirdness() <= 0.05:
+					hud.inspection.reset_view()
+				else:
+					rig.trigger_head_fix_next()
+					journey.coach.report(journey.coach.HEAD_READY)
+			elif role == NetworkManager.Role.LEGS:
+				parcel.listen()
+		JOY_BUTTON_Y, JOY_BUTTON_RIGHT_STICK:
+			_team_input(-1)
+		JOY_BUTTON_LEFT_SHOULDER:
+			if role == NetworkManager.Role.LEGS:
+				rig.step_wheel_stance(-1)
+		JOY_BUTTON_RIGHT_SHOULDER:
+			if role == NetworkManager.Role.LEGS:
+				rig.step_wheel_stance(1)
 
 
 func _handle_head_mouse(event: InputEventMouse) -> void:
@@ -1135,6 +1224,7 @@ func _process(delta: float) -> void:
 	if _alert_sfx_cd <= 0.0 and total_rate > 8.0:
 		_alert_sfx_cd = 1.25
 		SoundFX.play_suspicion_alert()
+		GameProfile.rumble(0.22, 0.28, 0.10)
 	rig.set_nervous_and_staff_watch(suspicion, _staff_watching)
 	SoundFX.set_suspicion_tension(suspicion)
 
@@ -1557,6 +1647,7 @@ func _announce_review(round_id: int, version: int, mismatch: int, meter: float) 
 		rig.impact(.65, 1.)
 		rig.trigger_shake(.08)
 		rig.flash_lens(Color(1.,.3,.25),.4)
+		GameProfile.rumble(0.45, 0.65, 0.22)
 		VfxManager.spawn_sweat_drops(self, rig.global_position + Vector3.UP * 2.05, 9)
 		if not training:
 			hud.story.cue("wrong")
@@ -1580,6 +1671,8 @@ func _rpc_face_fixed(glitch_kind: String) -> void:
 	rig.flash_lens(Color(0.6, 1.0, 0.8), 0.16)
 	rig.punch_fov(2.4)
 	SoundFX.foley.play("repair",["mustache","eyes","mouth"].find(glitch_kind))
+	if NetworkManager.local_role == NetworkManager.Role.HEAD:
+		GameProfile.rumble(0.16, 0.0, 0.06)
 
 
 func _broadcast_speech(msg: String) -> void:
@@ -1644,8 +1737,12 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 	wrong_count = wrong
 	fixes_count = fixes
 	SoundFX.set_suspicion_tension(0.0)
-	if victory and not mission.active:
-		VfxManager.spawn_checkout_celebration(self, rig.global_position + Vector3.UP * 1.5)
+	if victory:
+		GameProfile.rumble(0.45, 0.55, 0.28)
+		if not mission.active:
+			VfxManager.spawn_checkout_celebration(self, rig.global_position + Vector3.UP * 1.5)
+	else:
+		GameProfile.rumble(0.35, 0.70, 0.24)
 	# A checkpoint can replay this exact order. Don't hand out its SKU on defeat.
 	var tname: String = str(target_spec.get("name", "마왕 공물")) if victory else "미발견"
 	if run_stage in [1,2,3]:
