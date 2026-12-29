@@ -21,13 +21,14 @@ func _draw() -> void:
 	var p := Vector2(x,116)
 	var rig = m.game.rig
 	var hint: String
-	var role: int = m.operator_role()
+	var role: int = m.eff_operator()
+	var duo := NetworkManager.is_duo()
 	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
 	var k_low := GameProfile.Controls.key_label("stance_low")
 	var k_high := GameProfile.Controls.key_label("stance_high")
 	var k_use := GameProfile.Controls.key_label("interact")
 	var k_ping := GameProfile.Controls.key_label("ping_wheel")
-	if seat == 1:
+	if seat == m.shield_role():
 		var sp := Vector2(size.x-108,43)
 		_plate(sp,186,42,UI.MINT if m.shield > 0. else DARK)
 		if m.charge <= 0.:
@@ -54,13 +55,13 @@ func _draw() -> void:
 		if zone == "foam":
 			hint = m.line("Hold %s to grip the suds" % k_low,"%s를 눌러 거품을 버텨요" % k_low)
 		elif zone == "brush":
-			role = 1
+			role = m.shield_role()
 			hint = m.line("Brush ahead! %s / RMB to shield" % k_tuck,"청소 솔 주의! %s / 우클릭 방어" % k_tuck)
 	elif m.step == 1:
-		if seat == 2:
+		if seat == m.eff_source():
 			_plate(p,215,48)
 			_text(p,m.localize_ping("wash/%d"%m.wash_value()),22,UI.MINT)
-		elif seat == 1:
+		elif seat == m.eff_operator():
 			_plate(p,245,65)
 			for n in 4:
 				var tick := p+Vector2((n-1.5)*56,0)
@@ -72,17 +73,17 @@ func _draw() -> void:
 			_plate(p,215,48)
 			_text(p,m.localize_ping("wash/%d"%m.setting),22,UI.YELLOW)
 		hint = m.line("Hold LMB / %s. Release at the cycle count." % k_use,"좌클릭 / %s 꾹 누르고 원하는 세탁 횟수에서 놓아요" % k_use)
-		if seat == 2:
-			role = 2
-			hint = m.line("%s / MMB  Tell Arms the cycle count" % k_ping,"%s / 휠클릭  몸통에게 세탁 횟수를 알려요" % k_ping)
+		if seat == m.eff_source():
+			role = seat
+			hint = m.line("%s / MMB  Tell Upper the cycle count" % k_ping,"%s / 휠클릭  상체에게 세탁 횟수를 알려요" % k_ping) if duo else m.line("%s / MMB  Tell Arms the cycle count" % k_ping,"%s / 휠클릭  몸통에게 세탁 횟수를 알려요" % k_ping)
 	elif m.step == 2 and m.phase == 0:
 		hint = m.line("Wheel / %s / %s  Height    LMB / %s  Anchor" % [k_low, k_high, k_use],"휠 · %s 아래 · %s 위    좌클릭 / %s  고정" % [k_low, k_high, k_use])
-		if seat == 1:
+		if seat == m.eff_source():
 			_plate(p,202,48)
-			_text(p,m.localize_ping("dry/%d"%m.clue(1)),22,UI.MINT)
-			role = 1
-			hint = m.line("%s / MMB  Tell Legs the height" % k_ping,"%s / 휠클릭  다리에게 높이를 알려요" % k_ping)
-		elif seat == 2:
+			_text(p,m.localize_ping("dry/%d"%m.clue_for_seat(seat)),22,UI.MINT)
+			role = seat
+			hint = m.line("%s / MMB  Tell Lower the height" % k_ping,"%s / 휠클릭  하체에게 높이를 알려요" % k_ping) if duo else m.line("%s / MMB  Tell Legs the height" % k_ping,"%s / 휠클릭  다리에게 높이를 알려요" % k_ping)
+		elif seat == m.eff_operator():
 			var level := ["low","mid","high"].find(rig.height_stance)
 			_plate(p,185,48)
 			_text(p,tr(m.HEIGHTS[maxi(0,level)]),22,UI.YELLOW)

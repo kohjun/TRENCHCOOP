@@ -99,12 +99,37 @@ func operator_role() -> int:
 	return [0,1,2 if phase == 0 else 0,-1][step]
 
 
+func eff_operator() -> int:
+	if not laundry or not NetworkManager.is_duo():
+		return super()
+	var raw := operator_role()
+	return 0 if raw == 1 else raw
+
+
+func eff_source() -> int:
+	if not laundry or not NetworkManager.is_duo():
+		return super()
+	var raw := source_role()
+	return 0 if raw == 1 else raw
+
+
+func clue_for_seat(role: int) -> int:
+	if not laundry or not NetworkManager.is_duo():
+		return super(role)
+	if role == 0 and step == 2:
+		return _answers[1]
+	if role == 2 and step == 1:
+		return _answers[2]
+	return -1
+
+
 func calls() -> Array:
 	if not laundry:
 		return super()
 	if not inside():
 		return ["guide","foam","wheel"]
-	return ["hook","dry/%d"%_answers[1],"wash/%d"%wash_value()]
+	var head_call := "dry/%d" % _answers[1] if (NetworkManager.is_duo() and step == 2 and phase == 0) else "hook"
+	return [head_call,"dry/%d"%_answers[1],"wash/%d"%wash_value()]
 
 
 func localize_ping(message: String) -> String:
@@ -144,6 +169,7 @@ func publish(event := "", reason := "") -> void:
 		return
 	_version += 1
 	if not NetworkManager.is_solo:
+		var dry_owner := 0 if NetworkManager.is_duo() else 1
 		for id in NetworkManager.peer_roles:
 			if id == 1:
 				continue
@@ -151,7 +177,7 @@ func publish(event := "", reason := "") -> void:
 			var tags := [-1,-1,-1]
 			if role == 2 and step == 1:
 				tags[2] = _answers[2]
-			if role == 1 and step == 2:
+			if role == dry_owner and step == 2:
 				tags[1] = _answers[1]
 			_sync.rpc_id(id,game.match_seed,_version,step,phase,setting,pressure,side,tags,[],
 				shield,charge,heat,game.wrong_count,impacts,game.elapsed_sec,event,reason)
@@ -181,9 +207,10 @@ func _feedback(event: String, reason: String) -> void:
 				lockout = .95 if event == "spin" else .42
 				game.rig.flash_lens(Color("9af9c1"),.18)
 		"slip","bad":
+			var brush_msg := line("Brush attack! Upper • Shift / RMB","솔이 왔어요! 상체 • Shift / 우클릭") if NetworkManager.is_duo() else line("Brush attack! Arms • Shift / RMB","솔이 왔어요! 몸통 • Shift / 우클릭")
 			var hints := {
 				"foam":line("Soap slide! Hold C","비눗물에 미끌! C로 버텨요"),
-				"brush":line("Brush attack! Arms • Shift / RMB","솔이 왔어요! 몸통 • Shift / 우클릭"),
+				"brush":brush_msg,
 				"cycles":line("Suds everywhere! Check the cycles","거품 범벅! 세탁 횟수를 확인해요"),
 				"stance":line("Too springy! Check the height","통통 튀어요! 높이를 확인해요")}
 			game.hud.show_speech(hints[reason],1.35)
@@ -205,17 +232,17 @@ func _accept(id: int, index: int, operation: int, role: int, key: int, released 
 		return
 	if not active or not game._in_round(id) or step >= 3 or index != step or operation != phase:
 		return
-	if role < 0 or role >= 3 or key not in ALLOWED[role] or lockout > 0. or not game.departed:
+	if role < 0 or role >= 3 or not allowed_key(role, key) or lockout > 0. or not game.departed:
 		return
-	if role == 1 and key == KEY_G:
+	if role == shield_role() and key == KEY_G:
 		if charge <= 0.:
 			shield = 3.2
 			charge = 8.
 			publish("vent")
 		return
-	if not inside() or operator_role() != role:
+	if not inside() or eff_operator() != role:
 		return
-	if role == 0:
+	if step == 0 or (step == 2 and phase == 1):
 		if key != KEY_R:
 			return
 		if not aligned(.045):
@@ -228,8 +255,10 @@ func _accept(id: int, index: int, operation: int, role: int, key: int, released 
 		phase = 0
 		game.rig.brace = 0
 		publish("hook" if step == 1 else "finish")
-	elif role == 1:
+	elif step == 1:
 		if not released:
+			if key != KEY_F:
+				return
 			_begin_grip()
 			return
 		if setting != wash_value():

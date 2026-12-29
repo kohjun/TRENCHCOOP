@@ -36,7 +36,8 @@ func _focus() -> Node3D:
 
 
 func press() -> void:
-	if NetworkManager.local_role != 1 or not NetworkManager.can_control_role(1) or not _id.is_empty():
+	var actor := NetworkManager.arms_actor_role()
+	if NetworkManager.local_role != actor or not NetworkManager.can_act_arms() or not _id.is_empty():
 		return
 	var item := _focus()
 	if not item or game.rig.choosing:
@@ -67,7 +68,7 @@ func cancel() -> void:
 
 @rpc("any_peer","call_remote","reliable")
 func _request(round_id: int, id: String, edge: int) -> void:
-	if not game._in_round(round_id) or not NetworkManager.remote_owns_role(1) or id.is_empty():
+	if not game._in_round(round_id) or not NetworkManager.remote_owns_arms_actor() or id.is_empty():
 		return
 	if edge == Edge.DOWN and _id.is_empty():
 		_remote = true
@@ -107,7 +108,8 @@ func tick(dt: float) -> void:
 		else:
 			cancel()
 		return
-	if not _remote and not _bot and not _finished and not (Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or GameProfile.Controls.is_pressed("interact")):
+	var holding_key := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or (not NetworkManager.is_duo() and GameProfile.Controls.is_pressed("interact"))
+	if not _remote and not _bot and not _finished and not holding_key:
 		cancel()
 		return
 	_elapsed += dt

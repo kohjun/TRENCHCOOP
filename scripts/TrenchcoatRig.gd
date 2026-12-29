@@ -1068,7 +1068,7 @@ func _physics_process(delta: float) -> void:
 	var local_sprint: bool = false
 	var local_stance: int = 0
 	var owns_legs := NetworkManager.can_control_role(NetworkManager.Role.LEGS)
-	var owns_arms := NetworkManager.can_control_role(NetworkManager.Role.ARMS)
+	var owns_arms := NetworkManager.can_act_arms()
 	var owns_head := NetworkManager.can_control_role(NetworkManager.Role.HEAD)
 	var head_picking_pipe: bool = NetworkManager.is_viewing_role(NetworkManager.Role.HEAD) \
 		and ground != null and ground.game != null and ground.game.mission.active \
@@ -1188,7 +1188,7 @@ func _physics_process(delta: float) -> void:
 
 	var local_tucked: bool = false
 	if owns_arms and not input_blocked:
-		if GameProfile.Controls.is_pressed("defend_tuck") and NetworkManager.is_viewing_role(NetworkManager.Role.ARMS):
+		if GameProfile.Controls.is_pressed("defend_tuck") and NetworkManager.is_viewing_role(NetworkManager.arms_actor_role()):
 			local_tucked = true
 
 	if owns_head and not input_blocked and NetworkManager.local_role == NetworkManager.Role.HEAD:
@@ -1232,9 +1232,9 @@ func _physics_process(delta: float) -> void:
 	else:
 		if owns_legs:
 			_rpc_send_legs_input.rpc_id(1, round_id, local_move, local_sprint, local_stance, local_side)
-		elif owns_arms:
+		if owns_arms:
 			_rpc_send_arms_input.rpc_id(1, round_id, local_tucked)
-		elif owns_head:
+		if owns_head:
 			_rpc_send_head_yaw.rpc_id(1, round_id, head_yaw_offset)
 		_step_guest_snapshot(delta)
 		_client_side_cues()
@@ -1696,7 +1696,7 @@ func trigger_head_fix_face(glitch_kind: String) -> void:
 
 
 func trigger_arms_grab_or_pay() -> void:
-	if not active or input_blocked or arms_tucked or not NetworkManager.can_control_role(NetworkManager.Role.ARMS):
+	if not active or input_blocked or arms_tucked or not NetworkManager.can_act_arms():
 		return
 	if NetworkManager.is_host_or_solo():
 		_do_arms_grab_or_pay()
@@ -1705,7 +1705,7 @@ func trigger_arms_grab_or_pay() -> void:
 
 
 func trigger_arms_place() -> void:
-	if not active or input_blocked or arms_tucked or not NetworkManager.can_control_role(NetworkManager.Role.ARMS):
+	if not active or input_blocked or arms_tucked or not NetworkManager.can_act_arms():
 		return
 	if NetworkManager.is_host_or_solo():
 		_do_arms_place()
@@ -1741,6 +1741,10 @@ func _accept_input(id: int, role: int) -> bool:
 	return active and round_id == id and NetworkManager.remote_owns_role(role)
 
 
+func _accept_arms_input(id: int) -> bool:
+	return active and round_id == id and NetworkManager.remote_owns_arms_actor()
+
+
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _rpc_send_legs_input(id: int, mv: Vector2, spr: bool, stance_in: int, side_in: int = 0) -> void:
 	if _accept_input(id, NetworkManager.Role.LEGS) and mv.is_finite():
@@ -1753,7 +1757,7 @@ func _rpc_send_legs_input(id: int, mv: Vector2, spr: bool, stance_in: int, side_
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func _rpc_send_arms_input(id: int, tucked: bool) -> void:
-	if _accept_input(id, NetworkManager.Role.ARMS):
+	if _accept_arms_input(id):
 		_net_arms_tucked = tucked
 		_net_arms_timeout = 0.35
 
@@ -1772,13 +1776,13 @@ func _rpc_fix_face(id: int, glitch_kind: String) -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_arms_grab_or_pay(id: int) -> void:
-	if _accept_input(id, NetworkManager.Role.ARMS) and not arms_tucked:
+	if _accept_arms_input(id) and not arms_tucked:
 		_do_arms_grab_or_pay()
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func _rpc_arms_place(id: int) -> void:
-	if _accept_input(id, NetworkManager.Role.ARMS) and not arms_tucked:
+	if _accept_arms_input(id) and not arms_tucked:
 		_do_arms_place()
 
 

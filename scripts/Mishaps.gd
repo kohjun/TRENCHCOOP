@@ -208,15 +208,26 @@ func _start(id: int, number: int, index: int, seconds: float, first: int, direct
 	banner_left = 0.
 	_ripples = 0.
 	_response_ms.fill(-1)
-	for i in 3:
-		seat_order[i] = posmod(first+i*direction,3)
+	if NetworkManager.is_duo():
+		seat_order = [0, 2, -1] if first % 2 == 0 else [2, 0, -1]
+	else:
+		for i in 3:
+			seat_order[i] = posmod(first+i*direction,3)
 	_previous_point = crossing_point()
 	_previous_player = game.rig.position
 	props.present(card)
 	SoundFX.play_mishap(card)
 	if card%3 == RELAY:
-		SoundFX.play_call(first)
+		SoundFX.play_call(seat_order[0])
 	_spin += Vector2(side,0.)*1.2
+
+
+func target_mask() -> int:
+	return 5 if NetworkManager.is_duo() else ALL
+
+
+func seat_count() -> int:
+	return 2 if NetworkManager.is_duo() else 3
 
 
 func crossing_point() -> Vector3:
@@ -232,8 +243,10 @@ func count() -> int:
 func can_press(role: int) -> bool:
 	if card < 0 or role < 0 or role > 2 or mask & (1<<role):
 		return false
+	if NetworkManager.is_duo() and role == 1:
+		return false
 	if card%3 == RELAY:
-		return mask != ALL and role == seat_order[count()]
+		return mask != target_mask() and role == seat_order[count()]
 	return true
 
 
@@ -264,7 +277,7 @@ func _accept(role: int, number: int, seen: int) -> void:
 	_mark(game.match_seed,serial,marks,role,next_age)
 	if not NetworkManager.is_solo:
 		_mark.rpc(game.match_seed,serial,marks,role,next_age)
-	if mask == ALL:
+	if mask == target_mask():
 		_settle("save")
 
 
@@ -278,7 +291,7 @@ func _mark(id: int, number: int, marks: int, role: int, seconds: float) -> void:
 	_push *= .6
 	game.rig.react_comic("brace")
 	SoundFX.play_call(role)
-	if card%3 == RELAY and mask != ALL:
+	if card%3 == RELAY and mask != target_mask():
 		SoundFX.play_stamp(1)
 
 

@@ -70,7 +70,7 @@ func _draw() -> void:
 			var angle := PI*.5*i + PI*.25
 			draw_arc(center,radius,angle-.19,angle+.19,12,UI.INK,7.,true)
 			draw_arc(center,radius,angle-.19,angle+.19,12,tint,3.5,true)
-		if role == 1 and state.touch > 0.:
+		if (role == 1 or (NetworkManager.is_duo() and role == 0)) and state.touch > 0.:
 			_contact_ring(center,state.touch)
 	if state.holding:
 		_balance_meter()
@@ -142,7 +142,8 @@ func pin_rect() -> Rect2:
 	if state.is_empty() or state.shelf.notes.is_empty():
 		return Rect2()
 	var top := 144. if state.role == 2 and state.shelf.bay >= 0 else 103.
-	return Rect2(19,top,416,36+30*state.shelf.notes.size())
+	var width := 336. if NetworkManager.is_duo() else 416.
+	return Rect2(19,top,width,36+30*state.shelf.notes.size())
 
 
 func _team_signals(s: Dictionary) -> void:
@@ -153,19 +154,22 @@ func _team_signals(s: Dictionary) -> void:
 		var y := panel.position.y
 		var title_x := panel.position.x+82
 		var first_x := panel.position.x+202
+		var cols: Array[int] = [0, 2] if NetworkManager.is_duo() else [0, 1, 2]
 		draw_style_box(UI.box(TRAY,16,2,0,2),panel)
 		_caption(Vector2(title_x,y+17),tr("팀 의견"),UI.PAPER,18)
-		for role in 3:
-			_caption(Vector2(first_x+83*role,y+17),tr(NetworkManager.ROLE_SHORT[role]),UI.COLORS[role],18,82)
+		for ci in cols.size():
+			var r: int = cols[ci]
+			_caption(Vector2(first_x+83*ci,y+17),tr(NetworkManager.role_label(r)),UI.COLORS[r],18,82)
 		y += 47.
 		for note in s.notes:
 			if note.active:
 				draw_style_box(UI.box(Color("#524369"),11,0,0),Rect2(panel.position.x+5,y-14,panel.size.x-10,28))
 			_caption(Vector2(title_x,y),note.tag,UI.PAPER,17,154)
-			for role in 3:
-				var vote: int = note.votes[role]
+			for ci in cols.size():
+				var r: int = cols[ci]
+				var vote: int = note.votes[r]
 				var word := tr(Team.TOKENS[vote]) if vote >= 0 else "–"
-				_caption(Vector2(first_x+83*role,y),word,UI.PAPER if vote >= 0 else Color("#a997b5"),17,82)
+				_caption(Vector2(first_x+83*ci,y),word,UI.PAPER if vote >= 0 else Color("#a997b5"),17,82)
 			if note.uv.x >= 0. and s.choice < 0:
 				var pos: Vector2 = note.uv*size - Vector2(0,68 if note.active else 29)
 				draw_circle(pos,15.,UI.INK,true,-1.,true)
@@ -248,16 +252,17 @@ func _steer(c: Vector2,offset: float,centered: bool,sliding: bool) -> void:
 
 func _balance_meter() -> void:
 	# Leave the center checkout prompt clear even while the gloves are tucked.
-	var p := Vector2(size.x*.5,162. if state.role == 1 and state.near_checkout else 106.)
+	var actor := NetworkManager.arms_actor_role()
+	var p := Vector2(size.x*.5,162. if state.role == actor and state.near_checkout else 106.)
 	var safe: bool = state.arms_tucked
 	var danger: float = state.balance
 	if danger < .055 and absf(state.sway) < .08:
 		return
 	var hue := UI.MINT if safe or danger < .28 else (UI.YELLOW if danger < .55 else UI.CORAL)
-	var warning: bool = state.role != 1 and not safe and danger >= .48
+	var warning: bool = state.role != actor and not safe and danger >= .48
 	_pill(p+Vector2(0,5 if warning else 10),252.,51. if warning else 31.,TRAY)
 	if warning:
-		_caption(p-Vector2(0,5),tr("멈춰요!  몸통 Shift"),UI.PAPER,18,232)
+		_caption(p-Vector2(0,5),tr("멈춰요!  상체 Shift" if NetworkManager.is_duo() else "멈춰요!  몸통 Shift"),UI.PAPER,18,232)
 	var bar := p+Vector2(0,16 if warning else 10)
 	_pill(bar,218.,8.,Color("675876"))
 	var remaining := 218.*(1.-danger)

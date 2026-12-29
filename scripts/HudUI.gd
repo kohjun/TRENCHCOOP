@@ -12,6 +12,7 @@ signal face_fix_clicked(glitch_kind: String)
 const UI = preload("res://scripts/Sticker.gd")
 const Relay = preload("res://scripts/CrewRelay.gd")
 const Style = preload("res://scripts/CoatStyle.gd")
+const RankScore = preload("res://scripts/RankScore.gd")
 const Feedback = preload("res://scripts/ActionFeedback.gd")
 const Dialogue = preload("res://scripts/StoryDialogue.gd")
 var story: Dialogue
@@ -36,6 +37,10 @@ var _danger: HBoxContainer
 var _repairs: HBoxContainer
 var _face: Array[Button] = []
 var _handling: PanelContainer
+var _duo_bar: PanelContainer
+var _duo_bar_row: HBoxContainer
+var _duo_bar_key := ""
+var _duo_temp_target := ""
 var _bottom: VBoxContainer
 var _coach := preload("res://scripts/GloveCoach.gd").new()
 var _actions: HBoxContainer
@@ -196,6 +201,11 @@ func _ready() -> void:
 	_actions.alignment = BoxContainer.ALIGNMENT_CENTER
 	get_parent().rig._touch.gesture.connect(_coach.gesture)
 	_handling.hide()
+	_duo_bar = _card(_bottom,UI.INK,10)
+	_duo_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_duo_bar_row = UI.row(_duo_bar,14)
+	_duo_bar_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_duo_bar.hide()
 	_bot = _card(_bottom,UI.INK,9)
 	_bot.name = "BotCall"
 	_bot.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
@@ -261,6 +271,19 @@ func _show_order(spec: Dictionary) -> void:
 		var value: String = spec[k]
 		UI.image(contents,"feel_"+value,32)
 		UI.label(contents,UI.FEEL_WORDS[value],18)
+
+
+func _show_feel_card(parent: Control, title_text: String, values: Array[String]) -> void:
+	var body := UI.column(_card(parent,PLUM,6),3)
+	UI.label(body,title_text,16,UI.YELLOW,true)
+	var line := UI.row(body,4)
+	for value in values:
+		var tile := _card(line,UI.PAPER,4)
+		tile.custom_minimum_size.x = 102
+		var contents := UI.row(tile,3)
+		contents.alignment = BoxContainer.ALIGNMENT_CENTER
+		UI.image(contents,"feel_"+value,28)
+		UI.label(contents,UI.FEEL_WORDS[value],17)
 
 
 func _pass_input(node: Control) -> void:
@@ -337,11 +360,15 @@ func _set_role(role: int, target: Dictionary) -> void:
 	_current = role
 	_target = target.name
 	_handling.hide()
+	_duo_bar.hide()
+	_duo_bar_key = ""
+	_duo_temp_target = str(target.get("temp_key", ""))
 	UI.clear(_role)
 	UI.clear(_tool)
 	UI.clear(_clues)
 	_listed = []
 	_face.clear()
+	_hide_hands = null
 	_role.add_theme_stylebox_override("panel",UI.box(UI.COLORS[role],36,3,4,3))
 	UI.image(_role,UI.PORTRAITS[role],55)
 	_right.add_theme_stylebox_override("panel",StyleBoxEmpty.new() if role != 2 else UI.box(UI.PAPER,19,3,7,3))
@@ -399,6 +426,13 @@ func _set_role(role: int, target: Dictionary) -> void:
 				b.accessibility_name = tr(["콧수염","눈","입꼬리"][i]) + "  " + fix_lbl
 				b.focus_mode = Control.FOCUS_NONE
 				_face.append(b)
+			if NetworkManager.is_duo():
+				var tuck_k := GameProfile.Controls.key_label("defend_tuck")
+				_hide_hands = _card(_tool,PLUM,6)
+				_hide_hands.size_flags_horizontal = Control.SIZE_SHRINK_END
+				_hide_hands.accessibility_name = tuck_k + " " + tr("손 숨기기")
+				_hint(UI.row(_hide_hands,6),tuck_k,"손 숨기기")
+				_hide_hands.hide()
 		1:
 			_show_order(target)
 			_handling_hints()
@@ -410,6 +444,9 @@ func _set_role(role: int, target: Dictionary) -> void:
 		2:
 			if target.get("echo_id",-1) >= 0:
 				_hint(UI.row(_card(_clues,PLUM,6),0),"우클릭","주문 소리 듣기",UI.SKY)
+			if NetworkManager.is_duo() and target.has("weight_key") and target.has("texture_key"):
+				var duo_feels: Array[String] = [str(target.weight_key), str(target.texture_key)]
+				_show_feel_card(_clues, "주문 촉감", duo_feels)
 			var nav := UI.row(_tool,8)
 			nav.alignment = BoxContainer.ALIGNMENT_CENTER
 			_needle = Control.new()
@@ -441,9 +478,12 @@ func _set_role(role: int, target: Dictionary) -> void:
 func _show_recipes(listed: Array) -> void:
 	_listed = listed
 	UI.clear(_clues)
-	_clues.visible = not listed.is_empty()
-	if _clues.visible:
+	if NetworkManager.is_duo() and not _duo_temp_target.is_empty():
+		var temp_list: Array[String] = [_duo_temp_target]
+		_show_feel_card(_clues, "주문 온도", temp_list)
+	if not listed.is_empty():
 		PackInspection.draw_list(_clues,listed)
+	_clues.visible = _clues.get_child_count() > 0
 	_headset.reset_size()
 
 
@@ -457,7 +497,7 @@ func start_review() -> void:
 	_ping_left = 0.
 	_watch = 0
 	story.clear()
-	for widget in [_toast,_handling,_bot,_callout,_headset,_guide,_progress,_rehearsal,_crosshair,_dial,_right,_feedback,_eye]:
+	for widget in [_toast,_handling,_duo_bar,_bot,_callout,_headset,_guide,_progress,_rehearsal,_crosshair,_dial,_right,_feedback,_eye]:
 		widget.hide()
 	review.begin()
 
@@ -504,15 +544,57 @@ func update_field(m) -> void:
 	story.bottom_margin = maxf(_bottom_margin(),92. if m.step < 3 else 22.)
 
 
+func _update_duo_bar(state: Dictionary) -> void:
+	var duo := bool(state.get("duo_mode", false))
+	var show_bar: bool = duo and state.holding and not state.arms_tucked and not state.near_checkout and not get_parent().input_blocked and state.shelf.choice < 0 and not inspection.visible
+	_duo_bar.visible = show_bar
+	if not show_bar:
+		return
+	var role: int = state.role
+	var d_temp := str(state.get("duo_temp", ""))
+	var d_weight := str(state.get("duo_weight", ""))
+	var d_tex := str(state.get("duo_texture", ""))
+	var k_drop := GameProfile.Controls.key_label("drop_item")
+	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
+	var key := str([GameProfile.language, role, d_temp, d_weight, d_tex, k_drop, k_tuck])
+	if key == _duo_bar_key:
+		return
+	_duo_bar_key = key
+	UI.clear(_duo_bar_row)
+	var en := GameProfile.language == "en"
+	if role == 0:
+		_hint(_duo_bar_row, "LMB" if en else "좌클릭", "Shake (send feel)" if en else "흔들기 · 하체 전달", UI.MINT)
+		_hint(_duo_bar_row, "RMB" if en else "우클릭", "Check temp" if en else "온도 확인", UI.YELLOW)
+		_hint(_duo_bar_row, k_tuck, "Hide hands" if en else "손 숨기기")
+		_hint(_duo_bar_row, k_drop, "Return" if en else "돌려놓기")
+		if not d_temp.is_empty():
+			var pill := _card(_duo_bar_row, UI.SKY if d_temp == "cold" else UI.YELLOW, 4)
+			var pr := UI.row(pill, 4)
+			UI.image(pr, "feel_" + d_temp, 26)
+			UI.label(pr, UI.FEEL_WORDS[d_temp], 18, UI.INK, true)
+	elif role == 2:
+		if not d_weight.is_empty() and not d_tex.is_empty():
+			UI.label(_duo_bar_row, "Held feel" if en else "들고 있는 촉감", 18, UI.YELLOW, true)
+			for val in [d_weight, d_tex]:
+				var pill := _card(_duo_bar_row, UI.PAPER, 4)
+				var pr := UI.row(pill, 4)
+				UI.image(pr, "feel_" + val, 26)
+				UI.label(pr, UI.FEEL_WORDS[val], 18, UI.INK, true)
+		else:
+			UI.label(_duo_bar_row, "Ask Upper to LMB shake to feel weight, texture & sound" if en else "상체가 좌클릭으로 흔들면 소리 · 무게 · 질감이 전달돼요", 18, UI.PAPER)
+	_pass_input(_duo_bar_row)
+
+
 func update_role_hud(state: Dictionary) -> void:
 	var role: int = state.role
+	var duo := bool(state.get("duo_mode", false))
 	_show_stack(role,not state.departed and not state.training)
 	if role != _current or state.target_spec.name != _target:
 		_set_role(role,state.target_spec)
 	if role == 0 and _listed != state.target_spec.listed:
 		_show_recipes(state.target_spec.listed)
 	_feedback.refresh(state)
-	_clues.visible = not state.item_on_belt and not state.paid and (role != 0 or not _listed.is_empty())
+	_clues.visible = not state.item_on_belt and not state.paid and (role != 0 or _clues.get_child_count() > 0)
 	_watch = state.watch_dir if role == 0 else 0
 	if state.holding and role == 2 and NetworkManager.is_solo:
 		_coach.heard_demo()
@@ -527,6 +609,7 @@ func update_role_hud(state: Dictionary) -> void:
 		_coach.in_training = state.training
 		_coach.shake_heard_ping = get_parent().journey.coach.shake_ping_left > 0.
 		_go_checkout.visible = state.inspecting_item
+	_update_duo_bar(state)
 	_update_progress(state)
 	_update_rehearsal(state)
 	_update_task(state)
@@ -535,7 +618,10 @@ func update_role_hud(state: Dictionary) -> void:
 		_meter.value = state.suspicion
 		_danger.visible = state.suspicion > 0.
 		_repairs.visible = not state.face_clear
-		_right.visible = _danger.visible or _repairs.visible
+		var show_tuck := duo and _hide_hands != null and state.holding and not state.near_checkout and not state.arms_tucked and (state.staff_watching or state.balance > .28)
+		if _hide_hands != null:
+			_hide_hands.visible = show_tuck
+		_right.visible = _danger.visible or _repairs.visible or show_tuck
 		for i in 3:
 			var b := _face[i]
 			b.visible = state[["mustache_glitch","eye_glitch","mouth_glitch"][i]] > .15
@@ -652,7 +738,7 @@ func _update_guide(s: Dictionary) -> void:
 	var k_use := GameProfile.Controls.key_label("interact")
 	var mode := str([GameProfile.language,s.role,inspect,inspection.seen_side,inspection.seen_back,s.training,start,cue,k_use])
 	# HUD diet: suppress the bottom guide strip whenever an active shelf/checkout task card is already showing.
-	_guide.visible = (inspect or (not cue.is_empty() and not _task.visible)) and not _handling.visible and _speech_left <= 0. and not get_parent().input_blocked
+	_guide.visible = (inspect or (not cue.is_empty() and not _task.visible)) and not _handling.visible and not _duo_bar.visible and _speech_left <= 0. and not get_parent().input_blocked
 	if _guide_mode != mode:
 		_guide_mode = mode
 		UI.clear(_guide_row)
@@ -765,7 +851,7 @@ func _fit_line(label: Label, message: String, px: int) -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART if wrap else TextServer.AUTOWRAP_OFF
 
 
-func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wrong_count := 0, fixes_count := 0, _errors := 0, reason := "", difficulty := 0, stage := 0, total := 0., drops := 0, personal_best := false) -> void:
+func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wrong_count := 0, fixes_count := 0, _errors := 0, reason := "", difficulty := 0, stage := 0, total := 0., drops := 0, personal_best := false, rank_result := {}, reward_result := {}) -> void:
 	if _result.visible:
 		return
 	inspection.clear()
@@ -788,33 +874,124 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 		story.finish(stage,victory,not reason.is_empty())
 	var receipt := PanelContainer.new()
 	center.add_child(receipt)
-	receipt.custom_minimum_size.x = 520
+	receipt.custom_minimum_size.x = 560
 	receipt.add_theme_stylebox_override("panel",UI.box(Color.TRANSPARENT,0,0,26))
 	receipt.draw.connect(_print_receipt.bind(receipt))
 	receipt.resized.connect(receipt.queue_redraw)
-	var list := UI.column(receipt,14)
+	var list := UI.column(receipt,12)
 	var field := stage >= 2
 	if field:
 		receipt.draw.disconnect(_print_receipt.bind(receipt))
 		receipt.add_theme_stylebox_override("panel",UI.box(UI.PAPER,28,4,26,7))
+
+	var rank_data: Dictionary = rank_result
+	if rank_data.is_empty():
+		var events_ref = get_parent().mishaps
+		var mission_ref = get_parent().mission
+		rank_data = RankScore.evaluate({
+			"victory": victory,
+			"elapsed": elapsed_sec,
+			"stage": stage,
+			"difficulty": difficulty,
+			"wrong": wrong_count,
+			"drops": drops,
+			"fixes": fixes_count,
+			"peak_suspicion": get_parent().peak_suspicion,
+			"impacts": mission_ref.impacts if field else 0,
+			"tumbles": events_ref.tumbles,
+			"skids": events_ref.skids,
+			"saves": events_ref.saves,
+		})
+	var grade_str := str(rank_data.get("grade", "F"))
+	var grade_col := RankScore.color_for(grade_str)
+	var score_total := int(rank_data.get("total", 0))
+
 	var score := UI.row(list,14)
 	score.alignment = BoxContainer.ALIGNMENT_CENTER
-	UI.image(score,("height_high" if stage == 2 else "seal_0") if field else ("judge_yes" if victory else "judge_no"),78)
+	UI.image(score,("height_high" if stage == 2 else "seal_0") if field else ("judge_yes" if victory else "judge_no"),72)
 	var headline := UI.column(score,1)
 	headline.alignment = BoxContainer.ALIGNMENT_CENTER
-	UI.label(headline,("임무 완수!" if field else "잠입 성공!") if victory else (("임무 중단" if field else "정체 발각!") if reason.is_empty() else reason),40)
+	headline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UI.label(headline,("임무 완수!" if field else "잠입 성공!") if victory else (("임무 중단" if field else "정체 발각!") if reason.is_empty() else reason),38)
 	var runtime := UI.row(headline,8)
-	UI.image(runtime,"receipt_time",25)
-	UI.label(runtime,tr("%.1f초") % elapsed_sec,23)
-	UI.label(runtime,"·  " + (tr("보너스") if stage == 4 else (tr(get_parent().journey.NAMES[stage-1]) if field else tr(Relay.LEVELS[difficulty]))),20,UI.SOFT)
+	UI.image(runtime,"receipt_time",24)
+	UI.label(runtime,tr("%.1f초") % elapsed_sec,22)
+	UI.label(runtime,"·  " + (tr("보너스") if stage == 4 else (tr(get_parent().journey.NAMES[stage-1]) if field else tr(Relay.LEVELS[difficulty]))),19,UI.SOFT)
+	var rank_badge := PanelContainer.new()
+	rank_badge.custom_minimum_size = Vector2(78,78)
+	rank_badge.add_theme_stylebox_override("panel",UI.box(grade_col,20,4,4,4))
+	score.add_child(rank_badge)
+	var rank_box := UI.column(rank_badge,0)
+	rank_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	var grade_lbl := UI.label(rank_box,grade_str,42,UI.INK,true)
+	grade_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	if not GameProfile.setting("reduce_motion",false):
+		rank_badge.pivot_offset = Vector2(39,39)
+		rank_badge.rotation_degrees = -7.0 if victory else 6.0
+		rank_badge.modulate.a = 0.0
+		var rtw := rank_badge.create_tween()
+		rtw.tween_interval(0.14)
+		rtw.tween_property(rank_badge,"modulate:a",1.0,0.08)
+		rtw.parallel().tween_property(rank_badge,"scale",Vector2.ONE,0.28).from(Vector2.ONE*1.9).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
 	if victory:
 		var stamp := PanelContainer.new()
 		stamp.add_theme_stylebox_override("panel",UI.box(UI.MINT,15,2,5))
 		list.add_child(stamp)
 		var gift := UI.row(stamp,9)
 		gift.alignment = BoxContainer.ALIGNMENT_CENTER
-		UI.image(gift,"check_done" if field else "mission_item",32)
-		UI.label(gift,target_name,24)
+		UI.image(gift,"check_done" if field else "mission_item",30)
+		UI.label(gift,target_name,23)
+
+		var score_card := PanelContainer.new()
+		score_card.add_theme_stylebox_override("panel",UI.box(Color("#f4ebd7"),16,2,8))
+		list.add_child(score_card)
+		var score_col := UI.column(score_card,5)
+		var top_line := UI.row(score_col,10)
+		top_line.alignment = BoxContainer.ALIGNMENT_CENTER
+		var pts_lbl := UI.label(top_line,tr("총점  %d점") % score_total,23,UI.INK,true)
+		pts_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		var sub_lbl := UI.label(top_line,"·  " + RankScore.subtitle(grade_str),19,UI.PURPLE,true)
+		sub_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		var bd_row := UI.row(score_col,6)
+		bd_row.alignment = BoxContainer.ALIGNMENT_CENTER
+		for item in rank_data.get("breakdown", []):
+			var chip := PanelContainer.new()
+			chip.add_theme_stylebox_override("panel",UI.box(UI.PAPER,10,2,5))
+			bd_row.add_child(chip)
+			var cl := UI.label(chip,tr(str(item.label)) + "  " + str(int(item.score)),16,UI.INK,true)
+			cl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		if grade_str != "S":
+			var next_msg := ""
+			if bool(rank_data.get("s_blocked_by_error", false)):
+				next_msg = tr("실수 없이 클리어하면 S랭크!")
+			else:
+				var ng := str(rank_data.get("next_grade", ""))
+				var delta := int(rank_data.get("points_to_next", 0))
+				if not ng.is_empty() and delta > 0:
+					next_msg = tr("%s랭크까지 %d점!") % [ng, delta]
+			if not next_msg.is_empty():
+				var nl := UI.label(score_col,next_msg,17,Color("#aa253b"),true)
+				nl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+
+		var stamps_earned := int(reward_result.get("stamps_earned", 0))
+		var unlocked_skins: Array = reward_result.get("unlocked_skins", [])
+		if stamps_earned > 0 or not unlocked_skins.is_empty():
+			var rew_card := PanelContainer.new()
+			rew_card.add_theme_stylebox_override("panel",UI.box(UI.YELLOW,15,3,7,2))
+			list.add_child(rew_card)
+			var rew_col := UI.column(rew_card,3)
+			if stamps_earned > 0:
+				var first_tag := (tr("첫 S랭크 보너스!  ") if bool(reward_result.get("first_s", false)) else "")
+				var total_st := int(reward_result.get("total_stamps", GameProfile.s_stamps()))
+				var rl := UI.label(rew_col,first_tag + (tr("★ 황금 도장 +%d 획득!  (보유 %d개)") % [stamps_earned, total_st]),19,UI.INK,true)
+				rl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+			for skin_idx in unlocked_skins:
+				var idx := int(skin_idx)
+				if idx >= 0 and idx < Style.NAMES.size():
+					var sl := UI.label(rew_col,tr("★ 특별 코트 해금!  %s") % tr(Style.NAMES[idx]),19,UI.PURPLE,true)
+					sl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+
 	if stage in [1,2,3]:
 		var status := tr("연속 작전 완주!") if victory and stage == 3 else tr("연속 작전  %d / 3") % stage
 		UI.label(list,status+tr("    ·    누적 %.1f초") % total,22,UI.PURPLE,true)
@@ -938,6 +1115,8 @@ func hide_end_screen() -> void:
 	_coach.reset_lessons()
 	_holding = false
 	_handling.hide()
+	_duo_bar.hide()
+	_duo_bar_key = ""
 	_guide.hide()
 	_bot.hide()
 	story.obstructed(false)
@@ -964,9 +1143,10 @@ func _draw_needle() -> void:
 
 
 func _update_task(s: Dictionary) -> void:
+	var actor := NetworkManager.arms_actor_role()
 	var checkout: bool = s.item_on_belt and s.belt_scanned and not s.paid
-	var at_shelf: bool = s.at_shelf and not s.holding and not s.item_on_belt and not s.paid and not (s.role == 1 and s.arms_tucked)
-	var hands: bool = s.role == 1 and s.holding and s.near_checkout
+	var at_shelf: bool = s.at_shelf and not s.holding and not s.item_on_belt and not s.paid and not (s.role == actor and s.arms_tucked)
+	var hands: bool = s.role == actor and s.holding and s.near_checkout
 	if inspection.visible or s.shelf.choice >= 0 or not (checkout or at_shelf or hands):
 		_task.hide()
 		_task_key = ""
@@ -975,7 +1155,7 @@ func _update_task(s: Dictionary) -> void:
 	var k_ping := GameProfile.Controls.key_label("ping_wheel")
 	var k_fix := GameProfile.Controls.key_label("face_fix")
 	var k_tuck := GameProfile.Controls.key_label("defend_tuck")
-	var key := str([GameProfile.language,s.role,s.marks,s.reachable,s.shelf.tag,s.shelf.bay,s.shelf.braced,
+	var key := str([GameProfile.language,s.role,s.get("duo_mode",false),s.marks,s.reachable,s.shelf.tag,s.shelf.bay,s.shelf.braced,
 		s.shelf.sampled,s.role == 2 and s.stomp_cooldown > 0.,s.revision,
 		checkout and s.face_clear,s.tuned,s.solved,s.arms_tucked,s.near_checkout,checkout,hands,s.get("classic_legs",false),
 		k_use,k_ping,k_fix,k_tuck])
@@ -1048,6 +1228,7 @@ func _shelf_display(s: Dictionary) -> void:
 	var where := UI.row(_task_row,20)
 	where.alignment = BoxContainer.ALIGNMENT_CENTER
 	var classic := bool(s.get("classic_legs",false))
+	var duo := bool(s.get("duo_mode",false))
 	var en := GameProfile.language == "en"
 	var k_use := GameProfile.Controls.key_label("interact")
 	var k_ping := GameProfile.Controls.key_label("ping_wheel")
@@ -1063,8 +1244,12 @@ func _shelf_display(s: Dictionary) -> void:
 			child.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		return
 	if s.role == 0:
-		var head_key := (k_use + " / LMB") if en else (k_use + " / 좌클릭")
-		_hint(row,head_key,"포장 살펴보기",UI.YELLOW)
+		if duo:
+			_hint(row,k_use,"포장 살펴보기",UI.YELLOW)
+			_hint(row,"Hold LMB" if en else "좌클릭 꾹","집기",UI.MINT)
+		else:
+			var head_key := (k_use + " / LMB") if en else (k_use + " / 좌클릭")
+			_hint(row,head_key,"포장 살펴보기",UI.YELLOW)
 		if practicing:
 			_hint(row,"2","Switch to Arms to grab" if en else "몸통으로 바꿔 집기",UI.MINT)
 		if NetworkManager.bot_test and not (s.marks & Relay.HEAD):
@@ -1092,6 +1277,7 @@ func _checkout_display(s: Dictionary) -> void:
 	var row := UI.row(_task_row,7)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	var classic := bool(s.get("classic_legs",false))
+	var actor := NetworkManager.arms_actor_role()
 	var en := GameProfile.language == "en"
 	var k_use := GameProfile.Controls.key_label("interact")
 	var k_fix := GameProfile.Controls.key_label("face_fix")
@@ -1109,18 +1295,18 @@ func _checkout_display(s: Dictionary) -> void:
 			var fix_lbl := UI.label(row,("RMB / " + k_fix + "  Fix disguise") if en else ("우클릭 / " + k_fix + "  표정 수리"),18,UI.INK,true)
 			fix_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		else:
-			UI.label(row,"머리   표정 복구 대기",18,UI.INK,true)
+			UI.label(row,"상체   표정 복구 대기" if NetworkManager.is_duo() else "머리   표정 복구 대기",18,UI.INK,true)
 	elif not s.tuned:
 		UI.image(row,"role_legs",32)
-		UI.label(row,"다리   벨트 고정 대기",18,UI.INK,true)
-	elif s.role == 1 and not s.arms_tucked:
+		UI.label(row,"하체   벨트 고정 대기" if NetworkManager.is_duo() else "다리   벨트 고정 대기",18,UI.INK,true)
+	elif s.role == actor and not s.arms_tucked:
 		var submit_lbl := (k_use + " / LMB   Hand to clerk") if en else (k_use + " / 좌클릭   직원에게 맡기기")
 		var submit := UI.btn(row,submit_lbl,_use_action.bind(-2),UI.YELLOW,44,19)
 		submit.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		submit.focus_mode = Control.FOCUS_NONE
 	else:
-		UI.image(row,"role_torso",32)
-		if NetworkManager.bot_test and s.role != 1:
+		UI.image(row,UI.ROLES[actor],32)
+		if NetworkManager.bot_test and s.role != actor:
 			UI.label(row,"AI 동료가 직원에게 맡기는 중",18)
 		else:
 			var tucked_lbl := UI.label(row,(k_tuck + (" Release" if en else " 놓기")) if s.arms_tucked else k_use,20)

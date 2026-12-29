@@ -28,6 +28,7 @@ var _logo: TextureRect
 var _trio: Trio
 var _swatches: Array[Button] = []
 var _coat_view: Button
+var _stamp_label: Label
 var _icon_names := {}
 var _title_languages := {}
 var _status: Label
@@ -114,7 +115,7 @@ func _build_title() -> void:
 	var list := UI.column(_title,18)
 	list.position = Vector2(120,356)
 	list.size.x = 446
-	var together := UI.btn(list,"친구와 잠입   3인",_room,UI.YELLOW,84,32,"menu_crew")
+	var together := UI.btn(list,"친구와 잠입   2~3인",_room,UI.YELLOW,84,32,"menu_crew")
 	var solo := UI.btn(list,"혼자 잠입   연습",_solo,UI.MINT,70,27,"talk_head")
 	_menu_style(together,UI.YELLOW,27)
 	_menu_style(solo,UI.MINT,24)
@@ -188,6 +189,7 @@ func _notification(what: int) -> void:
 		for button in _icon_names:
 			button.tooltip_text = tr(_icon_names[button])
 			button.accessibility_name = button.tooltip_text
+		refresh_wardrobe()
 
 
 func _keyboard_caption(button: Button) -> void:
@@ -206,33 +208,72 @@ func _keyboard_caption(button: Button) -> void:
 
 
 func _build_wardrobe() -> void:
-	var col := UI.column(_title,14)
-	col.position = Vector2(1236,291)
-	_coat_view = UI.btn(col,"",SoundFX.foley.play.bind("coat"),UI.PAPER,60,20,"coat_view")
+	var dock := UI.column(_title,10)
+	dock.position = Vector2(1188,224)
+	var top_bar := UI.row(dock,8)
+	top_bar.alignment = BoxContainer.ALIGNMENT_END
+	var badge := PanelContainer.new()
+	badge.add_theme_stylebox_override("panel",UI.box(UI.INK,16,3,8,3))
+	badge.custom_minimum_size = Vector2(74,50)
+	top_bar.add_child(badge)
+	var b_row := UI.row(badge,4)
+	b_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_stamp_label = UI.label(b_row,"★ 0",20,UI.YELLOW,true)
+	_stamp_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	badge.tooltip_text = tr("황금 도장 · S랭크 달성 시 획득")
+	_coat_view = UI.btn(top_bar,"",SoundFX.foley.play.bind("coat"),UI.PAPER,50,20,"coat_view")
 	_coat_view.pressed.disconnect(SoundFX.play_click)
 	_coat_view.name = "CoatView"
+	_coat_view.custom_minimum_size = Vector2(56,50)
 	_coat_view.toggle_mode = true
 	_coat_view.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_coat_view.add_theme_stylebox_override("pressed",UI.box(UI.MINT,16,3,7,1))
 	_coat_view.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.3),16,3,7,1))
 	_coat_view.toggled.connect(_toggle_coat_view)
 	_describe(_coat_view,"코트 속 보기")
+	var grid := GridContainer.new()
+	grid.columns = 2
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	dock.add_child(grid)
 	for i in Style.NAMES.size():
-		var button := UI.btn(col,"",_choose_style.bind(i),UI.PAPER,58)
+		var button := UI.btn(grid,"",_choose_style.bind(i),UI.PAPER,54)
 		button.pressed.disconnect(SoundFX.play_click)
 		button.name = "Style%d" % i
-		button.custom_minimum_size.x = 68
+		button.custom_minimum_size = Vector2(64,54)
 		_describe(button,Style.NAMES[i])
 		button.draw.connect(_mini_coat.bind(button,i))
 		_swatches.append(button)
+	refresh_wardrobe()
+
+
+func refresh_wardrobe() -> void:
+	if is_instance_valid(_stamp_label):
+		var stamps := GameProfile.s_stamps()
+		_stamp_label.text = "★ %d" % stamps
+		var badge := _stamp_label.get_parent().get_parent() as Control
+		if badge != null:
+			badge.tooltip_text = tr("황금 도장 %d개 · S랭크 달성 시 획득") % stamps
+	for i in _swatches.size():
+		var button := _swatches[i]
+		if not is_instance_valid(button):
+			continue
+		var label := tr(Style.NAMES[i])
+		if not Style.is_unlocked(i):
+			label += "  ·  " + tr(Style.unlock_hint(i))
+		button.tooltip_text = label
+		button.accessibility_name = label
+		button.queue_redraw()
 
 
 func _mini_coat(button: Button, index: int) -> void:
 	var active := index == (NetworkManager.coat_style if NetworkManager.preparing else Style.selected())
+	var unlocked := Style.is_unlocked(index)
 	var origin := button.size*.5
-	button.draw_set_transform(origin)
+	var sc := 0.84 if button.size.y <= 50.0 else 0.94
+	button.draw_set_transform(origin, 0.0, Vector2.ONE * sc)
 	if active:
-		button.draw_style_box(UI.box(UI.YELLOW,16,3,0),Rect2(-origin,button.size))
+		button.draw_style_box(UI.box(UI.YELLOW,16,3,0),Rect2(-origin / sc, button.size / sc))
 	var body := PackedVector2Array([Vector2(-9,-15),Vector2(-19,-11),Vector2(-23,4),
 		Vector2(-15,7),Vector2(-12,1),Vector2(-14,16),Vector2(14,16),Vector2(12,1),
 		Vector2(15,7),Vector2(23,4),Vector2(19,-11),Vector2(9,-15),Vector2(-9,-15)])
@@ -248,6 +289,18 @@ func _mini_coat(button: Button, index: int) -> void:
 		button.draw_circle(Vector2(22,-16),10,UI.INK,true,-1,true)
 		button.draw_polyline(PackedVector2Array([Vector2(17,-16),Vector2(21,-12),Vector2(27,-20)]),UI.PAPER,2.8,true)
 	button.draw_set_transform(Vector2.ZERO)
+	if not unlocked and not NetworkManager.preparing:
+		button.draw_style_box(UI.box(Color("221432a8"),13,0,0),Rect2(Vector2(2,2),button.size-Vector2(4,4)))
+		var price := Style.cost(index)
+		var affordable := price > 0 and GameProfile.s_stamps() >= price
+		var tag := "★S" if Style.is_achievement(index) else ("★%d" % price)
+		var pill_fill := UI.YELLOW if affordable else UI.INK
+		var text_col := UI.INK if affordable else UI.YELLOW
+		var pill := Rect2(Vector2(button.size.x * .5 - 20.0, button.size.y - 22.0), Vector2(40.0, 18.0))
+		button.draw_style_box(UI.box(pill_fill, 8, 1, 0), pill)
+		var font := GameProfile.font
+		var tw := font.get_string_size(tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 13).x
+		button.draw_string(font, Vector2(pill.position.x + (pill.size.x - tw) * .5, pill.position.y + 13.5), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, text_col)
 
 
 func _toggle_coat_view(uncovered: bool) -> void:
@@ -256,14 +309,33 @@ func _toggle_coat_view(uncovered: bool) -> void:
 
 
 func _choose_style(index: int) -> void:
-	SoundFX.foley.play("coat")
+	var unlocked_now := false
+	if not Style.is_unlocked(index):
+		if Style.is_achievement(index):
+			SoundFX.play_denied()
+			_notice.text = tr("잠긴 코트   ·   ") + tr(Style.unlock_hint(index))
+			return
+		var price := Style.cost(index)
+		if GameProfile.buy_skin(index, price):
+			unlocked_now = true
+			SoundFX.play_victory()
+		else:
+			SoundFX.play_denied()
+			_notice.text = tr("황금 도장 %d개가 필요해요   (보유 %d개 · S랭크 보상)") % [price, GameProfile.s_stamps()]
+			return
+	if not unlocked_now:
+		SoundFX.foley.play("coat")
 	_coat_view.button_pressed = false
 	GameProfile.set_option("style",index)
-	for button in _swatches:
-		button.queue_redraw()
+	refresh_wardrobe()
 	_trio.set_style(index)
 	main.rig.set_style(index)
-	_notice.text = "코디를 저장할 수 없어요. 저장 폴더를 확인하세요." if GameProfile.save_error else ""
+	if GameProfile.save_error:
+		_notice.text = "코디를 저장할 수 없어요. 저장 폴더를 확인하세요."
+	elif unlocked_now:
+		_notice.text = tr("새 코트 해금!   %s") % tr(Style.NAMES[index])
+	else:
+		_notice.text = ""
 
 
 func _sparkles(canvas: Control) -> void:
@@ -307,6 +379,7 @@ func show_lobby() -> void:
 	_close()
 	_chat.reset()
 	_scene.show()
+	refresh_wardrobe()
 	_notice.text = "기록을 저장할 수 없어요. 저장 폴더를 확인하세요." if GameProfile.save_error else ""
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -1217,7 +1290,7 @@ func _update_roster() -> void:
 		var row := UI.row(slot,8)
 		if not id:
 			UI.label(row,"+",28,UI.SOFT,true).custom_minimum_size = Vector2(37,37)
-			UI.label(row,"빈자리",20,UI.SOFT)
+			UI.label(row,"빈자리 (2인 시작 가능)" if i == 2 and ids.size() == 2 else "빈자리",20,UI.SOFT)
 			continue
 		var icon := UI.image(row,"crown_overlord" if id == 1 else "menu_crew",37)
 		icon.accessibility_name = tr("방장" if id == 1 else "동료")
@@ -1230,13 +1303,21 @@ func _update_roster() -> void:
 		ready += int(done)
 		var status := UI.image(row,"check_done" if done else "check_todo",33)
 		status.accessibility_name = tr("준비 완료" if done else "대기 중")
-	_count.text = "%d / 3" % ready
-	_count.accessibility_name = tr("입장   %d / 3      준비   %d / 3") % [ids.size(),ready]
+	var target_count := maxi(2, ids.size())
+	_count.text = "%d / %d" % [ready, target_count]
+	_count.accessibility_name = tr("입장   %d / 3      준비   %d / %d") % [ids.size(),ready,target_count]
 	_ready_btn.text = "준비 취소" if NetworkManager.peer_ready.get(mine,false) else "준비 완료"
 	if multiplayer.is_server():
 		_start_btn.disabled = not NetworkManager.can_start_match()
 	_render_levels()
-	_status.text = "분장실에서 역할을 의논하거나 무작위로 섞을 수 있어요." if ready < 3 else "준비 끝! 방장이 작전을 시작할 수 있어요."
+	if ids.size() == 2 and ready == 2:
+		_status.text = "2인 듀오 준비 끝! 방장이 바로 작전을 시작할 수 있어요."
+	elif ids.size() == 3 and ready == 3:
+		_status.text = "3인 트리오 준비 끝! 방장이 작전을 시작할 수 있어요."
+	elif ids.size() == 2:
+		_status.text = "2인 듀오로 바로 시작하거나 한 명 더 초대할 수 있어요."
+	else:
+		_status.text = "분장실에서 역할을 의논하거나 무작위로 섞을 수 있어요."
 
 
 func _toggle_ready() -> void:

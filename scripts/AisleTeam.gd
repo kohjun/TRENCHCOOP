@@ -177,7 +177,7 @@ func _receive(round_id: int,role: int,id: String,opinion: int) -> void:
 		notes.pop_back()
 	# The sender has the pin and their updated vote in view already.
 	if role != NetworkManager.local_role:
-		var call := "%s  ·  %s" % [tr(NetworkManager.ROLE_SHORT[role]),tr(CALLS[opinion])]
+		var call := "%s  ·  %s" % [tr(NetworkManager.role_label(role)),tr(CALLS[opinion])]
 		if _focus_id != id or game.hud.inspection.visible:
 			call += "\n" + address(_cache[id])
 		game.hud.ping(role,call)

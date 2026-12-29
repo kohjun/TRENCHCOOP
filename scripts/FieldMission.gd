@@ -106,6 +106,51 @@ func source_role() -> int:
 	return 0 if phase == 0 else -1
 
 
+func shield_role() -> int:
+	return 0 if NetworkManager.is_duo() else 1
+
+
+func eff_operator() -> int:
+	var raw := operator_role()
+	if not NetworkManager.is_duo() or raw != 1:
+		return raw
+	return 0 if cold else 2
+
+
+func eff_source() -> int:
+	var raw := source_role()
+	if not NetworkManager.is_duo() or raw != 1:
+		return raw
+	return 2
+
+
+func is_grip_phase() -> bool:
+	return operator_role() == 1
+
+
+func clue_for_seat(role: int) -> int:
+	if not NetworkManager.is_duo():
+		return clue(role)
+	if cold:
+		if role == 0:
+			return _answers[0]
+		if role == 2:
+			return _answers[1] if phase == 2 else _answers[2]
+	elif role == 0:
+		return _answers[0]
+	return -1
+
+
+func allowed_key(role: int, key: int) -> bool:
+	if not NetworkManager.is_duo():
+		return role >= 0 and role < ALLOWED.size() and key in ALLOWED[role]
+	if role == 0:
+		return key in [KEY_Q, KEY_E, KEY_R, KEY_F, KEY_G]
+	if role == 2:
+		return key == KEY_F
+	return false
+
+
 func closing(zone: String) -> bool:
 	var t: float = game.elapsed_sec
 	match zone:
@@ -179,6 +224,7 @@ func in_window(role: int, grace := 0.) -> bool:
 func publish(event := "", reason := "") -> void:
 	_version += 1
 	if not NetworkManager.is_solo:
+		var duo := NetworkManager.is_duo()
 		for id in NetworkManager.peer_roles:
 			if id == 1:
 				continue
@@ -186,12 +232,15 @@ func publish(event := "", reason := "") -> void:
 			var clues := [-1,-1,-1]
 			if cold:
 				clues[role] = _answers[role]
+				if duo and role == 2:
+					clues[1] = _answers[1]
 			elif role == 0:
 				clues[0] = _answers[0]
 				clues[1] = _answers[1]
 			elif role == 2:
 				clues[2] = _answers[2]
-			var chart := symbols if not cold and role == 1 else []
+			var chart_owner := 2 if duo else 1
+			var chart := symbols if not cold and role == chart_owner else []
 			_sync.rpc_id(id,game.match_seed,_version,step,phase,setting,pressure,side,clues,chart,
 				shield,charge,heat,game.wrong_count,impacts,game.elapsed_sec,event,reason)
 	_feedback(event,reason)
@@ -226,15 +275,15 @@ func _feedback(event: String, reason: String) -> void:
 	match event:
 		"turn":
 			SoundFX.play_control(cold,pressure if cold and phase == 1 else setting)
-			if operator_role() == 1:
+			if is_grip_phase():
 				game.rig.arm_reach = .96
-				if NetworkManager.local_role == 1:
+				if NetworkManager.local_role == eff_operator():
 					_grip_time = 0.
-				if NetworkManager.local_role == 1 and not game.rig.reduce_motion:
-					game.rig.trigger_shake(.012)
+					if not game.rig.reduce_motion:
+						game.rig.trigger_shake(.012)
 		"lock":
 			SoundFX.play_stamp(1 if phase == 1 else 5)
-			if NetworkManager.local_role == 1:
+			if NetworkManager.local_role == NetworkManager.arms_actor_role():
 				game.rig.arm_reach = .8
 		"vent":
 			SoundFX.play_valve(cold)
@@ -266,10 +315,10 @@ func _feedback(event: String, reason: String) -> void:
 
 func action(key: int) -> void:
 	var role := NetworkManager.local_role
-	if not active or step >= 3 or game.input_blocked or role < 0 or key not in ALLOWED[role]:
+	if not active or step >= 3 or game.input_blocked or role < 0 or not allowed_key(role, key):
 		return
-	if role == 1 and key == KEY_F:
-		if _local_grip or not inside() or operator_role() != 1 or lockout > 0.:
+	if role == eff_operator() and is_grip_phase() and key == KEY_F:
+		if _local_grip or not inside() or lockout > 0.:
 			return
 		_local_grip = true
 		_grip_time = 0.
@@ -334,11 +383,12 @@ func _set_notch(value: int) -> void:
 func _tick_grip(delta: float) -> void:
 	if not _local_grip and not gripping:
 		return
-	if step >= 3 or operator_role() != 1 or not inside() or lockout > 0. or _stun > 0.:
+	var op := eff_operator()
+	if step >= 3 or not is_grip_phase() or not inside() or lockout > 0. or _stun > 0.:
 		_interrupt_grip()
 		return
 	if _local_grip:
-		if NetworkManager.local_role != 1 or game.input_blocked:
+		if NetworkManager.local_role != op or game.input_blocked:
 			_interrupt_grip()
 			return
 		if not (GameProfile.Controls.is_pressed("interact") or Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)):
@@ -359,7 +409,7 @@ func _tick_grip(delta: float) -> void:
 
 @rpc("any_peer","call_remote","reliable")
 func _request_release(id: int, index: int, operation: int, value: int) -> void:
-	if game._in_round(id) and index == step and operation == phase and NetworkManager.remote_owns_role(1):
+	if game._in_round(id) and index == step and operation == phase and NetworkManager.remote_owns_role(eff_operator()):
 		_release_grip(value)
 
 
@@ -371,24 +421,26 @@ func _release_grip(value: int) -> void:
 	if value < 0 or not inside() or lockout > 0. or _stun > 0. or (value != notch() and not previous):
 		return
 	_set_notch(value)
-	_accept(game.match_seed,step,phase,1,KEY_F,true)
+	_accept(game.match_seed,step,phase,eff_operator(),KEY_F,true)
 
 
 func _accept(id: int, index: int, operation: int, role: int, key: int, released := false) -> void:
 	if not active or not game._in_round(id) or step >= 3 or index != step or operation != phase:
 		return
-	if role < 0 or role > 2 or key not in ALLOWED[role] or lockout > 0. or _stun > 0.:
+	if role < 0 or role > 2 or not allowed_key(role, key) or lockout > 0. or _stun > 0.:
 		return
-	if role == 1 and key == KEY_G:
+	if role == shield_role() and key == KEY_G:
 		if charge <= 0. and game.departed:
 			heat = maxf(0.,heat-.38)
 			shield = 3.2
 			charge = 8.
 			publish("vent")
 		return
-	if not inside() or operator_role() != role:
+	if not inside() or eff_operator() != role:
 		return
-	if role == 1 and not released:
+	if is_grip_phase() and not released:
+		if key != KEY_F:
+			return
 		_begin_grip()
 		return
 	if cold:
@@ -406,8 +458,10 @@ func _accept(id: int, index: int, operation: int, role: int, key: int, released 
 				setting = posmod(setting+(1 if key == KEY_E else -1),3)
 				publish("turn")
 				return
+			if key != KEY_R:
+				return
 			if setting != _answers[1]:
-				_fail("배관이 달라요. 몸통의 번호를 확인해요")
+				_fail("배관이 달라요. 하체의 번호를 확인해요" if NetworkManager.is_duo() else "배관이 달라요. 몸통의 번호를 확인해요")
 				return
 	elif phase == 0:
 		if setting != sector():
@@ -540,7 +594,7 @@ func tick(delta: float) -> void:
 		if cold and step > 0 and shield <= 0.:
 			heat = minf(1.,heat+delta*.014)
 			if host and heat >= 1.:
-				_hit("냉각 경고! 몸통 Shift / 우클릭으로 열을 빼요",true)
+				_hit("냉각 경고! 상체 Shift / 우클릭으로 열을 빼요" if NetworkManager.is_duo() else "냉각 경고! 몸통 Shift / 우클릭으로 열을 빼요",true)
 		if host and phase > 0 and not inside():
 			phase = 0
 			game.rig.brace = 0
@@ -555,8 +609,8 @@ func tick(delta: float) -> void:
 	else:
 		var visual_clock: float = game.elapsed_sec + (OUTRO-_finish if step == 3 else 0.)
 		game.mart.hall.sync(step,side,setting/8.,phase>0,jets(),visual_clock)
-	if not cold and inside() and phase > 0 and operator_role() == NetworkManager.local_role:
-		if in_window(operator_role()):
+	if not cold and inside() and phase > 0 and eff_operator() == NetworkManager.local_role:
+		if in_window(eff_operator()):
 			if _last_ping != phase:
 				SoundFX.play_ping()
 				_last_ping = phase
@@ -577,7 +631,8 @@ func calls() -> Array:
 	if not inside():
 		return ["발판으로 안내할게요","냉각 장치 준비" if cold else "방어막 준비","방향을 알려 주세요"]
 	if cold:
-		return ["height/%d"%_answers[0],"pipe/%d"%_answers[1],"pressure/%d"%_answers[2]]
+		var legs_call := ("pipe/%d" % _answers[1]) if (NetworkManager.is_duo() and phase == 2) else ("pressure/%d" % _answers[2])
+		return ["height/%d"%_answers[0],"pipe/%d"%_answers[1],legs_call]
 	return ["star/%d"%_answers[0],"수신기 준비","추진 신호 대기"]
 
 

@@ -65,15 +65,20 @@ func _draw() -> void:
 		_text(Vector2(241,32),"Space",18,UI.INK)
 	elif d.mask & (1<<role):
 		_icon(Vector2(250,32),"check_done",30.)
-	for i in 3:
-		var id: int = d.seat_order[i] if relay else i
-		var p := Vector2(56.+85.*i,81.)
+	var seats: int = d.seat_count()
+	var base_x := 88. if seats == 2 else 56.
+	var step_x := 106. if seats == 2 else 85.
+	for i in seats:
+		var id: int = d.seat_order[i] if relay else ([0, 2][i] if seats == 2 else i)
+		var p := Vector2(base_x+step_x*i,81.)
 		var ready: bool = d.can_press(id)
 		var done: bool = d.mask & (1<<id) != 0
-		if i < 2:
-			draw_line(p,p+Vector2(62,0),UI.MINT if done else UI.SOFT,4.)
+		if i < seats - 1:
+			var span := step_x - 23.
+			draw_line(p,p+Vector2(span,0),UI.MINT if done else UI.SOFT,4.)
 			if relay:
-				draw_polyline(PackedVector2Array([p+Vector2(35,-6),p+Vector2(42,0),p+Vector2(35,6)]),UI.PAPER,3.,true)
+				var arrow_x := span * .56
+				draw_polyline(PackedVector2Array([p+Vector2(arrow_x-7,-6),p+Vector2(arrow_x,0),p+Vector2(arrow_x-7,6)]),UI.PAPER,3.,true)
 		var ring: Color = UI.MINT if done else (UI.COLORS[id] if ready else UI.SOFT)
 		if role == id:
 			draw_circle(p,23.,UI.PAPER,true,-1.,true)
