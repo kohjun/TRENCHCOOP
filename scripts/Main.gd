@@ -12,6 +12,7 @@ const LobbyUIScript = preload("res://scripts/LobbyUI.gd")
 const MartDecorScript = preload("res://scripts/MartDecor.gd")
 const Relay = preload("res://scripts/CrewRelay.gd")
 const CoatStyle = preload("res://scripts/CoatStyle.gd")
+const RankScore = preload("res://scripts/RankScore.gd")
 
 const PRACTICE_POS := Vector3(-4.9,0.1,-3.8)
 const SPAWN_POS := Vector3(-4.5, 0.1, 8.8)
@@ -40,6 +41,7 @@ var match_ended: bool = false
 var item_on_belt: bool = false
 var paid: bool = false
 var suspicion: float = 0.0
+var peak_suspicion: float = 0.0
 var elapsed_sec: float = 0.0
 var belt_scanned: bool = false
 var reviewing := false
@@ -83,6 +85,7 @@ var difficulty := 0
 var run_stage := 0
 var run_clears := 0
 var run_time := 0.
+var run_s_chain := true
 var _orders: Array[int] = []
 var _last_victory := false
 var _in_preparation := false
@@ -111,6 +114,8 @@ var _latched_pos := Vector3.ZERO
 var _inspect_hold_x := false
 var _head_rmb_down := false
 var _head_rmb_drag := 0.0
+var duo_temp_id := ""
+var duo_felt_id := ""
 
 
 func _ready() -> void:
@@ -432,6 +437,8 @@ func _rpc_begin_match(p_seed: int, level: int, stage: int, total: float, layout:
 	training = stage == -1
 	run_stage = maxi(0,stage)
 	run_clears = 0 if stage == 4 else maxi(0,stage-1)
+	if stage == 1:
+		run_s_chain = true
 	if stage == 4:
 		_bonus_layout = layout
 	run_time = total
@@ -453,6 +460,8 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	_caught_left = 0.
 	_last_ping.clear()
 	drops = 0
+	duo_temp_id = ""
+	duo_felt_id = ""
 	_reset_balance()
 	relay = Relay.new()
 	probe.reset()
@@ -475,6 +484,7 @@ func _begin_match_with_seed(p_seed: int, layout := -1) -> void:
 	_alert_sfx_cd = 0.0
 	paid = false
 	suspicion = 0.0
+	peak_suspicion = 0.0
 	elapsed_sec = 0.0
 	held_item_node = null
 	belt_item_node = null
@@ -590,6 +600,8 @@ func _stop_round(keep_checkpoint := false) -> void:
 	reviewing = false
 	_review_left = 0.
 	_caught_left = 0.
+	duo_temp_id = ""
+	duo_felt_id = ""
 	if not keep_checkpoint:
 		_level_floor = 0
 		_orders.clear()
@@ -601,6 +613,7 @@ func _stop_round(keep_checkpoint := false) -> void:
 		run_stage = 0
 		run_clears = 0
 		run_time = 0.
+		run_s_chain = true
 	playing = false
 	input_blocked = false
 	match_ended = false
@@ -799,6 +812,10 @@ func _unhandled_input(event: InputEvent) -> void:
 					hud.inspection.clear(true)
 					_inspect_hold_x = false
 					_sync_mouse_mode()
+				elif NetworkManager.is_duo() and held_item_node != null and _near_checkout():
+					rig.trigger_arms_place()
+				elif NetworkManager.is_duo() and item_on_belt:
+					rig.trigger_arms_grab_or_pay()
 				elif cover.active:
 					cover.tip()
 				elif not rig.choosing:
@@ -821,11 +838,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				rig.trigger_head_fix_next()
 				journey.coach.report(journey.coach.HEAD_READY)
 				return
-		if GameProfile.Controls.matches_key("drop_item", code) and role == NetworkManager.Role.ARMS:
+		if GameProfile.Controls.matches_key("drop_item", code) and role == NetworkManager.arms_actor_role():
 			rig.trigger_arms_place()
 			return
 		if code == KEY_F:
-			if role == NetworkManager.Role.ARMS and item_on_belt:
+			if role == NetworkManager.arms_actor_role() and item_on_belt:
 				rig.trigger_arms_grab_or_pay()
 			elif role == NetworkManager.Role.LEGS:
 				_team_input(-3)
@@ -855,6 +872,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		_handle_joy_button(role, event.button_index)
 
 
+func mark_duo_felt(id: String) -> void:
+	if NetworkManager.is_duo() and held_item_node != null and held_item_node.item_id == id:
+		duo_felt_id = id
+
+
+func _duo_check_temp() -> void:
+	if not NetworkManager.is_duo() or NetworkManager.local_role != NetworkManager.Role.HEAD or held_item_node == null or rig.arms_tucked:
+		return
+	duo_temp_id = held_item_node.item_id
+	var cold: bool = held_item_node.temp_key == "cold"
+	rig.flash_lens(Color("78e6ff") if cold else Color("ffb463"), 0.22)
+	SoundFX.play_focus()
+	GameProfile.rumble(0.24 if cold else 0.10, 0.06 if cold else 0.22, 0.08)
+
+
 func _handle_joy_button(role: int, btn: JoyButton) -> void:
 	if mishaps.card >= 0 and btn == JOY_BUTTON_A:
 		mishaps.press()
@@ -877,7 +909,7 @@ func _handle_joy_button(role: int, btn: JoyButton) -> void:
 			JOY_BUTTON_A:
 				_handle_mission_key(role, GameProfile.Controls.key_for("interact"))
 			JOY_BUTTON_X:
-				if role == NetworkManager.Role.ARMS:
+				if role == mission.shield_role():
 					mission.action(KEY_G)
 				else:
 					_handle_mission_key(role, KEY_Z)
@@ -901,6 +933,12 @@ func _handle_joy_button(role: int, btn: JoyButton) -> void:
 					hud.inspection.clear(true)
 					_inspect_hold_x = false
 					_sync_mouse_mode()
+				elif NetworkManager.is_duo() and held_item_node != null and _near_checkout():
+					rig.trigger_arms_place()
+				elif NetworkManager.is_duo() and held_item_node != null:
+					parcel.duo_shake()
+				elif NetworkManager.is_duo() and item_on_belt:
+					rig.trigger_arms_grab_or_pay()
 				elif cover.active:
 					cover.tip()
 				elif not rig.choosing:
@@ -921,12 +959,14 @@ func _handle_joy_button(role: int, btn: JoyButton) -> void:
 				hud.inspection.clear(true)
 				_inspect_hold_x = false
 				_sync_mouse_mode()
-			elif role == NetworkManager.Role.ARMS:
+			elif role == NetworkManager.arms_actor_role():
 				rig.trigger_arms_place()
 		JOY_BUTTON_X:
 			if role == NetworkManager.Role.HEAD:
 				if hud.inspection.visible and rig.get_face_weirdness() <= 0.05:
 					hud.inspection.reset_view()
+				elif NetworkManager.is_duo() and held_item_node != null and rig.next_face_glitch().is_empty():
+					_duo_check_temp()
 				else:
 					rig.trigger_head_fix_next()
 					journey.coach.report(journey.coach.HEAD_READY)
@@ -951,13 +991,21 @@ func _handle_head_mouse(event: InputEventMouse) -> void:
 		return
 	if not event is InputEventMouseButton:
 		return
+	var duo := NetworkManager.is_duo()
 	match event.button_index:
 		MOUSE_BUTTON_LEFT:
 			if not event.pressed:
 				return
 			var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
-			if cover.active:
+			if duo and held_item_node != null:
+				parcel.duo_shake()
+				_sync_mouse_mode()
+			elif duo and item_on_belt:
+				rig.trigger_arms_grab_or_pay()
+			elif cover.active:
 				cover.tip()
+			elif duo and captured and not rig.choosing and _select_item(rig.get_grab_world_position()) != null:
+				probe.press()
 			elif captured and not rig.choosing and _select_item(rig.get_grab_world_position()) != null:
 				_toggle_inspection(false)
 			else:
@@ -965,16 +1013,22 @@ func _handle_head_mouse(event: InputEventMouse) -> void:
 		MOUSE_BUTTON_RIGHT:
 			if event.pressed:
 				if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-					rig.trigger_head_fix_next()
-					journey.coach.report(journey.coach.HEAD_READY)
+					if duo and held_item_node != null and rig.next_face_glitch().is_empty():
+						_duo_check_temp()
+					else:
+						rig.trigger_head_fix_next()
+						journey.coach.report(journey.coach.HEAD_READY)
 				else:
 					_head_rmb_down = true
 					_head_rmb_drag = 0.0
 			elif _head_rmb_down:
 				_head_rmb_down = false
 				if _head_rmb_drag < 8.0:
-					rig.trigger_head_fix_next()
-					journey.coach.report(journey.coach.HEAD_READY)
+					if duo and held_item_node != null and rig.next_face_glitch().is_empty():
+						_duo_check_temp()
+					else:
+						rig.trigger_head_fix_next()
+						journey.coach.report(journey.coach.HEAD_READY)
 
 
 func _handle_legs_mouse(event: InputEventMouse) -> void:
@@ -994,9 +1048,14 @@ func _handle_legs_mouse(event: InputEventMouse) -> void:
 
 
 func _handle_mission_key(role: int, code: int) -> void:
+	var duo := NetworkManager.is_duo()
 	match role:
 		NetworkManager.Role.HEAD:
-			if GameProfile.Controls.matches_key("interact", code) or code == KEY_R:
+			if duo and (GameProfile.Controls.matches_key("defend_tuck", code) or code == KEY_G):
+				mission.action(KEY_G)
+			elif duo and mission.inside() and mission.is_grip_phase() and mission.eff_operator() == 0 and (GameProfile.Controls.matches_key("interact", code) or code == KEY_F):
+				mission.action(KEY_F)
+			elif GameProfile.Controls.matches_key("interact", code) or code == KEY_R:
 				mission.action(KEY_R)
 			elif code == KEY_LEFT or (code == KEY_A and mission.cold and mission.inside() and mission.phase == 2):
 				mission.action(KEY_Q)
@@ -1021,12 +1080,19 @@ func _handle_mission_key(role: int, code: int) -> void:
 func _handle_mission_mouse(role: int, event: InputEventMouse) -> void:
 	if not event is InputEventMouseButton or not event.pressed:
 		return
+	var duo := NetworkManager.is_duo()
 	match role:
 		NetworkManager.Role.HEAD:
 			match event.button_index:
 				MOUSE_BUTTON_LEFT:
-					mission.action(KEY_R)
+					if duo and mission.inside() and mission.is_grip_phase() and mission.eff_operator() == 0:
+						mission.action(KEY_F)
+					else:
+						mission.action(KEY_R)
 					_sync_mouse_mode()
+				MOUSE_BUTTON_RIGHT:
+					if duo:
+						mission.action(KEY_G)
 				MOUSE_BUTTON_WHEEL_UP:
 					mission.action(KEY_E)
 				MOUSE_BUTTON_WHEEL_DOWN:
@@ -1203,6 +1269,7 @@ func _process(delta: float) -> void:
 		else:
 			_danger_time = maxf(0.,_danger_time-delta*1.5)
 			suspicion = maxf(0.0, suspicion - 5.5 * delta)
+		peak_suspicion = maxf(peak_suspicion, suspicion)
 
 		if suspicion >= 100.0:
 			_finish_match(false)
@@ -1265,12 +1332,14 @@ func _within_glove_reach(item: Node3D) -> bool:
 
 func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 	var role: int = NetworkManager.local_role
+	var duo := NetworkManager.is_duo()
+	var arms_actor := NetworkManager.arms_actor_role()
 	var near_checkout := _near_checkout()
 
-	var in_reach := _within_glove_reach(nearest_item) if role == 1 else nearest_item != null
-	var grip := probe.progress(nearest_item) if role == 1 else 0.
+	var in_reach := _within_glove_reach(nearest_item) if role == arms_actor else nearest_item != null
+	var grip := probe.progress(nearest_item) if role == arms_actor else 0.
 	var tactile_scan := {"mode":"empty"}
-	if role == 1 and in_reach and not rig.arms_tucked:
+	if role == arms_actor and in_reach and not rig.arms_tucked:
 		tactile_scan.mode = "grip" if grip > 0. else "ready"
 
 	var focus := Vector2(-1.,-1.)
@@ -1287,13 +1356,31 @@ func _build_hud_state(nearest_item: Node3D) -> Dictionary:
 		0:
 			# Only the three reference drawings, never which one to take.
 			order.listed = mart.recipe_lists[nearest_item.bay_id] if nearest_item else []
+			if duo:
+				order.temp_key = target_spec.temp_key
 		1:
 			for field in Relay.FEEL:
 				order[field] = target_spec[field]
 		2:
 			order.echo_id = target_spec.echo_id
+			if duo:
+				order.weight_key = target_spec.weight_key
+				order.texture_key = target_spec.texture_key
+	var duo_temp := ""
+	var duo_weight := ""
+	var duo_texture := ""
+	if duo and held_item_node != null:
+		if role == 0 and duo_temp_id == held_item_node.item_id:
+			duo_temp = held_item_node.temp_key
+		elif role == 2 and duo_felt_id == held_item_node.item_id:
+			duo_weight = held_item_node.weight_key
+			duo_texture = held_item_node.texture_key
 	return {
 		"role": role,
+		"duo_mode": duo,
+		"duo_temp": duo_temp,
+		"duo_weight": duo_weight,
+		"duo_texture": duo_texture,
 		"focus_uv": focus,
 		"run_stage": run_stage,
 		"training": training,
@@ -1422,8 +1509,8 @@ func _request_ping(id: int, role: int) -> void:
 
 func _signal_team(role: int) -> void:
 	var now := Time.get_ticks_msec()
-	var reading := mission.active and mission.inside() and mission.source_role() >= 0
-	if mission.active and mission.inside() and role != mission.source_role():
+	var reading := mission.active and mission.inside() and mission.eff_source() >= 0
+	if mission.active and mission.inside() and role != mission.eff_source():
 		return
 	var channel := (3 + mission.step*3 + role) if reading else role
 	if now-int(_last_ping.get(channel,-1300)) < 1200:
@@ -1516,6 +1603,8 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 	parcel.change_item()
 	cover.cancel()
 	rig.brace = 0
+	duo_temp_id = ""
+	duo_felt_id = ""
 	_reset_balance()
 	if action == ItemAction.TAKE:
 		probe.reset()
@@ -1614,6 +1703,7 @@ func _announce_review(round_id: int, version: int, mismatch: int, meter: float) 
 	reviewing = false
 	_review_left = 0.
 	suspicion = meter
+	peak_suspicion = maxf(peak_suspicion, suspicion)
 	rig.at_register = false
 	rig.active = true
 	var accepted := mismatch == -1
@@ -1694,6 +1784,7 @@ func _rpc_snapshot(round_id: int, meter: float, elapsed: float, patrols: Array, 
 	if not _in_round(round_id) or reviewing or _caught_left > 0. or version != relay.revision:
 		return
 	suspicion = meter
+	peak_suspicion = maxf(peak_suspicion, suspicion)
 	elapsed_sec = elapsed
 	ground.restore(foot)
 	if held_item_node != null and carrying:
@@ -1749,8 +1840,25 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 		run_time += elapsed_sec
 		if victory:
 			run_clears = run_stage
+	var rank_result := RankScore.evaluate({
+		"victory": victory,
+		"elapsed": elapsed_sec,
+		"stage": run_stage,
+		"difficulty": difficulty,
+		"wrong": wrong_count,
+		"drops": drops,
+		"fixes": fixes_count,
+		"peak_suspicion": peak_suspicion,
+		"impacts": mission.impacts if mission.active else 0,
+		"tumbles": mishaps.tumbles,
+		"skids": mishaps.skids,
+		"saves": mishaps.saves,
+	})
+	if run_stage in [1,2,3] and (not victory or str(rank_result.grade) != "S"):
+		run_s_chain = false
 	# Record once per accepted round, even if the result UI is rebuilt.
 	var personal_best := false
+	var reward_result := {}
 	if victory and not NetworkManager.bot_test:
 		if run_stage == 4:
 			personal_best = GameProfile.record_encore(elapsed_sec,NetworkManager.is_solo)
@@ -1758,8 +1866,11 @@ func _rpc_finish_match(round_id: int, victory: bool, p_elapsed: float, wrong: in
 			personal_best = GameProfile.record_field(run_stage,elapsed_sec,NetworkManager.is_solo,run_time if run_stage == 3 else 0.)
 		else:
 			personal_best = GameProfile.record(tname,elapsed_sec,NetworkManager.is_solo,wrong_count+drops)
+		var rank_key := RankScore.stage_key(run_stage, difficulty)
+		var run_s_complete := run_stage == 3 and run_s_chain and str(rank_result.grade) == "S"
+		reward_result = GameProfile.record_rank(rank_key, str(rank_result.grade), int(rank_result.total), run_s_complete)
 	round_finished.emit(victory, elapsed_sec, tname)
-	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, 0, reason, difficulty,run_stage,run_time,drops,personal_best)
+	hud.show_end_screen(victory, elapsed_sec, tname, wrong_count, fixes_count, 0, reason, difficulty,run_stage,run_time,drops,personal_best,rank_result,reward_result)
 	SoundFX.score.enter("win" if victory else "loss")
 	if victory:
 		SoundFX.play_victory()
@@ -1809,7 +1920,7 @@ func _team_input(action: int) -> void:
 		if action == -3:
 			mission.action(KEY_F)
 		return
-	if action == -2 and role == NetworkManager.Role.ARMS and item_on_belt:
+	if action == -2 and role == NetworkManager.arms_actor_role() and item_on_belt:
 		rig.trigger_arms_grab_or_pay()
 		return
 	var id := ""

@@ -9,6 +9,7 @@ const MAX_PLAYERS := 3
 const UNASSIGNED := -1
 const STACK_ORDER := [Role.LEGS, Role.ARMS, Role.HEAD]
 const EMPTY_PLAN := [0,0,0]
+const DUO_EMPTY_PLAN := [0,-1,0]
 const Style = preload("res://scripts/CoatStyle.gd")
 const Lan = preload("res://scripts/LanRooms.gd")
 const Internet = preload("res://scripts/InternetInvite.gd")
@@ -19,7 +20,12 @@ const ROLE_NAMES := {
 	Role.ARMS: "중앙 · 몸통 (잠긴 코트 안에서 손을 뻗어 상품 찾기 · 촉감 감별)",
 	Role.LEGS: "하단 · 다리 (진동으로 길 찾기 · 상품 소리 감별 · 벨트 고정)",
 }
+const DUO_ROLE_NAMES := {
+	Role.HEAD: "상체 · 머리+팔 (시야 · 포장 검사 · 표정 · 집기 · 온도 · 방어막)",
+	Role.LEGS: "하체 · 다리+팔 (이동 · 높이 · 소나 · 소리 · 무게 · 질감 · 제동)",
+}
 const ROLE_SHORT := {Role.HEAD: "머리", Role.ARMS: "몸통", Role.LEGS: "다리"}
+const DUO_ROLE_SHORT := {Role.HEAD: "상체", Role.LEGS: "하체"}
 
 signal peers_changed
 signal rooms_changed
@@ -32,6 +38,7 @@ signal invitation_changed
 signal steam_requested(lobby: int)
 
 var is_solo := true
+var duo_mode := false
 var bot_test := false
 var solo_strict_controls := false
 var local_role: int = Role.HEAD
@@ -41,7 +48,7 @@ var peer_ready: Dictionary = {}
 var match_active := false
 var preparing := false
 # Proposals use the same bottom-to-top order as the physical tower. A zero
-# means vacant. No role controls or tower are granted by a proposal alone.
+# means vacant, and -1 marks the unused middle slot in 2-player Duo mode.
 var role_plan: Array = EMPTY_PLAN.duplicate()
 var role_votes: Array = []
 var role_shuffled := false
@@ -412,6 +419,7 @@ func leave_session() -> void:
 	peer_names.clear()
 	peer_ready.clear()
 	is_solo = true
+	duo_mode = false
 	bot_test = false
 	local_role = Role.HEAD
 	solo_strict_controls = false
@@ -422,6 +430,40 @@ func leave_session() -> void:
 
 func is_host_or_solo() -> bool:
 	return is_solo or (multiplayer.multiplayer_peer != null and multiplayer.is_server())
+
+
+func is_duo() -> bool:
+	return not is_solo and duo_mode
+
+
+func team_size() -> int:
+	return 2 if (not is_solo and peer_roles.size() == 2) else MAX_PLAYERS
+
+
+func _empty_plan() -> Array:
+	return DUO_EMPTY_PLAN.duplicate() if (not is_solo and peer_roles.size() == 2) else EMPTY_PLAN.duplicate()
+
+
+func active_roles() -> Array[int]:
+	return [Role.LEGS, Role.HEAD] if is_duo() else [Role.LEGS, Role.ARMS, Role.HEAD]
+
+
+func arms_actor_role() -> int:
+	return Role.HEAD if is_duo() else Role.ARMS
+
+
+func can_act_arms() -> bool:
+	return can_control_role(arms_actor_role())
+
+
+func remote_owns_arms_actor() -> bool:
+	return remote_owns_role(arms_actor_role())
+
+
+func role_label(role: int) -> String:
+	if is_duo():
+		return str(DUO_ROLE_SHORT.get(role, ROLE_SHORT.get(role, "")))
+	return str(ROLE_SHORT.get(role, ""))
 
 
 func can_control_role(role: int) -> bool:
@@ -603,11 +645,12 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 	var leaving_stack := preparing
 	preparing = false
 	entry = Entry.QUICK
-	_clear_roles()
 	_room_epoch = epoch
 	peer_roles = roles.duplicate()
 	peer_names = names.duplicate()
 	peer_ready = readiness.duplicate()
+	duo_mode = not is_solo and peer_roles.size() == 2
+	_clear_roles()
 	difficulty = level
 	var my_id := multiplayer.get_unique_id()
 	if peer_roles.has(my_id):
@@ -625,7 +668,7 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 
 
 func can_start_match() -> bool:
-	if is_solo or match_active or preparing or peer_roles.size() != MAX_PLAYERS:
+	if is_solo or match_active or preparing or peer_roles.size() < 2 or peer_roles.size() > MAX_PLAYERS:
 		return false
 	for id in peer_roles:
 		if not peer_ready.get(id, false):
@@ -637,7 +680,7 @@ func start_multiplayer_match() -> void:
 	if is_solo or match_active or preparing or not multiplayer.is_server():
 		return
 	if not can_start_match():
-		status_changed.emit("세 명이 모두 준비하면 코트를 입을 수 있어요.")
+		status_changed.emit("2명 이상이 모두 준비하면 코트를 입을 수 있어요.")
 		return
 	_lan.close()
 	steam.set_joinable(false)
@@ -654,11 +697,13 @@ func _clear_roles() -> void:
 
 
 func _begin_preparation() -> void:
-	_rpc_preparation.rpc(_stack_revision+1, EMPTY_PLAN, coat_style, false)
+	_rpc_preparation.rpc(_stack_revision+1, _empty_plan(), coat_style, false)
 
 
 func choose_role(role: int) -> void:
 	if not preparing or not stack_ids.is_empty() or role not in STACK_ORDER:
+		return
+	if peer_roles.size() == 2 and role == Role.ARMS:
 		return
 	var mine := role_plan.find(multiplayer.get_unique_id())
 	_rpc_pick_role.rpc_id(1,_stack_revision,mine,role)
@@ -670,6 +715,8 @@ func _rpc_pick_role(revision: int, previous: int, role: int) -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not peer_roles.has(sender) or role not in STACK_ORDER or role_plan.find(sender) != previous:
+		return
+	if peer_roles.size() == 2 and role == Role.ARMS:
 		return
 	# Two people may tap different free seats on the same frame. Only a
 	# still-unassigned player may join a newer, partially filled proposal.
@@ -687,7 +734,14 @@ func _rpc_pick_role(revision: int, previous: int, role: int) -> void:
 
 
 func shuffle_roles() -> void:
-	if not preparing or not multiplayer.is_server() or not stack_ids.is_empty() or peer_roles.size() != MAX_PLAYERS:
+	if not preparing or not multiplayer.is_server() or not stack_ids.is_empty() or peer_roles.size() not in [2, MAX_PLAYERS]:
+		return
+	if peer_roles.size() == 2:
+		var ids := peer_roles.keys()
+		var p1 := [ids[0], -1, ids[1]]
+		var p2 := [ids[1], -1, ids[0]]
+		var chosen: Array = p2 if role_plan == p1 else p1
+		_rpc_preparation.rpc(_stack_revision+1, chosen, coat_style, false, [], true)
 		return
 	# Enumerate the six possible orders once on the host. Exclude an exact
 	# repeat, but allow one teammate to keep the same role.
@@ -707,7 +761,7 @@ func shuffle_roles() -> void:
 
 func reset_roles() -> void:
 	if preparing and multiplayer.is_server() and stack_ids.is_empty() and role_shuffled:
-		_rpc_preparation.rpc(_stack_revision+1,EMPTY_PLAN,coat_style,false)
+		_rpc_preparation.rpc(_stack_revision+1,_empty_plan(),coat_style,false)
 
 
 func confirm_roles(consent := true) -> void:
@@ -737,6 +791,7 @@ func _rpc_stack_action(revision: int, action: int, role: int = UNASSIGNED) -> vo
 	var slot := role_plan.find(sender)
 	if slot < 0 or not peer_roles.has(sender) or role_plan.has(0):
 		return
+	var required := peer_roles.size()
 	match action:
 		StackAction.CONFIRM, StackAction.WITHDRAW:
 			if not stack_ids.is_empty() or STACK_ORDER[slot] != role:
@@ -752,7 +807,7 @@ func _rpc_stack_action(revision: int, action: int, role: int = UNASSIGNED) -> vo
 				votes.erase(sender)
 			# Votes for the same seats commute. Advance the revision only when
 			# the last vote locks the tower, so simultaneous accepts all count.
-			var locked := votes.size() == MAX_PLAYERS
+			var locked := votes.size() == required
 			_rpc_preparation.rpc(revision+int(locked),role_plan,coat_style,false,votes,role_shuffled)
 		StackAction.STEP_DOWN:
 			if stack_ids.is_empty():
@@ -777,33 +832,46 @@ func choose_coat(index: int) -> void:
 func _rpc_preparation(revision: int, plan: Array, style: int, sealed: bool, votes: Array = [], shuffled := false) -> void:
 	if is_solo or multiplayer.get_remote_sender_id() != 1 or revision < _stack_revision:
 		return
-	if style < 0 or style >= Style.NAMES.size() or plan.size() != MAX_PLAYERS or peer_roles.size() != MAX_PLAYERS:
+	var count := peer_roles.size()
+	if style < 0 or style >= Style.NAMES.size() or plan.size() != MAX_PLAYERS or count not in [2, MAX_PLAYERS]:
 		return
-	for id in plan:
-		if typeof(id) != TYPE_INT or (id != 0 and (not peer_roles.has(id) or plan.count(id) != 1)):
+	var duo := count == 2
+	for idx in plan.size():
+		var id = plan[idx]
+		if typeof(id) != TYPE_INT:
 			return
+		if id == -1:
+			if not duo or idx != 1:
+				return
+		elif id != 0 and (not peer_roles.has(id) or plan.count(id) != 1):
+			return
+	if duo and plan[1] != -1:
+		return
 	if (shuffled or not votes.is_empty()) and plan.has(0):
 		return
 	for id in votes:
-		if typeof(id) != TYPE_INT or not plan.has(id) or votes.count(id) != 1:
+		if typeof(id) != TYPE_INT or id <= 0 or not plan.has(id) or votes.count(id) != 1:
 			return
-	var locked := votes.size() == MAX_PLAYERS
+	var locked := votes.size() == count
 	if sealed and not locked:
 		return
+	var empty := DUO_EMPTY_PLAN if duo else EMPTY_PLAN
 	if not preparing:
-		if revision == _stack_revision or plan != EMPTY_PLAN or (not match_active and not can_start_match()):
+		if revision == _stack_revision or plan != empty or (not match_active and not can_start_match()):
 			return
 		match_active = false
 		preparing = true
+		duo_mode = duo
 		entry = Entry.QUICK
 		local_role = UNASSIGNED
 		for id in peer_roles:
 			peer_roles[id] = UNASSIGNED
 	elif revision == _stack_revision and (plan != role_plan or sealed != buckled or shuffled != role_shuffled or locked != (not stack_ids.is_empty())):
 		return
-	if plan == EMPTY_PLAN or not plan.has(0) or not stack_ids.is_empty():
+	if plan == empty or not plan.has(0) or not stack_ids.is_empty():
 		_pick_floor = revision
 	_stack_revision = revision
+	duo_mode = duo
 	role_plan = plan.duplicate()
 	role_votes = votes.duplicate()
 	role_shuffled = shuffled
@@ -827,7 +895,10 @@ func _rpc_start_match(revision: int, route: Entry) -> void:
 	if multiplayer.get_remote_sender_id() != 1 or not preparing or not buckled or revision != _stack_revision:
 		return
 	for slot in STACK_ORDER.size():
-		peer_roles[stack_ids[slot]] = STACK_ORDER[slot]
+		var pid: int = stack_ids[slot]
+		if pid > 0:
+			peer_roles[pid] = STACK_ORDER[slot]
+	duo_mode = peer_roles.size() == 2
 	local_role = peer_roles[multiplayer.get_unique_id()]
 	preparing = false
 	entry = route
@@ -842,5 +913,5 @@ func regroup() -> void:
 	if preparing:
 		_reset_ready()
 		_sync()
-	elif match_active and peer_roles.size() == MAX_PLAYERS:
+	elif match_active and peer_roles.size() in [2, MAX_PLAYERS]:
 		_begin_preparation()

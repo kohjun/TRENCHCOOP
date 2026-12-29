@@ -3,6 +3,7 @@ extends Control
 ## Cards are displayed top-down. Network state is indexed from the boots up.
 const UI = preload("res://scripts/Sticker.gd")
 var _cards: Array[Button] = []
+var _titles: Array[Label] = []
 var _names: Array[Label] = []
 var _shuffle: Button
 var _reset: Button
@@ -35,12 +36,14 @@ func _ready() -> void:
 		line.position = Vector2(8,5)
 		line.size = Vector2(250,51)
 		UI.image(line,UI.PORTRAITS[role],47)
-		UI.label(line,NetworkManager.ROLE_SHORT[role],20,UI.INK).custom_minimum_size.x = 56
+		var title := UI.label(line,NetworkManager.ROLE_SHORT[role],20,UI.INK)
+		title.custom_minimum_size.x = 56
 		var who := UI.label(line,"",18)
 		who.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		who.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		who.size_flags_horizontal = SIZE_EXPAND_FILL
 		_cards.append(card)
+		_titles.append(title)
 		_names.append(who)
 		card.draw.connect(_mark.bind(card,2-role))
 	_agree = UI.btn(self,"",_consent,UI.MINT,64,24)
@@ -77,6 +80,8 @@ func refresh(reduced: bool) -> void:
 	var votes := NetworkManager.role_votes
 	var picking := NetworkManager.stack_ids.is_empty()
 	var rolled := NetworkManager.role_shuffled
+	var duo := NetworkManager.is_duo()
+	var needed := NetworkManager.team_size()
 	var changed := _last_plan != plan
 	# A reroll between button-down and release needs a fresh click.
 	if changed:
@@ -85,13 +90,21 @@ func refresh(reduced: bool) -> void:
 	_reset.visible = _shuffle.visible and rolled
 	_agree.visible = picking and not plan.has(0)
 	var signed := votes.has(_mine)
-	_agree.text = (tr("동의 취소") if signed else tr("동의하기"))+"     %d / 3"%votes.size()
+	_agree.text = (tr("동의 취소") if signed else tr("동의하기"))+"     %d / %d" % [votes.size(), needed]
 	_agree.add_theme_stylebox_override("normal",UI.box(UI.PAPER if signed else UI.MINT,18,3,7,4))
 	_agree.add_theme_stylebox_override("hover",UI.box(Color("ffcfad") if signed else Color("9af5cb"),18,3,7,4))
 	if changed and rolled and picking:
 		SoundFX.play_wobble()
 	for role in 3:
 		var card := _cards[role]
+		if duo and role == NetworkManager.Role.ARMS:
+			card.hide()
+			continue
+		card.show()
+		card.position.y = (74 if role == 0 else 156) if duo else (74 + role * 72)
+		var short_label: String = NetworkManager.DUO_ROLE_SHORT[role] if duo else NetworkManager.ROLE_SHORT[role]
+		var full_label: String = NetworkManager.DUO_ROLE_NAMES[role] if duo else NetworkManager.ROLE_NAMES[role]
+		_titles[role].text = short_label
 		var id: int = plan[2-role]
 		var mine := id == _mine
 		var accepted := votes.has(id)
@@ -99,8 +112,8 @@ func refresh(reduced: bool) -> void:
 		var player := str(NetworkManager.peer_names.get(id,""))
 		who.text = tr("빈자리") if not id else (tr("나  ·  ") if mine else "")+player
 		who.add_theme_color_override("font_color",UI.PURPLE if mine else (UI.INK if id else UI.SOFT))
-		card.tooltip_text = tr(NetworkManager.ROLE_NAMES[role]) if not id else (tr("다시 눌러 선택 해제") if mine and picking else player)
-		card.accessibility_name = tr(NetworkManager.ROLE_SHORT[role])+"  "+who.text
+		card.tooltip_text = tr(full_label) if not id else (tr("다시 눌러 선택 해제") if mine and picking else player)
+		card.accessibility_name = tr(short_label)+"  "+who.text
 		card.disabled = not picking or (id != 0 and not mine)
 		card.mouse_default_cursor_shape = CURSOR_ARROW if card.disabled else CURSOR_POINTING_HAND
 		var tint: Color = UI.COLORS[role]

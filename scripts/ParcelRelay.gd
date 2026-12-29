@@ -62,8 +62,17 @@ func _play(item: Node3D, action: String, force: float, pitch: float) -> void:
 	foley.play(item.sku,action,force,pitch,item.echo_id)
 
 
+func duo_shake() -> void:
+	if not NetworkManager.is_duo() or NetworkManager.local_role != NetworkManager.Role.HEAD or not game.held_item_node or game.rig.arms_tucked:
+		return
+	game.rig.arm_reach = 0.92
+	game.rig.trigger_shake(0.014)
+	SoundFX.play_focus()
+	_gesture("shake", 0.92, 1.0)
+
+
 func _gesture(action: String, force: float, pitch: float) -> void:
-	if not SoundFX.private_world or NetworkManager.local_role != ARMS or not game.held_item_node:
+	if not SoundFX.private_world or NetworkManager.local_role != NetworkManager.arms_actor_role() or not game.held_item_node:
 		return
 	game.journey.coach.record_tactile(action)
 	if NetworkManager.is_solo:
@@ -85,7 +94,7 @@ func _matches(round_id: int, grip: int, id: String) -> bool:
 
 @rpc("any_peer","call_remote","reliable")
 func _report(round_id: int, grip: int, id: String, action: String, force: float, pitch: float) -> void:
-	if NetworkManager.remote_owns_role(ARMS):
+	if NetworkManager.remote_owns_arms_actor():
 		_forward(round_id,grip,id,action,force,pitch)
 
 
@@ -113,5 +122,7 @@ func _forward(round_id: int, grip: int, id: String, action: String, force: float
 func _hear(round_id: int, grip: int, id: String, action: String, force: float, pitch: float) -> void:
 	if NetworkManager.local_role == LEGS and _matches(round_id,grip,id):
 		_play(game.held_item_node,action,force,pitch)
+		if NetworkManager.is_duo() and action in ["shake","rub","lift"]:
+			game.mark_duo_felt(id)
 		if action == "shake":
 			game.journey.coach.report(game.journey.coach.LEGS_LISTEN)

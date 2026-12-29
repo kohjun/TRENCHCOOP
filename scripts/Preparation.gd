@@ -200,9 +200,9 @@ func _controls() -> void:
 
 	_page.add_child(_roles)
 
-	var dock := UI.column(_page,16)
-	dock.position = Vector2(1018,504)
-	dock.size = Vector2(318,229)
+	var dock := UI.column(_page,12)
+	dock.position = Vector2(1018,452)
+	dock.size = Vector2(318,281)
 	dock.alignment = BoxContainer.ALIGNMENT_END
 	# The first incoming message must not move a swatch out from under the cursor.
 	var message := PanelContainer.new()
@@ -213,16 +213,20 @@ func _controls() -> void:
 	_chat.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_chat.mouse_filter = MOUSE_FILTER_PASS
 	_chat.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	var palette := UI.row(dock,14)
-	palette.alignment = BoxContainer.ALIGNMENT_END
+	var palette := GridContainer.new()
+	palette.columns = 5
+	palette.add_theme_constant_override("h_separation",8)
+	palette.add_theme_constant_override("v_separation",8)
+	palette.size_flags_horizontal = Control.SIZE_SHRINK_END
+	dock.add_child(palette)
 	for i in Style.NAMES.size():
-		var b := UI.btn(palette,"",NetworkManager.choose_coat.bind(i),UI.PAPER,58)
+		var b := UI.btn(palette,"",NetworkManager.choose_coat.bind(i),UI.PAPER,48)
 		b.pressed.disconnect(SoundFX.play_click)
 		b.name = "Coat%d" % i
-		b.custom_minimum_size.x = 69
+		b.custom_minimum_size = Vector2(56,48)
 		b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-		b.disabled = not host
-		if not host:
+		b.disabled = not host or not Style.is_unlocked(i)
+		if b.disabled:
 			b.mouse_default_cursor_shape = CURSOR_ARROW
 		b.draw.connect(mini_coat.bind(b,i))
 		_swatches.append(b)
@@ -259,11 +263,18 @@ func _action(caption: String,cb: Callable,color: Color) -> void:
 	b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 
 
+func _rise_y(i: int) -> float:
+	if NetworkManager.is_duo() and i == 2:
+		return 0.78
+	return RISE[i]
+
+
 func _refresh() -> void:
 	if not NetworkManager.preparing or not is_inside_tree() or not _roles.is_node_ready():
 		return
 	var ids := NetworkManager.stack_ids
 	var n := ids.size()
+	var duo := NetworkManager.is_duo()
 	var mine := multiplayer.get_unique_id()
 	var slot := ids.find(mine)
 	var style := NetworkManager.coat_style
@@ -274,7 +285,9 @@ func _refresh() -> void:
 	var host := multiplayer.is_server()
 	for i in _swatches.size():
 		var button := _swatches[i]
-		button.visible = host or i == style
+		var unlocked := Style.is_unlocked(i)
+		button.visible = (host and unlocked) or i == style
+		button.disabled = not host or not unlocked
 		button.tooltip_text = ("" if host else tr("방장 선택   ·   ")) + tr(Style.NAMES[i])
 		button.accessibility_name = button.tooltip_text
 		button.queue_redraw()
@@ -291,12 +304,12 @@ func _refresh() -> void:
 	elif assembling:
 		_prompt.text = "전원 동의! 합체 중…"
 	elif n == 3:
-		_prompt.text = "" if slot == 2 else "머리 담당이 코트를 조일 차례예요"
+		_prompt.text = "" if slot == 2 else ("상체 담당이 코트를 조일 차례예요" if duo else "머리 담당이 코트를 조일 차례예요")
 	elif not NetworkManager.role_plan.has(0):
 		if NetworkManager.role_votes.has(mine):
-			_prompt.text = "동료들의 동의를 기다려요"
+			_prompt.text = "동료의 동의를 기다려요" if duo else "동료들의 동의를 기다려요"
 		else:
-			_prompt.text = "섞인 역할을 확인하고 동의해요" if NetworkManager.role_shuffled else "셋이 모두 동의하면 합체해요"
+			_prompt.text = "섞인 역할을 확인하고 동의해요" if NetworkManager.role_shuffled else ("둘이 모두 동의하면 합체해요" if duo else "셋이 모두 동의하면 합체해요")
 	elif NetworkManager.role_plan.has(mine):
 		_prompt.text = "다시 누르면 자리를 비울 수 있어요"
 	else:
@@ -324,16 +337,22 @@ func _animate_stack(n: int, closed: bool) -> void:
 		_sequence.kill()
 		_sequence = null
 	if n == 3 and _step == 0 and not closed and not _reduced and not _people.is_empty():
-		# One unanimous snapshot, three distinct landings. Coat or language
+		# One unanimous snapshot, distinct landings. Coat or language
 		# changes must not replay the sequence while the tower is rising.
 		_show_step(1,false)
 		_sequence = create_tween()
-		_sequence.tween_interval(.22)
-		_sequence.tween_callback(_show_step.bind(2,false))
-		_sequence.tween_interval(.46)
-		_sequence.tween_callback(_show_step.bind(3,false))
-		_sequence.tween_interval(.55)
-		_sequence.tween_callback(_assembled)
+		if NetworkManager.is_duo():
+			_sequence.tween_interval(.26)
+			_sequence.tween_callback(_show_step.bind(3,false))
+			_sequence.tween_interval(.56)
+			_sequence.tween_callback(_assembled)
+		else:
+			_sequence.tween_interval(.22)
+			_sequence.tween_callback(_show_step.bind(2,false))
+			_sequence.tween_interval(.46)
+			_sequence.tween_callback(_show_step.bind(3,false))
+			_sequence.tween_interval(.55)
+			_sequence.tween_callback(_assembled)
 	else:
 		_show_step(n,closed)
 
@@ -349,6 +368,7 @@ func _assembled() -> void:
 
 
 func _pose(n: int,closed: bool) -> void:
+	var duo := NetworkManager.is_duo()
 	if closed:
 		SoundFX.foley.play("buckle")
 	elif _step >= 0:
@@ -361,6 +381,10 @@ func _pose(n: int,closed: bool) -> void:
 			_disguise.create_tween().set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT).tween_property(_disguise,"scale",Vector3.ONE,.36)
 	for i in _people.size():
 		var body := _people[i]
+		if duo and i == 1:
+			body.visible = false
+			_shadows[i].visible = false
+			continue
 		body.visible = not closed
 		_shadows[i].visible = i == 0 or i >= n
 		# The next player can click before the previous landing completes.
@@ -368,13 +392,14 @@ func _pose(n: int,closed: bool) -> void:
 			continue
 		if _climbing[i]:
 			_climbing[i].kill()
-		var target := Vector3(0.,RISE[i],PLAYER_Z) if i < n else Vector3(FLOOR_X[i],0.,PLAYER_Z)
+		var target := Vector3(0.,_rise_y(i),PLAYER_Z) if i < n else Vector3(FLOOR_X[i],0.,PLAYER_Z)
 		body.rotation.y = 0. if i < n else -FLOOR_X[i]*.14
 		if _reduced or _step < 0 or closed:
 			body.position = target
 			_lift[i] = 1. if i < n else 0.
 			if i > 0:
-				_support(i-1,_lift[i])
+				var carrier := 0 if (duo and i == 2) else i - 1
+				_support(carrier,_lift[i])
 		elif target != body.position or (n == 1 and _step == 0 and i == 0):
 			var t := body.create_tween()
 			_climbing[i] = t
@@ -403,9 +428,10 @@ func _arc(weight: float, i: int) -> void:
 	var arch := sin(PI*weight)
 	_people[i].position = Vector3(
 		FLOOR_X[i]*(1.-smoothstep(.26,.86,weight)),
-		RISE[i]*smoothstep(0.,.48,weight)+.32*arch,
+		_rise_y(i)*smoothstep(0.,.48,weight)+.32*arch,
 		PLAYER_Z-.34*arch)
-	_support(i-1,smoothstep(.48,.98,weight))
+	var carrier := 0 if (NetworkManager.is_duo() and i == 2) else i - 1
+	_support(carrier,smoothstep(.48,.98,weight))
 
 
 func _support(carrier: int, grip: float) -> void:
@@ -434,8 +460,11 @@ func _process(delta: float) -> void:
 		_disguise.rotation.y = .25 * sin(1.4*_t)
 		_wrist.rotation.z = .13 * sin(5.*_t)
 		return
+	var duo := NetworkManager.is_duo()
 	var compression := 0.
 	for i in _faces.size():
+		if duo and i == 1:
+			continue
 		# A soft landing sends a wave down the tower. Move the next sole
 		# with its support rather than leaving the upper passenger hovering.
 		var supported := i < _step and i <= _jumper
@@ -444,9 +473,10 @@ func _process(delta: float) -> void:
 		var person := _people[i]
 		person.scale = Vector3(1.+bounce*.064,1.-bounce*.12,1.+bounce*.064)
 		if i < _step and not (_climbing[i] and _climbing[i].is_running()):
-			person.position.y = RISE[i] - compression
+			person.position.y = _rise_y(i) - compression
 		if i < 2:
-			compression += (RISE[i+1]-RISE[i])*bounce*.12
+			var next_rise := _rise_y(2 if duo else i + 1)
+			compression += (next_rise-_rise_y(i))*bounce*.12
 		var glance := maxf(0.,bounce) if i < _jumper else 0.
 		_faces[i].rotation.z = .061*sin(_t*2.3+i*2.1) + bounce*(.21 if i == 1 else -.21)
 		_faces[i].rotation.x = -.32*glance

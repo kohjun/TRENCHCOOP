@@ -352,6 +352,88 @@ func record_run(total: float, solo: bool) -> bool:
 	return true
 
 
+func s_stamps() -> int:
+	var n: Variant = file.get_value("rewards", "s_stamps", 0)
+	return maxi(0, n) if n is int else 0
+
+
+func best_rank(key: String) -> String:
+	var g: Variant = file.get_value("ranks", key, "")
+	return str(g) if g is String and g in ["F", "D", "C", "B", "A", "S"] else ""
+
+
+func best_score(key: String) -> int:
+	var s: Variant = file.get_value("scores", key, 0)
+	return maxi(0, s) if s is int else 0
+
+
+func skin_unlocked(index: int) -> bool:
+	if index < 0:
+		return false
+	if index < 4:
+		return true
+	var bits: Variant = file.get_value("rewards", "unlocked_skins", 15)
+	var mask: int = bits if bits is int and bits >= 0 else 15
+	return (mask & (1 << index)) != 0
+
+
+func buy_skin(index: int, price: int) -> bool:
+	if index < 4 or price <= 0 or skin_unlocked(index):
+		return false
+	var current := s_stamps()
+	if current < price:
+		return false
+	var bits: Variant = file.get_value("rewards", "unlocked_skins", 15)
+	var mask: int = (bits if bits is int and bits >= 0 else 15) | 15 | (1 << index)
+	file.set_value("rewards", "s_stamps", current - price)
+	file.set_value("rewards", "unlocked_skins", mask)
+	save()
+	return true
+
+
+func unlock_achievement_skin(index: int) -> bool:
+	if index < 4 or skin_unlocked(index):
+		return false
+	var bits: Variant = file.get_value("rewards", "unlocked_skins", 15)
+	var mask: int = (bits if bits is int and bits >= 0 else 15) | 15 | (1 << index)
+	file.set_value("rewards", "unlocked_skins", mask)
+	return true
+
+
+func record_rank(key: String, grade: String, score: int, run_s_complete := false) -> Dictionary:
+	var Rank = preload("res://scripts/RankScore.gd")
+	var prev_grade := best_rank(key)
+	var had_s := prev_grade == "S"
+	var new_best_rank := Rank.grade_index(grade) > Rank.grade_index(prev_grade)
+	if new_best_rank:
+		file.set_value("ranks", key, grade)
+	if score > best_score(key):
+		file.set_value("scores", key, score)
+	var stamps_earned := 0
+	var first_s := false
+	if grade == "S":
+		first_s = not had_s
+		stamps_earned = 2 if first_s else 1
+		file.set_value("rewards", "s_stamps", s_stamps() + stamps_earned)
+	var unlocked_skins: Array[int] = []
+	if run_s_complete:
+		if Rank.grade_index("S") > Rank.grade_index(best_rank("run")):
+			file.set_value("ranks", "run", "S")
+		if unlock_achievement_skin(8):
+			unlocked_skins.append(8)
+	if key == "stage_4" and grade == "S":
+		if unlock_achievement_skin(9):
+			unlocked_skins.append(9)
+	save()
+	return {
+		"stamps_earned": stamps_earned,
+		"first_s": first_s,
+		"total_stamps": s_stamps(),
+		"unlocked_skins": unlocked_skins,
+		"new_best_rank": new_best_rank,
+	}
+
+
 static func clock(seconds: float) -> String:
 	var n := floori(seconds)
 	return "%02d:%02d" % [floori(n / 60.0), n % 60]
