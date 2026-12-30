@@ -93,6 +93,7 @@ func build(decor) -> void:
 	for key in palette:
 		decor._mats[key] = VisualAssets.toon(Color(palette[key]),.57)
 	decor._mats["deck_tex"] = VisualAssets.toon(Color.WHITE, .54, {"tex":"res://assets/textures/orbit_deck.png", "uv":Vector2(.42,.42), "triplanar":true, "rim":0.0})
+	(decor._mats["deck_tex"] as ShaderMaterial).set_shader_parameter("finish", 5)
 	var emitters := {"rose":"ff66be","aqua":"56fbfd","gold":"ffcd59","beam":"98bbff"}
 	for key in emitters:
 		var color: String = emitters[key]
@@ -125,6 +126,23 @@ func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Ve
 	return inst
 
 
+func _contact_shadow(at: Vector3, radius: float) -> void:
+	var pad := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(radius * 2.0, radius * 2.0)
+	pad.mesh = plane
+	pad.position = Vector3(at.x, 0.016, at.z)
+	pad.layers = 16
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = Kit.sprite_tex("soft")
+	mat.albedo_color = Color(0.08, 0.05, 0.20, 0.56)
+	pad.material_override = mat
+	add_child(pad)
+
+
 func _hero_props() -> void:
 	# Docking guidance pylons outside perimeter rails flanking the mooring islands.
 	for spec in [
@@ -134,6 +152,7 @@ func _hero_props() -> void:
 		[Vector3(3.35, 0.0, -13.65), Vector3(0, -15, 0), Vector3.ONE * 1.05],
 	]:
 		_place_glb("res://assets/models/orbit_beacon_pylon.glb", spec[0], spec[1], spec[2])
+		_contact_shadow(spec[0], 0.92)
 	# Spaceport magnetic-boot safety signage flanking the launch bay entrance.
 	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_orbit_dock.png")
 	for pspec in [

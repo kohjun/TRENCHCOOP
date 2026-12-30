@@ -4,6 +4,7 @@ const UI = preload("res://scripts/Sticker.gd")
 const Trio = preload("res://scripts/TrioDisplay.gd")
 const Preparation = preload("res://scripts/Preparation.gd")
 const Style = preload("res://scripts/CoatStyle.gd")
+const Alien = preload("res://scripts/AlienStyle.gd")
 const Album = preload("res://scripts/GiftAlbum.gd")
 const Chat = preload("res://scripts/TeamChat.gd")
 const Dialogue = preload("res://scripts/StoryDialogue.gd")
@@ -29,6 +30,17 @@ var _trio: Trio
 var _swatches: Array[Button] = []
 var _coat_view: Button
 var _stamp_label: Label
+var _wardrobe_tab := 0
+var _edit_alien_role := 0
+var _coat_grid: GridContainer
+var _alien_panel: PanelContainer
+var _tab_coat_btn: Button
+var _tab_alien_btn: Button
+var _alien_role_btns: Array[Button] = []
+var _lobby_skin_btns: Array[Button] = []
+var _lobby_eye_btns: Array[Button] = []
+var _room_skin_btns: Array[Button] = []
+var _room_eye_btns: Array[Button] = []
 var _icon_names := {}
 var _title_languages := {}
 var _status: Label
@@ -112,6 +124,15 @@ func _build_title() -> void:
 	_logo = UI.image(_title, "res://assets/ui/title.png", 604, 300)
 	_logo.position = Vector2(42,39)
 	_logo.pivot_offset = Vector2(302,150)
+	var demo_tag := PanelContainer.new()
+	demo_tag.name = "DemoBadge"
+	demo_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	demo_tag.add_theme_stylebox_override("panel", UI.box(UI.CORAL, 14, 3, 6, 3))
+	demo_tag.position = Vector2(546, 26)
+	demo_tag.rotation_degrees = 5.0
+	_title.add_child(demo_tag)
+	var demo_lbl := UI.label(demo_tag, "DEMO v0.9", 16, UI.PAPER, true)
+	demo_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	var list := UI.column(_title,18)
 	list.position = Vector2(120,356)
 	list.size.x = 446
@@ -125,6 +146,13 @@ func _build_title() -> void:
 	_shortcut(shortcuts,"수집 기록","menu_album",_records)
 	_shortcut(shortcuts,"설정","menu_settings",_settings)
 	_shortcut(shortcuts,"게임 종료","menu_power",SoundFX.quit_game)
+	var cta_row := UI.row(_title, 10)
+	cta_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	cta_row.position = Vector2(120, 668)
+	cta_row.size = Vector2(446, 40)
+	var wish_btn := UI.btn(cta_row, "찜하기 · 피드백 보내기", _open_demo_page, UI.SKY, 38, 17, "seal_0")
+	wish_btn.name = "DemoWishlistBtn"
+	_menu_style(wish_btn, UI.SKY, 18)
 	_build_wardrobe()
 	var languages := PanelContainer.new()
 	languages.name = "TitleLanguages"
@@ -137,6 +165,14 @@ func _build_title() -> void:
 	_notice.add_theme_constant_override("outline_size",7)
 	_notice.position = Vector2(0,724)
 	_notice.size = Vector2(1366,32)
+
+
+func _open_demo_page() -> void:
+	# Replace with your Steam Store / itch.io URL once the store page is live.
+	const DEMO_STORE_URL := "https://github.com/kohjun/TRENCHCOOP"
+	if DisplayServer.get_name() != "headless":
+		OS.shell_open(DEMO_STORE_URL)
+	_notice.text = tr("브라우저에서 데모 페이지를 열었어요!")
 
 
 func _menu_style(button: Button, color: Color, radius: int) -> void:
@@ -208,43 +244,184 @@ func _keyboard_caption(button: Button) -> void:
 
 
 func _build_wardrobe() -> void:
-	var dock := UI.column(_title,10)
-	dock.position = Vector2(1188,224)
-	var top_bar := UI.row(dock,8)
+	var dock := UI.column(_title, 8)
+	dock.position = Vector2(1166, 138)
+	dock.custom_minimum_size.x = 170
+	var top_bar := UI.row(dock, 8)
 	top_bar.alignment = BoxContainer.ALIGNMENT_END
 	var badge := PanelContainer.new()
-	badge.add_theme_stylebox_override("panel",UI.box(UI.INK,16,3,8,3))
-	badge.custom_minimum_size = Vector2(74,50)
+	badge.add_theme_stylebox_override("panel", UI.box(UI.INK, 16, 3, 7, 3))
+	badge.custom_minimum_size = Vector2(74, 46)
 	top_bar.add_child(badge)
-	var b_row := UI.row(badge,4)
+	var b_row := UI.row(badge, 4)
 	b_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	_stamp_label = UI.label(b_row,"★ 0",20,UI.YELLOW,true)
+	_stamp_label = UI.label(b_row, "★ 0", 19, UI.YELLOW, true)
 	_stamp_label.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	badge.tooltip_text = tr("황금 도장 · S랭크 달성 시 획득")
-	_coat_view = UI.btn(top_bar,"",SoundFX.foley.play.bind("coat"),UI.PAPER,50,20,"coat_view")
+	_coat_view = UI.btn(top_bar, "", SoundFX.foley.play.bind("coat"), UI.PAPER, 46, 20, "coat_view")
 	_coat_view.pressed.disconnect(SoundFX.play_click)
 	_coat_view.name = "CoatView"
-	_coat_view.custom_minimum_size = Vector2(56,50)
+	_coat_view.custom_minimum_size = Vector2(54, 46)
 	_coat_view.toggle_mode = true
 	_coat_view.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_coat_view.add_theme_stylebox_override("pressed",UI.box(UI.MINT,16,3,7,1))
-	_coat_view.add_theme_stylebox_override("hover_pressed",UI.box(UI.MINT.lightened(.3),16,3,7,1))
+	_coat_view.add_theme_stylebox_override("pressed", UI.box(UI.MINT, 16, 3, 7, 1))
+	_coat_view.add_theme_stylebox_override("hover_pressed", UI.box(UI.MINT.lightened(.3), 16, 3, 7, 1))
 	_coat_view.toggled.connect(_toggle_coat_view)
-	_describe(_coat_view,"코트 속 보기")
-	var grid := GridContainer.new()
-	grid.columns = 2
-	grid.add_theme_constant_override("h_separation",10)
-	grid.add_theme_constant_override("v_separation",10)
-	dock.add_child(grid)
+	_describe(_coat_view, "코트 속 보기")
+
+	var tabs := UI.row(dock, 6)
+	tabs.alignment = BoxContainer.ALIGNMENT_END
+	_tab_coat_btn = UI.btn(tabs, "코트", _set_wardrobe_tab.bind(0), UI.YELLOW, 36, 16)
+	_tab_coat_btn.custom_minimum_size.x = 80
+	_tab_alien_btn = UI.btn(tabs, "외계인", _set_wardrobe_tab.bind(1), UI.PAPER, 36, 16)
+	_tab_alien_btn.custom_minimum_size.x = 84
+
+	_coat_grid = GridContainer.new()
+	_coat_grid.columns = 2
+	_coat_grid.add_theme_constant_override("h_separation", 10)
+	_coat_grid.add_theme_constant_override("v_separation", 10)
+	_coat_grid.size_flags_horizontal = Control.SIZE_SHRINK_END
+	dock.add_child(_coat_grid)
 	for i in Style.NAMES.size():
-		var button := UI.btn(grid,"",_choose_style.bind(i),UI.PAPER,54)
+		var button := UI.btn(_coat_grid, "", _choose_style.bind(i), UI.PAPER, 54)
 		button.pressed.disconnect(SoundFX.play_click)
 		button.name = "Style%d" % i
-		button.custom_minimum_size = Vector2(64,54)
-		_describe(button,Style.NAMES[i])
-		button.draw.connect(_mini_coat.bind(button,i))
+		button.custom_minimum_size = Vector2(64, 54)
+		_describe(button, Style.NAMES[i])
+		button.draw.connect(_mini_coat.bind(button, i))
 		_swatches.append(button)
+
+	_alien_panel = PanelContainer.new()
+	_alien_panel.add_theme_stylebox_override("panel", UI.box(Color("#fff8e5f2"), 18, 3, 9, 5))
+	_alien_panel.custom_minimum_size.x = 170
+	_alien_panel.hide()
+	dock.add_child(_alien_panel)
+	var acol := UI.column(_alien_panel, 7)
+
+	var role_row := UI.row(acol, 4)
+	role_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var who_names := ["누리", "모아", "두리"]
+	for r in 3:
+		var rb := UI.btn(role_row, who_names[r], _select_edit_alien.bind(r), UI.YELLOW if r == 0 else UI.PAPER, 32, 14)
+		rb.custom_minimum_size.x = 46
+		_alien_role_btns.append(rb)
+
+	UI.label(acol, "피부색", 14, UI.PURPLE, true)
+	var s_grid := GridContainer.new()
+	s_grid.columns = 4
+	s_grid.add_theme_constant_override("h_separation", 5)
+	s_grid.add_theme_constant_override("v_separation", 5)
+	s_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	acol.add_child(s_grid)
+	for si in Alien.SKIN_COLORS.size():
+		var sb := _make_swatch_dot(Alien.SKIN_NAMES[si], _pick_lobby_skin.bind(si))
+		sb.draw.connect(_draw_lobby_skin_dot.bind(sb, si))
+		s_grid.add_child(sb)
+		_lobby_skin_btns.append(sb)
+
+	UI.label(acol, "눈동자", 14, UI.PURPLE, true)
+	var e_grid := GridContainer.new()
+	e_grid.columns = 4
+	e_grid.add_theme_constant_override("h_separation", 5)
+	e_grid.add_theme_constant_override("v_separation", 5)
+	e_grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	acol.add_child(e_grid)
+	for ei in Alien.EYE_COLORS.size():
+		var eb := _make_swatch_dot(Alien.EYE_NAMES[ei], _pick_lobby_eye.bind(ei))
+		eb.draw.connect(_draw_lobby_eye_dot.bind(eb, ei))
+		e_grid.add_child(eb)
+		_lobby_eye_btns.append(eb)
+
+	UI.btn(acol, "기본 외형", _reset_lobby_aliens, UI.PAPER, 30, 14)
 	refresh_wardrobe()
+
+
+func _make_swatch_dot(tip_key: String, cb: Callable, px := 31) -> Button:
+	var b := Button.new()
+	b.custom_minimum_size = Vector2(px, px)
+	b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_describe(b, tip_key, false)
+	var empty := UI.box(Color.TRANSPARENT, 15, 0, 0)
+	b.add_theme_stylebox_override("normal", empty)
+	b.add_theme_stylebox_override("hover", empty)
+	b.add_theme_stylebox_override("pressed", empty)
+	b.add_theme_stylebox_override("focus", UI.box(Color.TRANSPARENT, 15, 2, 0))
+	b.pressed.connect(SoundFX.play_click)
+	b.pressed.connect(cb)
+	return b
+
+
+func _set_wardrobe_tab(tab: int) -> void:
+	_wardrobe_tab = tab
+	if _coat_grid != null:
+		_coat_grid.visible = (tab == 0)
+	if _alien_panel != null:
+		_alien_panel.visible = (tab == 1)
+	if tab == 1 and _coat_view != null and not _coat_view.button_pressed:
+		_coat_view.button_pressed = true
+	refresh_wardrobe()
+
+
+func _select_edit_alien(role_idx: int) -> void:
+	_edit_alien_role = clampi(role_idx, 0, 2)
+	refresh_wardrobe()
+
+
+func _pick_lobby_skin(skin_idx: int) -> void:
+	var eyes := Alien.solo_eyes()
+	Alien.set_solo_alien(_edit_alien_role, skin_idx, eyes[_edit_alien_role])
+	_trio.refresh_aliens(true)
+	main.rig.refresh_alien_styles()
+	refresh_wardrobe()
+
+
+func _pick_lobby_eye(eye_idx: int) -> void:
+	var skins := Alien.solo_skins()
+	Alien.set_solo_alien(_edit_alien_role, skins[_edit_alien_role], eye_idx)
+	_trio.refresh_aliens(true)
+	main.rig.refresh_alien_styles()
+	refresh_wardrobe()
+
+
+func _reset_lobby_aliens() -> void:
+	for r in 3:
+		Alien.set_solo_alien(r, r, r)
+	Alien.set_my_alien(0, 0)
+	_trio.refresh_aliens(true)
+	main.rig.refresh_alien_styles()
+	refresh_wardrobe()
+
+
+func _draw_lobby_skin_dot(btn: Button, idx: int) -> void:
+	var active := (Alien.solo_skins()[_edit_alien_role] == idx)
+	_paint_skin_circle(btn, idx, active)
+
+
+func _draw_lobby_eye_dot(btn: Button, idx: int) -> void:
+	var active := (Alien.solo_eyes()[_edit_alien_role] == idx)
+	_paint_eye_circle(btn, idx, active)
+
+
+func _paint_skin_circle(btn: Button, idx: int, active: bool) -> void:
+	var c := btn.size * 0.5
+	var r := minf(c.x, c.y) - 1.0
+	if active:
+		btn.draw_circle(c, r, UI.INK)
+		btn.draw_circle(c, r - 1.8, UI.YELLOW)
+	btn.draw_circle(c, r - (3.4 if active else 2.0), UI.INK)
+	btn.draw_circle(c, r - (5.6 if active else 4.2), Alien.SKIN_COLORS[idx])
+	btn.draw_circle(c + Vector2(-2.6, -2.6), 2.2, Color(1, 1, 1, 0.75))
+
+
+func _paint_eye_circle(btn: Button, idx: int, active: bool) -> void:
+	var c := btn.size * 0.5
+	var r := minf(c.x, c.y) - 1.0
+	if active:
+		btn.draw_circle(c, r, UI.INK)
+		btn.draw_circle(c, r - 1.8, UI.YELLOW)
+	btn.draw_circle(c, r - (3.4 if active else 2.0), Color("18102b"))
+	btn.draw_arc(c + Vector2(0, 1.0), r - 7.4, 0.15 * PI, 0.85 * PI, 14, Alien.EYE_COLORS[idx], 3.2, true)
+	btn.draw_circle(c + Vector2(-2.8, -2.8), 2.2, UI.PAPER)
 
 
 func refresh_wardrobe() -> void:
@@ -254,6 +431,25 @@ func refresh_wardrobe() -> void:
 		var badge := _stamp_label.get_parent().get_parent() as Control
 		if badge != null:
 			badge.tooltip_text = tr("황금 도장 %d개 · S랭크 달성 시 획득") % stamps
+	if is_instance_valid(_tab_coat_btn) and is_instance_valid(_tab_alien_btn):
+		var c_col := UI.YELLOW if _wardrobe_tab == 0 else UI.PAPER
+		var a_col := UI.MINT if _wardrobe_tab == 1 else UI.PAPER
+		_tab_coat_btn.add_theme_stylebox_override("normal", UI.box(c_col, 14, 3, 5, 3))
+		_tab_coat_btn.add_theme_stylebox_override("hover", UI.box(c_col.lightened(.22), 14, 3, 5, 3))
+		_tab_alien_btn.add_theme_stylebox_override("normal", UI.box(a_col, 14, 3, 5, 3))
+		_tab_alien_btn.add_theme_stylebox_override("hover", UI.box(a_col.lightened(.22), 14, 3, 5, 3))
+	for r in _alien_role_btns.size():
+		var rb := _alien_role_btns[r]
+		if is_instance_valid(rb):
+			var r_col := UI.COLORS[r] if _edit_alien_role == r else UI.PAPER
+			rb.add_theme_stylebox_override("normal", UI.box(r_col, 12, 2, 4, 2 if _edit_alien_role == r else 0))
+			rb.add_theme_stylebox_override("hover", UI.box(r_col.lightened(.2), 12, 2, 4, 2))
+	for sb in _lobby_skin_btns:
+		if is_instance_valid(sb):
+			sb.queue_redraw()
+	for eb in _lobby_eye_btns:
+		if is_instance_valid(eb):
+			eb.queue_redraw()
 	for i in _swatches.size():
 		var button := _swatches[i]
 		if not is_instance_valid(button):
@@ -379,6 +575,8 @@ func show_lobby() -> void:
 	_close()
 	_chat.reset()
 	_scene.show()
+	if _trio != null:
+		_trio.refresh_aliens(false)
 	refresh_wardrobe()
 	_notice.text = "기록을 저장할 수 없어요. 저장 폴더를 확인하세요." if GameProfile.save_error else ""
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -1197,10 +1395,11 @@ func _waiting_room() -> void:
 		var internet := UI.btn(invite,Internet.copy("panel"),_internet_panel,UI.SKY,48,19)
 		internet.disabled = NetworkManager._loopback
 	var cols := UI.row(list,24)
-	var controls := UI.column(cols,14)
+	var controls := UI.column(cols,10)
 	controls.custom_minimum_size.x = 502
-	_roles = UI.column(controls,12)
-	_levels = UI.column(controls,8)
+	_roles = UI.column(controls,9)
+	_levels = UI.column(controls,6)
+	_build_room_alien_picker(controls)
 	_build_room_chat(cols)
 	_status_line(list)
 	var bottom := UI.row(list)
@@ -1212,6 +1411,49 @@ func _waiting_room() -> void:
 	_update_roster()
 	if host and not _notice.text.is_empty():
 		_status.text = _notice.text
+
+
+func _build_room_alien_picker(parent: Control) -> void:
+	_room_skin_btns.clear()
+	_room_eye_btns.clear()
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", UI.box(Color("#f4e9d4"), 15, 2, 8))
+	parent.add_child(card)
+	var col := UI.column(card, 4)
+	var r1 := UI.row(col, 6)
+	r1.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.label(r1, "내 외계인", 16, UI.PURPLE, true).custom_minimum_size.x = 84
+	UI.label(r1, "피부", 15, UI.SOFT).custom_minimum_size.x = 40
+	for si in Alien.SKIN_COLORS.size():
+		var sb := _make_swatch_dot(Alien.SKIN_NAMES[si], func(): NetworkManager.set_my_alien(si, Alien.my_eye()), 27)
+		sb.draw.connect(func(): _paint_skin_circle(sb, si, Alien.my_skin() == si))
+		r1.add_child(sb)
+		_room_skin_btns.append(sb)
+	var r2 := UI.row(col, 6)
+	r2.alignment = BoxContainer.ALIGNMENT_CENTER
+	var spacer := Control.new()
+	spacer.custom_minimum_size.x = 84
+	r2.add_child(spacer)
+	UI.label(r2, "눈빛", 15, UI.SOFT).custom_minimum_size.x = 40
+	for ei in Alien.EYE_COLORS.size():
+		var eb := _make_swatch_dot(Alien.EYE_NAMES[ei], func(): NetworkManager.set_my_alien(Alien.my_skin(), ei), 27)
+		eb.draw.connect(func(): _paint_eye_circle(eb, ei, Alien.my_eye() == ei))
+		r2.add_child(eb)
+		_room_eye_btns.append(eb)
+
+
+func _draw_peer_alien_badge(canvas: Control, skin_idx: int, eye_idx: int) -> void:
+	var c := canvas.size * 0.5
+	var sk := Alien.SKIN_COLORS[Alien.clamp_skin(skin_idx)]
+	var ey := Alien.EYE_COLORS[Alien.clamp_eye(eye_idx)]
+	# Cute mini mochi alien head + dark starry eyes with synced iris color
+	canvas.draw_circle(c, 14.0, UI.INK)
+	canvas.draw_circle(c, 11.6, sk)
+	for side in [-1.0, 1.0]:
+		var ep := c + Vector2(side * 4.4, 0.8)
+		canvas.draw_circle(ep, 3.6, Color("18102b"))
+		canvas.draw_arc(ep + Vector2(0, 0.4), 2.1, 0.1 * PI, 0.9 * PI, 8, ey, 1.6, true)
+		canvas.draw_circle(ep + Vector2(-1.1, -1.1), 1.0, UI.PAPER)
 
 
 func _copy_invite() -> void:
@@ -1286,14 +1528,20 @@ func _update_roster() -> void:
 		var slot := PanelContainer.new()
 		_roles.add_child(slot)
 		var color := Color("#d1f5e6") if mine == id else (Color("#ffe7a6") if id else Color("#f2e5d3"))
-		slot.add_theme_stylebox_override("panel",UI.box(color,15,2 if id else 0,9))
+		slot.add_theme_stylebox_override("panel",UI.box(color,15,2 if id else 0,8))
 		var row := UI.row(slot,8)
 		if not id:
-			UI.label(row,"+",28,UI.SOFT,true).custom_minimum_size = Vector2(37,37)
+			UI.label(row,"+",28,UI.SOFT,true).custom_minimum_size = Vector2(34,34)
 			UI.label(row,"빈자리 (2인 시작 가능)" if i == 2 and ids.size() == 2 else "빈자리",20,UI.SOFT)
 			continue
-		var icon := UI.image(row,"crown_overlord" if id == 1 else "menu_crew",37)
+		var icon := UI.image(row,"crown_overlord" if id == 1 else "menu_crew",34)
 		icon.accessibility_name = tr("방장" if id == 1 else "동료")
+		var look := NetworkManager.peer_alien(id, i)
+		var face_badge := Control.new()
+		face_badge.custom_minimum_size = Vector2(30, 30)
+		face_badge.tooltip_text = tr(Alien.SKIN_NAMES[look.x]) + " · " + tr(Alien.EYE_NAMES[look.y])
+		face_badge.draw.connect(_draw_peer_alien_badge.bind(face_badge, look.x, look.y))
+		row.add_child(face_badge)
 		var who := str(NetworkManager.peer_names[id])
 		var nick := UI.label(row,(tr("나  ·  ") if id == mine else "") + who,21)
 		nick.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
@@ -1301,8 +1549,14 @@ func _update_roster() -> void:
 		nick.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		var done: bool = NetworkManager.peer_ready.get(id,false)
 		ready += int(done)
-		var status := UI.image(row,"check_done" if done else "check_todo",33)
+		var status := UI.image(row,"check_done" if done else "check_todo",32)
 		status.accessibility_name = tr("준비 완료" if done else "대기 중")
+	for sb in _room_skin_btns:
+		if is_instance_valid(sb):
+			sb.queue_redraw()
+	for eb in _room_eye_btns:
+		if is_instance_valid(eb):
+			eb.queue_redraw()
 	var target_count := maxi(2, ids.size())
 	_count.text = "%d / %d" % [ready, target_count]
 	_count.accessibility_name = tr("입장   %d / 3      준비   %d / %d") % [ids.size(),ready,target_count]

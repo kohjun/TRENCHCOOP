@@ -19,6 +19,7 @@ var story: Dialogue
 const Review = preload("res://scripts/RobotReview.gd")
 var review: Review
 const SonarDial = preload("res://scripts/SonarDial.gd")
+const ResultDiorama = preload("res://scripts/ResultDiorama.gd")
 const Mart = preload("res://scripts/MartBuilder.gd")
 const PLUM := Color("#271934f5")
 
@@ -603,7 +604,7 @@ func update_role_hud(state: Dictionary) -> void:
 		_coach.new_grip()
 	_handling.visible = role == 1 and state.holding and not state.arms_tucked and not state.near_checkout and not get_parent().input_blocked and state.shelf.choice < 0
 	if role == 1:
-		if _controls_language != GameProfile.language:
+		if _controls_language != GameProfile.language + "|" + GameProfile.Controls.key_label("drop_item"):
 			_handling_hints()
 		_coach.solo_practice = NetworkManager.is_solo and not NetworkManager.bot_test
 		_coach.in_training = state.training
@@ -872,18 +873,8 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 		story.clear()
 	else:
 		story.finish(stage,victory,not reason.is_empty())
-	var receipt := PanelContainer.new()
-	center.add_child(receipt)
-	receipt.custom_minimum_size.x = 560
-	receipt.add_theme_stylebox_override("panel",UI.box(Color.TRANSPARENT,0,0,26))
-	receipt.draw.connect(_print_receipt.bind(receipt))
-	receipt.resized.connect(receipt.queue_redraw)
-	var list := UI.column(receipt,12)
-	var field := stage >= 2
-	if field:
-		receipt.draw.disconnect(_print_receipt.bind(receipt))
-		receipt.add_theme_stylebox_override("panel",UI.box(UI.PAPER,28,4,26,7))
 
+	var field := stage >= 2
 	var rank_data: Dictionary = rank_result
 	if rank_data.is_empty():
 		var events_ref = get_parent().mishaps
@@ -906,27 +897,49 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 	var grade_col := RankScore.color_for(grade_str)
 	var score_total := int(rank_data.get("total", 0))
 
-	var score := UI.row(list,14)
+	var stage_row := UI.row(center, 24)
+	stage_row.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	# Live 3D Victory / Busted Polaroid snapshot card on the left
+	var coat_idx := Style.selected() if NetworkManager.is_solo else NetworkManager.coat_style
+	var diorama := ResultDiorama.new()
+	stage_row.add_child(diorama)
+	diorama.setup(victory, grade_str, not victory and reason.is_empty(), coat_idx, NetworkManager.is_duo(), NetworkManager.is_solo)
+
+	# Compact torn-paper receipt / mission card on the right (guaranteed <= 500px tall at 1366x768)
+	var receipt := PanelContainer.new()
+	stage_row.add_child(receipt)
+	receipt.custom_minimum_size.x = 540
+	receipt.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	receipt.add_theme_stylebox_override("panel",UI.box(Color.TRANSPARENT,0,0,18))
+	receipt.draw.connect(_print_receipt.bind(receipt))
+	receipt.resized.connect(receipt.queue_redraw)
+	var list := UI.column(receipt,8)
+	if field:
+		receipt.draw.disconnect(_print_receipt.bind(receipt))
+		receipt.add_theme_stylebox_override("panel",UI.box(UI.PAPER,24,4,18,7))
+
+	var score := UI.row(list,12)
 	score.alignment = BoxContainer.ALIGNMENT_CENTER
-	UI.image(score,("height_high" if stage == 2 else "seal_0") if field else ("judge_yes" if victory else "judge_no"),72)
-	var headline := UI.column(score,1)
+	UI.image(score,("height_high" if stage == 2 else "seal_0") if field else ("judge_yes" if victory else "judge_no"),58)
+	var headline := UI.column(score,0)
 	headline.alignment = BoxContainer.ALIGNMENT_CENTER
 	headline.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	UI.label(headline,("임무 완수!" if field else "잠입 성공!") if victory else (("임무 중단" if field else "정체 발각!") if reason.is_empty() else reason),38)
-	var runtime := UI.row(headline,8)
-	UI.image(runtime,"receipt_time",24)
-	UI.label(runtime,tr("%.1f초") % elapsed_sec,22)
-	UI.label(runtime,"·  " + (tr("보너스") if stage == 4 else (tr(get_parent().journey.NAMES[stage-1]) if field else tr(Relay.LEVELS[difficulty]))),19,UI.SOFT)
+	UI.label(headline,("임무 완수!" if field else "잠입 성공!") if victory else (("임무 중단" if field else "정체 발각!") if reason.is_empty() else reason),31)
+	var runtime := UI.row(headline,6)
+	UI.image(runtime,"receipt_time",20)
+	UI.label(runtime,tr("%.1f초") % elapsed_sec,19)
+	UI.label(runtime,"·  " + (tr("보너스") if stage == 4 else (tr(get_parent().journey.NAMES[stage-1]) if field else tr(Relay.LEVELS[difficulty]))),17,UI.SOFT)
 	var rank_badge := PanelContainer.new()
-	rank_badge.custom_minimum_size = Vector2(78,78)
-	rank_badge.add_theme_stylebox_override("panel",UI.box(grade_col,20,4,4,4))
+	rank_badge.custom_minimum_size = Vector2(66,66)
+	rank_badge.add_theme_stylebox_override("panel",UI.box(grade_col,18,4,3,4))
 	score.add_child(rank_badge)
 	var rank_box := UI.column(rank_badge,0)
 	rank_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	var grade_lbl := UI.label(rank_box,grade_str,42,UI.INK,true)
+	var grade_lbl := UI.label(rank_box,grade_str,36,UI.INK,true)
 	grade_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	if not GameProfile.setting("reduce_motion",false):
-		rank_badge.pivot_offset = Vector2(39,39)
+		rank_badge.pivot_offset = Vector2(33,33)
 		rank_badge.rotation_degrees = -7.0 if victory else 6.0
 		rank_badge.modulate.a = 0.0
 		var rtw := rank_badge.create_tween()
@@ -936,30 +949,30 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 
 	if victory:
 		var stamp := PanelContainer.new()
-		stamp.add_theme_stylebox_override("panel",UI.box(UI.MINT,15,2,5))
+		stamp.add_theme_stylebox_override("panel",UI.box(UI.MINT,13,2,4))
 		list.add_child(stamp)
-		var gift := UI.row(stamp,9)
+		var gift := UI.row(stamp,8)
 		gift.alignment = BoxContainer.ALIGNMENT_CENTER
-		UI.image(gift,"check_done" if field else "mission_item",30)
-		UI.label(gift,target_name,23)
+		UI.image(gift,"check_done" if field else "mission_item",26)
+		UI.label(gift,target_name,20)
 
 		var score_card := PanelContainer.new()
-		score_card.add_theme_stylebox_override("panel",UI.box(Color("#f4ebd7"),16,2,8))
+		score_card.add_theme_stylebox_override("panel",UI.box(Color("#f4ebd7"),14,2,6))
 		list.add_child(score_card)
-		var score_col := UI.column(score_card,5)
-		var top_line := UI.row(score_col,10)
+		var score_col := UI.column(score_card,4)
+		var top_line := UI.row(score_col,8)
 		top_line.alignment = BoxContainer.ALIGNMENT_CENTER
-		var pts_lbl := UI.label(top_line,tr("총점  %d점") % score_total,23,UI.INK,true)
+		var pts_lbl := UI.label(top_line,tr("총점  %d점") % score_total,20,UI.INK,true)
 		pts_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		var sub_lbl := UI.label(top_line,"·  " + RankScore.subtitle(grade_str),19,UI.PURPLE,true)
+		var sub_lbl := UI.label(top_line,"·  " + RankScore.subtitle(grade_str),17,UI.PURPLE,true)
 		sub_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
-		var bd_row := UI.row(score_col,6)
+		var bd_row := UI.row(score_col,5)
 		bd_row.alignment = BoxContainer.ALIGNMENT_CENTER
 		for item in rank_data.get("breakdown", []):
 			var chip := PanelContainer.new()
-			chip.add_theme_stylebox_override("panel",UI.box(UI.PAPER,10,2,5))
+			chip.add_theme_stylebox_override("panel",UI.box(UI.PAPER,9,2,4))
 			bd_row.add_child(chip)
-			var cl := UI.label(chip,tr(str(item.label)) + "  " + str(int(item.score)),16,UI.INK,true)
+			var cl := UI.label(chip,tr(str(item.label)) + "  " + str(int(item.score)),15,UI.INK,true)
 			cl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 		if grade_str != "S":
 			var next_msg := ""
@@ -971,32 +984,32 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 				if not ng.is_empty() and delta > 0:
 					next_msg = tr("%s랭크까지 %d점!") % [ng, delta]
 			if not next_msg.is_empty():
-				var nl := UI.label(score_col,next_msg,17,Color("#aa253b"),true)
+				var nl := UI.label(score_col,next_msg,15,Color("#aa253b"),true)
 				nl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 
 		var stamps_earned := int(reward_result.get("stamps_earned", 0))
 		var unlocked_skins: Array = reward_result.get("unlocked_skins", [])
 		if stamps_earned > 0 or not unlocked_skins.is_empty():
 			var rew_card := PanelContainer.new()
-			rew_card.add_theme_stylebox_override("panel",UI.box(UI.YELLOW,15,3,7,2))
+			rew_card.add_theme_stylebox_override("panel",UI.box(UI.YELLOW,13,3,5,2))
 			list.add_child(rew_card)
-			var rew_col := UI.column(rew_card,3)
+			var rew_col := UI.column(rew_card,2)
 			if stamps_earned > 0:
 				var first_tag := (tr("첫 S랭크 보너스!  ") if bool(reward_result.get("first_s", false)) else "")
 				var total_st := int(reward_result.get("total_stamps", GameProfile.s_stamps()))
-				var rl := UI.label(rew_col,first_tag + (tr("★ 황금 도장 +%d 획득!  (보유 %d개)") % [stamps_earned, total_st]),19,UI.INK,true)
+				var rl := UI.label(rew_col,first_tag + (tr("★ 황금 도장 +%d 획득!  (보유 %d개)") % [stamps_earned, total_st]),17,UI.INK,true)
 				rl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 			for skin_idx in unlocked_skins:
 				var idx := int(skin_idx)
 				if idx >= 0 and idx < Style.NAMES.size():
-					var sl := UI.label(rew_col,tr("★ 특별 코트 해금!  %s") % tr(Style.NAMES[idx]),19,UI.PURPLE,true)
+					var sl := UI.label(rew_col,tr("★ 특별 코트 해금!  %s") % tr(Style.NAMES[idx]),17,UI.PURPLE,true)
 					sl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 
 	if stage in [1,2,3]:
 		var status := tr("연속 작전 완주!") if victory and stage == 3 else tr("연속 작전  %d / 3") % stage
-		UI.label(list,status+tr("    ·    누적 %.1f초") % total,22,UI.PURPLE,true)
+		UI.label(list,status+tr("    ·    누적 %.1f초") % total,19,UI.PURPLE,true)
 	# Compact totals with translated stat names available on hover.
-	var totals := UI.row(list,10)
+	var totals := UI.row(list,8)
 	var stats := [["receipt_wrong","가짜 공물",wrong_count],["receipt_drop","놓친 상품",drops],["face_mustache","표정 복구",fixes_count]]
 	if field:
 		var mission = get_parent().mission
@@ -1007,7 +1020,7 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 	if events.saves:
 		stats.append(["","함께 수습",events.saves])
 	for stat in stats:
-		var entry := UI.row(totals,8)
+		var entry := UI.row(totals,6)
 		entry.alignment = BoxContainer.ALIGNMENT_CENTER
 		entry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		entry.tooltip_text = tr(stat[1])
@@ -1015,13 +1028,13 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 		if stat[0] == "":
 			for i in 9:
 				if events.earned & (1<<i):
-					var icon := UI.image(entry,"mishap_%d" % i,36)
+					var icon := UI.image(entry,"mishap_%d" % i,30)
 					icon.tooltip_text = events.LABELS[i][int(GameProfile.language=="ko")]
 					if not GameProfile.setting("reduce_motion",false):
 						_stamp(icon,i%3)
 		else:
-			UI.image(entry,stat[0],37)
-		UI.label(entry,str(stat[2]),26)
+			UI.image(entry,stat[0],31)
+		UI.label(entry,str(stat[2]),22)
 	var note := "직원이 볼 때는 표정을 고치고 손을 숨겨 보세요."
 	if field:
 		note = "Q나 휠클릭으로 신호를 보내고 동료의 응답을 기다려요."
@@ -1040,45 +1053,45 @@ func show_end_screen(victory: bool, elapsed_sec: float, target_name: String, wro
 		if GameProfile.save_error:
 			note = "기록을 저장하지 못했어요. 저장 폴더를 확인하세요."
 	if not note.is_empty():
-		UI.label(list,note.strip_edges(),19,UI.PURPLE,true)
+		UI.label(list,note.strip_edges(),17,UI.PURPLE,true)
 	var stripe := Control.new()
-	stripe.custom_minimum_size.y = 18
+	stripe.custom_minimum_size.y = 14
 	stripe.draw.connect(func():
 		var mid := floorf(stripe.size.x*.5)
 		for side in [-1,1]:
-			stripe.draw_dashed_line(Vector2(mid+side*95,9),Vector2(mid+side*(mid-2),9),Color("#b9a992"),2.,6.)
+			stripe.draw_dashed_line(Vector2(mid+side*95,7),Vector2(mid+side*(mid-2),7),Color("#b9a992"),2.,6.)
 		var x := mid-81.
 		var k := 0
 		while x < mid+78.:
 			var w := 1. + (k*37%13)%5
-			stripe.draw_rect(Rect2(x,0,w,18),UI.INK)
+			stripe.draw_rect(Rect2(x,0,w,14),UI.INK)
 			x += w + 2 + k%3
 			k += 1
 	)
 	list.add_child(stripe)
 	stripe.visible = not field
-	var buttons := UI.row(list)
+	var buttons := UI.row(list, 8)
 	if NetworkManager.is_host_or_solo():
 		if stage > 0 and not (victory and stage in [3,4]):
-			UI.btn(buttons,"다음 구역" if victory else "이 단계 다시",continue_requested.emit,UI.YELLOW)
+			UI.btn(buttons,"다음 구역" if victory else "이 단계 다시",continue_requested.emit,UI.YELLOW,42,19)
 		else:
 			if not NetworkManager.bot_test:
 				if victory and (stage in [3,4] or GameProfile.encore_unlocked()):
-					UI.btn(buttons,"달빛 세탁소",encore_requested.emit,UI.MINT,48,20)
+					UI.btn(buttons,"달빛 세탁소",encore_requested.emit,UI.MINT,42,18)
 				if stage < 4:
-					UI.btn(buttons,"새 지령 받기",restart_requested.emit,UI.YELLOW)
-			UI.btn(buttons,"연속 작전",run_requested.emit,UI.SKY)
+					UI.btn(buttons,"새 지령 받기",restart_requested.emit,UI.YELLOW,42,19)
+			UI.btn(buttons,"연속 작전",run_requested.emit,UI.SKY,42,19)
 		if not NetworkManager.is_solo:
-			UI.btn(buttons,"분장실로",regroup_requested.emit,UI.MINT)
+			UI.btn(buttons,"분장실로",regroup_requested.emit,UI.MINT,42,19)
 	else:
-		UI.label(buttons,"방장이 다음 작전이나 분장실 복귀를 선택해요.",18,UI.SOFT)
-	UI.btn(buttons,"로비로" if NetworkManager.is_solo else "방 나가기",lobby_requested.emit)
+		UI.label(buttons,"방장이 다음 작전이나 분장실 복귀를 선택해요.",17,UI.SOFT)
+	UI.btn(buttons,"로비로" if NetworkManager.is_solo else "방 나가기",lobby_requested.emit,UI.PAPER,42,19)
 	if not GameProfile.setting("reduce_motion",false):
 		UI.pop(receipt)
 
 
 func _stamp(icon: TextureRect, offset: int) -> void:
-	icon.pivot_offset = Vector2(18,18)
+	icon.pivot_offset = Vector2(15,15)
 	icon.rotation_degrees = [-8.,4.,-5.][offset]
 	icon.modulate.a = 0.
 	var tween := icon.create_tween()
@@ -1128,6 +1141,7 @@ func hide_end_screen() -> void:
 	_rehearsal_mode = ""
 	_rehearsal.hide()
 	_result.hide()
+	UI.clear(_result)
 	_current = -1
 	_watch = 0
 	_speech_left = 0

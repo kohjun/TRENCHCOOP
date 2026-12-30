@@ -882,6 +882,7 @@ func _duo_check_temp() -> void:
 		return
 	duo_temp_id = held_item_node.item_id
 	var cold: bool = held_item_node.temp_key == "cold"
+	rig.trigger_duo_temp(cold)
 	rig.flash_lens(Color("78e6ff") if cold else Color("ffb463"), 0.22)
 	SoundFX.play_focus()
 	GameProfile.rumble(0.24 if cold else 0.10, 0.06 if cold else 0.22, 0.08)
@@ -1612,7 +1613,7 @@ func _apply_item_action(item: Node3D, action: ItemAction) -> void:
 		rig.arm_reach = 1.0
 		held_item_node = item
 		item.pick_up()
-		rig.set_held_item_visual(item.get_spec_dict())
+		rig.set_held_item_visual(item.get_spec_dict(), item)
 		rig.punch_fov(3.0)
 		var pos := item.global_position
 		VfxManager.spawn_comic_burst(self, pos + Vector3.UP * 0.25, Color(0.32, 0.96, 0.68), 14)

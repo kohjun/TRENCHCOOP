@@ -143,19 +143,23 @@ func _set_up(style: int) -> void:
 	shadow.scale.z = .77
 
 	_model("dressing_room",Vector3(0,0,-8.6))
-	_box(_world,Vector3(0,-.11,5),Vector3(18,.20,30),Color("f0dbbf"))
+	var floor_a := [Color("fff2da"), Color("d8f3ff"), Color("343764")][_index]
+	var floor_b := [Color("ffd9ba").lerp(trim, .15), Color("a7dbf5"), Color("26264d")][_index]
+	var ceiling_col := [Color("ffe8ca"), Color("bfe6f8"), Color("1c1a3a")][_index]
+	var wall_col := [trim.lightened(.54), Color("b8e2f6"), Color("2d2b57")][_index]
+	_box(_world,Vector3(0,-.11,5),Vector3(18,.20,30),floor_b)
 	for i in range(-2,13):
 		for j in range(-4,5):
-			var tile := Color("fff2da") if (i+j)%2 == 0 else Color("ffd9ba").lerp(trim,.15)
+			var tile := floor_a if (i+j)%2 == 0 else floor_b
 			_box(_world,Vector3(j*1.44,-.05,i*1.44),Vector3(1.432,.10,1.432),tile,.01)
-	_box(_world,Vector3(0,6,4),Vector3(18,.18,32),Color("ffe8ca"))
-	_box(_world,Vector3(0,3,16),Vector3(18,6,.15),trim.lightened(.50))
+	_box(_world,Vector3(0,6,4),Vector3(18,.18,32),ceiling_col)
+	_box(_world,Vector3(0,3,16),Vector3(18,6,.15),wall_col)
 	for side in [-1,1]:
-		_box(_world,Vector3(side*6.15,3,4),Vector3(.25,6,32),trim.lightened(.54))
+		_box(_world,Vector3(side*6.15,3,4),Vector3(.25,6,32),wall_col)
 		_box(_world,Vector3(side*1.76,.003,3),Vector3(.14,.006,16),trim)
 		for z in [-3.,.5,4.,7.5,11.,14.5]:
 			_box(_world,Vector3(side*2.2,5.81,z),Vector3(2.,.20,.47),UI.INK)
-			_box(_world,Vector3(side*2.2,5.70,z),Vector3(1.94,.08,.42),UI.PAPER).material_override = VisualAssets.glow(UI.PAPER,1.35)
+			_box(_world,Vector3(side*2.2,5.70,z),Vector3(1.94,.08,.42),UI.PAPER).material_override = VisualAssets.glow(accent if _index == 2 else UI.PAPER,1.35)
 		_aisle(side,trim,accent)
 		_gate(side,trim,accent)
 	_box(_world,Vector3(0,5.26,GATE),Vector3(12.3,1.6,.45),trim)
@@ -176,14 +180,22 @@ func _set_up(style: int) -> void:
 
 
 func _gate(side: int, trim: Color, accent: Color) -> void:
-	_box(_world,Vector3(side*4.28,2.24,GATE),Vector3(3.7,4.48,.26),trim.lightened(.58))
+	var wall_fill := [trim.lightened(.58), Color("bce4f7"), Color("2e2c58")][_index]
+	_box(_world,Vector3(side*4.28,2.24,GATE),Vector3(3.7,4.48,.26),wall_fill)
 	_box(_world,Vector3(side*4.28,.71,GATE-.19),Vector3(3.7,1.42,.17),trim)
 	_box(_world,Vector3(side*4.28,1.40,GATE-.30),Vector3(3.7,.14,.22),accent)
 	_box(_world,Vector3(side*2.49,2.23,GATE),Vector3(.3,4.46,.57),UI.INK,.08)
 	_box(_world,Vector3(side*2.49,2.23,GATE-.31),Vector3(.16,4.35,.098),trim)
-	var poster := _box(_world,Vector3(side*3.72,2.87,GATE-.2),Vector3(1.57,2.21,.11),UI.INK)
-	var picture := _box(poster,Vector3(0,0,-.067),Vector3(1.48,2.12,.03),UI.PAPER,.005)
-	picture.material_override = VisualAssets.icon_mat("res://assets/textures/poster_"+("no_aliens" if side < 0 else "sale")+".png")
+	# Keep 1:1 square frame so 512x512 stage posters never stretch vertically.
+	var poster := _box(_world,Vector3(side*3.72,2.87,GATE-.2),Vector3(1.86,1.86,.11),UI.INK)
+	var picture := _box(poster,Vector3(0,0,-.067),Vector3(1.72,1.72,.03),UI.PAPER,.005)
+	var poster_names := [
+		["no_aliens", "sale"],
+		["frost_warn", "no_aliens"],
+		["orbit_dock", "no_aliens"],
+	][_index]
+	var poster_key: String = poster_names[0 if side < 0 else 1]
+	picture.material_override = VisualAssets.icon_mat("res://assets/textures/poster_" + poster_key + ".png")
 	picture.rotation.y = PI
 	var door := Node3D.new()
 	_world.add_child(door)
@@ -200,6 +212,35 @@ func _gate(side: int, trim: Color, accent: Color) -> void:
 
 
 func _aisle(side: int, trim: Color, accent: Color) -> void:
+	if _index == 1:
+		# Stage 2 Frost Depot corridor: cryo racks, sculpted cryo canisters & wall turbines.
+		for bay in 3:
+			var z := 5.8 + 3.1 * bay
+			_box(_world, Vector3(side * 3.85, 1.35, z), Vector3(1.4, 2.7, 2.4), Color("234666"), .08)
+			_box(_world, Vector3(side * 3.12, 2.55, z), Vector3(.12, .18, 2.5), Color("ff833b"), .04)
+			var pod := _model("frost_cryo_pod", Vector3(side * 2.58, 0.0, z - 0.55), 0.74)
+			if pod:
+				pod.rotation.y = PI * 0.5 * (-side)
+			if bay == 1:
+				var turb := _model("frost_turbine", Vector3(side * 5.85, 3.35, z), 0.76)
+				if turb:
+					turb.rotation.y = -side * PI * 0.5
+		return
+	if _index == 2:
+		# Stage 3 Orbit Dock corridor: glowing docking pylons & thruster pods along neon deck.
+		for bay in 3:
+			var z := 5.7 + 3.1 * bay
+			var pylon := _model("orbit_beacon_pylon", Vector3(side * 2.72, 0.0, z), 0.85)
+			if pylon:
+				pylon.rotation.y = -side * 0.45
+			_box(_world, Vector3(side * 4.4, 1.15, z), Vector3(1.1, 2.3, 2.2), Color("303154"), .10)
+			_box(_world, Vector3(side * 3.82, 1.95, z), Vector3(.08, .16, 2.0), accent, .03)
+			if bay == 1:
+				var pod := _model("orbit_thruster_pod", Vector3(side * 3.35, 0.0, z - 0.2), 0.78)
+				if pod:
+					pod.rotation.y = PI if side > 0 else 0.0
+		return
+	# Stage 1 Earth Mart corridor: grocery shelves & vinyl mascots.
 	for bay in 3:
 		var shelf := Node3D.new()
 		_world.add_child(shelf)

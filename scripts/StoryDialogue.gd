@@ -4,7 +4,7 @@ extends Control
 ## product, target or cipher data crosses into the script.
 const UI = preload("res://scripts/Sticker.gd")
 const SPEAKERS := ["누리","모아","두리","마왕님"]
-const ICONS := UI.PORTRAITS + ["crown_overlord"]
+const ICONS := UI.PORTRAITS + ["talk_overlord"]
 const COLORS := [UI.YELLOW,UI.MINT,UI.SKY,Color("#d9acff")]
 const MODES := ["대화창 + 자막","자막만","꺼짐"]
 const OPENINGS := [

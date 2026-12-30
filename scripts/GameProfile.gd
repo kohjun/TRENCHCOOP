@@ -157,8 +157,7 @@ func rumble(weak: float, strong: float, duration := 0.08) -> void:
 func set_language(code: String, persist := true) -> void:
 	language = code if code in LANGUAGES else "en"
 	TranslationServer.set_locale(language)
-	# Keep the original project name so existing save folders remain valid.
-	get_window().title = "Totally Earthling!" if language == "en" else "Totally Earthling! (트렌치코트 3인조)"
+	get_window().title = "TRENCHCOOP"
 	if persist:
 		set_option("language",language)
 

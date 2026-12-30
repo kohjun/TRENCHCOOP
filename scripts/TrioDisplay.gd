@@ -1,6 +1,7 @@
 extends TextureRect
 
 const Style = preload("res://scripts/CoatStyle.gd")
+const Alien = preload("res://scripts/AlienStyle.gd")
 
 ## A transparent miniature stage for the articulated Blender cast.
 var _viewport: SubViewport
@@ -55,6 +56,7 @@ func _ready() -> void:
 	VisualAssets.cartoon_cast(_model)
 	reduce_motion = GameProfile.setting("reduce_motion",false)
 	Style.dress_trio(_model,Style.selected())
+	Alien.dress_trio(_model)
 	for key in ["Coat","Wave","Carry","Captain","Picker","Scout","CaptainEyes","PickerEyes","ScoutEyes","Fedora"]:
 		_parts[key] = _model.find_child(key,true,false)
 	_parts.Overcoat = _model.find_child("Overcoat",true,false)
@@ -76,6 +78,13 @@ func set_style(index: int) -> void:
 	if _model != null:
 		Style.dress_trio(_model,index)
 		_jump = 1.0
+
+
+func refresh_aliens(bounce := true) -> void:
+	if _model != null:
+		Alien.dress_trio(_model)
+		if bounce:
+			_jump = 0.72
 
 
 func _gui_input(event: InputEvent) -> void:

@@ -36,6 +36,7 @@ func pose(kind: String) -> void:
 		_trio._inspection_yaw = -.08
 		_trio.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_trio.tooltip_text = ""
+	_trio.refresh_aliens(false)
 	_trio.reduce_motion = GameProfile.setting("reduce_motion",false)
 	_trio._jump = 0.
 	_trio._balance.start(kind)

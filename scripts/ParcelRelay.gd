@@ -66,6 +66,7 @@ func duo_shake() -> void:
 	if not NetworkManager.is_duo() or NetworkManager.local_role != NetworkManager.Role.HEAD or not game.held_item_node or game.rig.arms_tucked:
 		return
 	game.rig.arm_reach = 0.92
+	game.rig.trigger_duo_shake()
 	game.rig.trigger_shake(0.014)
 	SoundFX.play_focus()
 	_gesture("shake", 0.92, 1.0)

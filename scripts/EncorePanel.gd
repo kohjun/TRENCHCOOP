@@ -36,6 +36,12 @@ func _draw() -> void:
 			_text(Vector2(sp.x + kw * .30 + 12., sp.y), m.line("Shield","방어막"), 18, UI.INK if m.shield > 0. else UI.MINT)
 		else:
 			_text(sp, m.line("Shield","방어막") + "   %d" % ceili(m.charge), 18, UI.PAPER)
+	if NetworkManager.is_solo and not NetworkManager.bot_test:
+		for i in 3:
+			var rp := Vector2(129+i*68,49)
+			_plate(rp,63,38,UI.COLORS[i] if seat==i else UI.PAPER)
+			_text(rp-Vector2(14,0),str(i+1),18,UI.INK)
+			_icon(rp+Vector2(10,0),UI.ROLES[i],26.)
 	if not m.inside():
 		var delta: Vector3 = rig.to_local(m.waypoint())
 		var vec := Vector2(delta.x,delta.z)

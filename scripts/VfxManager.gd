@@ -18,6 +18,7 @@ var _ring_mesh := QuadMesh.new()
 
 func _ready() -> void:
 	_ring_mesh.size = Vector2.ONE
+	_word_mesh.size = Vector2(0.88, 0.55)
 	_fade_ramp = _ramp([0.0, 0.18, 0.75, 1.0], [Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0)])
 	_pop_ramp = _ramp([0.0, 0.7, 1.0], [Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
 	_confetti_ramp = _ramp(
@@ -163,27 +164,49 @@ class EffectPool:
 
 var _bursts := EffectPool.new(64)
 var _rings := EffectPool.new(32)
+var _words := EffectPool.new(16)
+var _word_mesh := QuadMesh.new()
 var _peak := 0
 
 
 func _process(delta: float) -> void:
 	_bursts.tick(delta)
 	_rings.tick(delta)
-	if _bursts.active.is_empty() and _rings.active.is_empty():
+	_tick_words(delta)
+	if _bursts.active.is_empty() and _rings.active.is_empty() and _words.active.is_empty():
 		set_process(false)
 
 
+func _tick_words(delta: float) -> void:
+	var quiet := bool(GameProfile.setting("reduce_motion", false))
+	for i in range(_words.active.size() - 1, -1, -1):
+		var slot := _words.active[i]
+		slot.elapsed += delta
+		if slot.elapsed >= slot.duration or not is_instance_valid(slot.source) or not slot.source.is_inside_tree():
+			_words.retire(i)
+			continue
+		var t := clampf(slot.elapsed / slot.duration, 0.0, 1.0)
+		var pop := 1.0 if quiet else (lerpf(0.28, 1.18, minf(1.0, t / 0.16)) if t < 0.16 else lerpf(1.18, 1.0, minf(1.0, (t - 0.16) / 0.18)))
+		slot.node.scale = Vector3.ONE * slot.diameter * pop
+		if not quiet:
+			slot.node.global_position.y += delta * (0.48 * (1.0 - t))
+		var fade := 1.0 - smoothstep(0.62, 1.0, t)
+		var mat := slot.node.material_override as StandardMaterial3D
+		if mat != null:
+			mat.albedo_color = Color(1.0, 1.0, 1.0, fade)
+
+
 func clear_transients() -> void:
-	for pool in [_bursts, _rings]:
+	for pool in [_bursts, _rings, _words]:
 		while not pool.active.is_empty():
 			pool.retire(pool.active.size()-1)
 	set_process(false)
 
 
 func pool_stats() -> Dictionary:
-	var stats := {"bursts":_bursts.stats(), "rings":_rings.stats(), "peak":_peak}
+	var stats := {"bursts":_bursts.stats(), "rings":_rings.stats(), "words":_words.stats(), "peak":_peak}
 	for key in ["requested", "created", "reused", "dropped", "active", "capacity"]:
-		stats[key] = stats.bursts[key] + stats.rings[key]
+		stats[key] = stats.bursts[key] + stats.rings[key] + stats.words[key]
 	return stats
 
 
@@ -191,7 +214,7 @@ func _activate(slot: Effect, pos: Vector3, layer: int) -> void:
 	slot.node.layers = layer
 	slot.node.global_position = pos
 	slot.node.show()
-	_peak = maxi(_peak, _bursts.active.size() + _rings.active.size())
+	_peak = maxi(_peak, _bursts.active.size() + _rings.active.size() + _words.active.size())
 	set_process(true)
 
 
@@ -395,6 +418,49 @@ func ring_pop(parent: Node, world_pos: Vector3, col: Color, radius: float = 0.9,
 	slot.node.scale = Vector3.ONE * .15
 
 
+func spawn_comic_word(parent: Node3D, world_pos: Vector3, kind: String, size_scale: float = 1.0, layer: int = 16) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var tex_path: String
+	match kind:
+		"bonk": tex_path = "res://assets/ui/pop_bonk.png"
+		"whoa": tex_path = "res://assets/ui/pop_whoa.png"
+		"splat": tex_path = "res://assets/ui/pop_splat.png"
+		"pop": tex_path = "res://assets/ui/pop_pop.png"
+		"nice": tex_path = "res://assets/ui/pop_nice.png"
+		_: return
+	var tex := VisualAssets.get_texture(tex_path)
+	if tex == null:
+		return
+	var slot := _words.take(parent, 0.78)
+	if not slot.node:
+		var card := MeshInstance3D.new()
+		card.mesh = _word_mesh
+		card.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var paint := StandardMaterial3D.new()
+		paint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		paint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		paint.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		paint.billboard_keep_scale = true
+		paint.cull_mode = BaseMaterial3D.CULL_DISABLED
+		paint.no_depth_test = false
+		paint.render_priority = 8
+		paint.distance_fade_mode = BaseMaterial3D.DISTANCE_FADE_PIXEL_ALPHA
+		paint.distance_fade_min_distance = 0.45
+		paint.distance_fade_max_distance = 0.85
+		paint.disable_receive_shadows = true
+		card.material_override = paint
+		add_child(card)
+		slot.node = card
+	_activate(slot, world_pos, layer)
+	slot.diameter = size_scale
+	slot.color = Color.WHITE
+	var mat := slot.node.material_override as StandardMaterial3D
+	mat.albedo_texture = tex
+	mat.albedo_color = Color.WHITE
+	slot.node.scale = Vector3.ONE * size_scale * 0.28
+
+
 func spawn_comic_burst(parent: Node3D, world_pos: Vector3, col: Color, count: int = 22) -> void:
 	burst(parent, world_pos, col, count, "star", 0.17, 3.4)
 	burst(parent, world_pos, Color(1.0, 1.0, 0.92), maxi(4, count / 3), "spark", 0.22, 1.6, 1, 0.45, 0.0, true)
@@ -405,6 +471,7 @@ func spawn_alert_sparks(parent: Node3D, world_pos: Vector3) -> void:
 	burst(parent, world_pos, Color(1.0, 0.34, 0.28), 14, "spark", 0.24, 2.6, 1, 0.5, -2.0, true)
 	burst(parent, world_pos + Vector3(0.0, 0.1, 0.0), Color(0.72, 0.90, 1.0), 6, "drop", 0.14, 2.2, 1, 0.7, -7.0)
 	ring_pop(parent, world_pos, Color(1.0, 0.4, 0.3), 0.6, 0.3)
+	spawn_comic_word(parent, world_pos + Vector3(0.0, 0.42, 0.0), "whoa", 0.85)
 
 
 func spawn_sweat_drops(parent: Node3D, world_pos: Vector3, count: int = 8) -> void:
@@ -417,6 +484,7 @@ func spawn_button_pop(parent: Node3D, world_pos: Vector3, tier: int = 1) -> void
 	burst(parent, world_pos, col, 10 + tier * 4, "star", 0.15, 3.6, 1, 0.65, -7.5)
 	spawn_sweat_drops(parent, world_pos + Vector3(0.0, 0.35, 0.0), 6 + tier * 2)
 	ring_pop(parent, world_pos, col.lightened(0.2), 0.55 + tier * 0.15, 0.32)
+	spawn_comic_word(parent, world_pos + Vector3(0.0, 0.35, 0.0), "pop", 0.90)
 
 
 func spawn_slapstick_spill(parent: Node3D, world_pos: Vector3) -> void:
@@ -424,6 +492,7 @@ func spawn_slapstick_spill(parent: Node3D, world_pos: Vector3) -> void:
 	spawn_sweat_drops(parent, world_pos + Vector3(0.0, 0.45, 0.0), 10)
 	spawn_dust_puff(parent, world_pos - Vector3(0.0, 0.5, 0.0), 8)
 	ring_pop(parent, world_pos, Color(1.0, 0.52, 0.34), 0.95, 0.38)
+	spawn_comic_word(parent, world_pos + Vector3(0.0, 0.58, 0.0), "splat", 1.05)
 
 
 func spawn_face_fix(parent: Node3D, world_pos: Vector3) -> void:
@@ -469,6 +538,7 @@ func spawn_checkout_celebration(parent: Node3D, world_pos: Vector3) -> void:
 	burst(parent, world_pos + Vector3(0.0, 0.3, 0.0), Color(1.0, 0.98, 0.84), 18, "spark", 0.30, 2.6, 1, 0.6, 0.0, true)
 	ring_pop(parent, world_pos + Vector3(0.0, 0.3, 0.0), Color(1.0, 0.9, 0.5), 1.6, 0.5)
 	ring_pop(parent, world_pos + Vector3(0.0, 0.05, 0.0), Color(1.0, 0.85, 0.4), 1.8, 0.6, 1, false)
+	spawn_comic_word(parent, world_pos + Vector3(0.0, 1.05, 0.0), "nice", 1.15)
 
 
 # -------------------------------------------------------- masked world sonar
