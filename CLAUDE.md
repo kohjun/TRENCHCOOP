@@ -1,6 +1,6 @@
-# CLAUDE.md — TOTALLY EARTHLING! (Godot 4.7.2 3인 비대칭 협동 게임 가이드)
+# CLAUDE.md — TRENCHCOOP (Godot 4.7.2 2~3인 비대칭 협동 게임 가이드)
 
-이 저장소는 **Godot 4.7.2 (Forward+, Vulkan)** 기반의 3인 1인칭 감각 비대칭 협동 게임 **《TOTALLY EARTHLING! (트렌치코트 3인조의 생일 선물 배달 작전)》** 프로젝트입니다.
+이 저장소는 **Godot 4.7.2 (Forward+, Vulkan)** 기반의 2~3인 1인칭 감각 비대칭 협동 게임 **《TRENCHCOOP》** 프로젝트입니다.
 
 코드를 수정하거나 검증할 때는 반드시 아래의 **현행 확정 규칙과 아키텍처**를 기준으로 작업하세요(초기 9상품 프로토타입이나 제거된 계산대 문양 암호 규칙으로 되돌리지 말 것).
 

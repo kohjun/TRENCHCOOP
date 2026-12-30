@@ -1,21 +1,44 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="20" fill="#182230"/>
-  <!-- Trenchcoat body -->
-  <path d="M36 58 L92 58 L100 116 L28 116 Z" fill="#c79c63" stroke="#5e4324" stroke-width="4"/>
-  <path d="M64 58 L64 116" stroke="#7d5930" stroke-width="3"/>
-  <circle cx="56" cy="76" r="3.5" fill="#4f361b"/>
-  <circle cx="56" cy="92" r="3.5" fill="#4f361b"/>
-  <!-- Alien head -->
-  <ellipse cx="64" cy="44" rx="22" ry="18" fill="#5fe382" stroke="#1f5932" stroke-width="4"/>
-  <!-- Big alien eyes -->
-  <ellipse cx="55" cy="42" rx="5" ry="6.5" fill="#111827"/>
-  <ellipse cx="73" cy="42" rx="5" ry="6.5" fill="#111827"/>
-  <circle cx="53.5" cy="40" r="1.8" fill="#ffffff"/>
-  <circle cx="71.5" cy="40" r="1.8" fill="#ffffff"/>
-  <!-- Fake mustache -->
-  <path d="M49 52 Q56 47 64 52 Q72 47 79 52 Q72 57 64 54 Q56 57 49 52 Z" fill="#3a2818"/>
-  <!-- Fedora hat -->
-  <ellipse cx="64" cy="28" rx="34" ry="7" fill="#3f4c5e" stroke="#1e2630" stroke-width="3"/>
-  <path d="M42 28 L47 12 L81 12 L86 28 Z" fill="#4d5d73" stroke="#1e2630" stroke-width="3"/>
-  <rect x="44" y="21" width="40" height="5" fill="#d97706"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none" stroke="#271934" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Rounded sunny sticker tile background -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#ffcd39" stroke="#271934" stroke-width="6"/>
+  <!-- Soft radial sunburst cream glow behind head -->
+  <circle cx="64" cy="68" r="46" fill="#fff8e5" stroke="none"/>
+  <!-- Tiny comic corner sparkles -->
+  <path d="M22 26l3 7 7 3-7 3-3 7-3-7-7-3 7-3Z" fill="#5fe1b0" stroke-width="3"/>
+  <path d="M107 34l2.4 5.6 5.6 2.4-5.6 2.4-2.4 5.6-2.4-5.6-5.6-2.4 5.6-2.4Z" fill="#ff7966" stroke-width="3"/>
+  <!-- Upturned burnt-orange trenchcoat collar & shoulders -->
+  <path d="M21 114Q28 88 64 89T107 114C94 120 34 120 21 114Z" fill="#cc763e" stroke-width="5"/>
+  <path d="M44 96L64 118L84 96Z" fill="#662d36" stroke-width="4"/>
+  <path d="M21 94L50 105L57 118L26 111L32 106L20 104ZM107 93L78 105L71 118L102 111L96 106L108 103Z" fill="#ffbb60" stroke-width="4"/>
+  <!-- Mint antennae peeking out under fedora -->
+  <path d="M35 47Q27 33 17 22M93 47Q101 33 111 22" stroke="#271934" stroke-width="9"/>
+  <path d="M35 47Q27 33 17 22M93 47Q101 33 111 22" stroke="#5fe1b0" stroke-width="3.2"/>
+  <circle cx="17" cy="21" r="7.5" fill="#ffcd39" stroke-width="4"/>
+  <circle cx="111" cy="21" r="7.5" fill="#ffcd39" stroke-width="4"/>
+  <circle cx="14.5" cy="18.5" r="2" fill="#fff8e5" stroke="none"/>
+  <circle cx="108.5" cy="18.5" r="2" fill="#fff8e5" stroke="none"/>
+  <!-- Mochi alien head -->
+  <path d="M20 62C20 40 38 28 64 28S108 40 108 62C108 81 94 94 78 104Q64 113 50 104C34 94 20 81 20 62Z" fill="#73edb5" stroke-width="5"/>
+  <!-- Cel shadow crescent -->
+  <path d="M24 68Q31 85 52 99Q64 106 76 99Q97 85 104 68C100 84 79 105 64 105S28 84 24 68Z" fill="#38c7a2" stroke="none"/>
+  <!-- Big glossy anime alien eyes -->
+  <g stroke="none">
+    <path d="M30 58C34 52 54 58 57 74Q59 84 50 84C36 84 25 69 30 58ZM98 58C94 52 74 58 71 74Q69 84 78 84C92 84 103 69 98 58Z" fill="#1b122c"/>
+    <path d="M34 71Q42 80 53 77C54 86 38 80 34 71ZM94 71Q86 80 75 77C74 86 90 80 94 71Z" fill="#553b72"/>
+    <ellipse cx="40" cy="65" rx="5.5" ry="4.5" transform="rotate(24 40 65)" fill="#fff8e5"/>
+    <ellipse cx="83" cy="66" rx="5.5" ry="4.5" transform="rotate(-26 83 66)" fill="#fff8e5"/>
+    <circle cx="49" cy="77" r="2.8" fill="#a1eefa"/>
+    <circle cx="90" cy="75" r="2.8" fill="#a1eefa"/>
+    <ellipse cx="38" cy="89" rx="6.5" ry="3.4" fill="#ff7966" opacity="0.82"/>
+    <ellipse cx="90" cy="89" rx="6.5" ry="3.4" fill="#ff7966" opacity="0.82"/>
+  </g>
+  <!-- Playful crooked fake human mustache -->
+  <path d="M44 92Q54 82 64 89Q74 82 84 92Q76 99 64 95Q52 99 44 92Z" fill="#271934" stroke-width="3" transform="rotate(-4 64 91)"/>
+  <!-- Signature tilted burnt-orange fedora with gold star badge -->
+  <g transform="rotate(-9 64 38)">
+    <path d="M37 39L43 20Q45 14 53 16L64 19L76 16Q84 14 86 21L91 39Z" fill="#e67a32" stroke-width="4.5"/>
+    <path d="M43 28Q64 32 85 28L89 38H39Z" fill="#732e32" stroke-width="3.5"/>
+    <path d="M27 41Q29 36 40 36Q64 39 88 36Q98 35 101 40C97 48 31 49 27 41Z" fill="#f29546" stroke-width="4.5"/>
+    <path d="M77 21L80.5 27.5L88 28.5L82.5 33.5L84 41L77 37.5L70 41L71.5 33.5L66 28.5L73.5 27.5Z" fill="#ffcd39" stroke-width="3"/>
+  </g>
 </svg>

@@ -72,9 +72,11 @@ func build(decor) -> void:
 	for key in PAINT:
 		d._mats[key] = VisualAssets.toon(Color(PAINT[key]),.43)
 	d._mats["floor_encore"] = VisualAssets.toon(Color.WHITE, .46, {"tex":"res://assets/textures/encore_tile.png", "uv":Vector2(.45,.45), "triplanar":true, "rim":0.0})
+	(d._mats["floor_encore"] as ShaderMaterial).set_shader_parameter("finish", 6)
 	d._mats["neon"] = VisualAssets.glow(Color("7fffee"),1.15)
 	d._mats["orange"] = VisualAssets.glow(Color("ffd84d"),1.21)
 	d._mats["soap"] = VisualAssets.glass(Color("a0f6ff"),.32)
+	d._mats["window_glass"] = VisualAssets.glass(Color("e6d4ff"),.13)
 	d.collide(Vector3(0,-.2,0),Vector3(20,.4,20))
 	for solid in LIMITS:
 		d.collide(Vector3(solid.x,3,solid.y),Vector3(solid.z*2,6,solid.w*2))
@@ -85,16 +87,11 @@ func build(decor) -> void:
 		d.box(Vector3(0,1.12,-10),Vector3(20,2.24,.5),d.M("rose"),.08,Vector3.ZERO,wall)
 		d.box(Vector3(0,2.2,-9.73),Vector3(20,.2,.24),d.M("lime"),.04,Vector3.ZERO,wall)
 		d.box(Vector3(0,6.55,-9.8),Vector3(20,.85,.5),d.M("berry"),.06,Vector3.ZERO,wall)
+		var pane: MeshInstance3D = d.box(Vector3(0,4.28,-9.90),Vector3(19.2,3.92,.05),d.M("window_glass"),.01,Vector3.ZERO,wall)
+		pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		for x in [-9,-6,-3,0,3,6,9]:
 			d.box(Vector3(x,4.2,-9.84),Vector3(.18,4.2,.28),d.M("shell"),.04,Vector3.ZERO,wall)
-	var sky := d.ball(Vector3.ZERO,68.,d.M("night"),Vector3.ONE,self) as MeshInstance3D
-	sky.mesh = sky.mesh.duplicate()
-	sky.mesh.flip_faces = true
-	for i in 42:
-		var angle := i*2.39996
-		d.ball(Vector3(17*cos(angle),4+(i*31%27)*.35,17*sin(angle)),.044+.017*(i%3),d.M("orange"))
-	d.prim(Kit.sphere(3.1,64),Vector3(-6.,6.5,-18.),d.M("lime"))
-	_rim(self,Vector3(-6.,6.5,-18.),4.4,.14,"rose",false,96)
+	_lunar_sky()
 	for i in 2:
 		var s := -1 if i == 0 else 1
 		var machine := _group(Vector3(8.93*s,2.15,0))
@@ -123,6 +120,7 @@ func build(decor) -> void:
 	Details.new().install(self,"laundry")
 	_pin(Vector3(0,.055,-4.8))
 	d.box(Vector3(0,.52,0),Vector3(3.7,1.04,3.8),d.M("edge"),.28)
+	_contact_shadow(Vector3.ZERO, 2.55)
 	_spin = _group(Vector3(0,1.3,0))
 	d.prim(Kit.cyl(1.83,.52,64),Vector3.ZERO,d.M("peach"),Vector3.ZERO,Vector3.ONE,_spin)
 	_rim(_spin,Vector3.UP*.24,1.68,.06,"orange",false)
@@ -160,6 +158,93 @@ func build(decor) -> void:
 	VfxManager.spawn_laundry_bubbles(self)
 
 
+func _lunar_sky() -> void:
+	# Custom pastel-plum lunar twilight skybox with Milky Way ribbon and twinkling stars.
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = Shader.new()
+	sky_mat.shader.code = """
+shader_type spatial;
+render_mode cull_front, unshaded, fog_disabled;
+varying vec3 p;
+void vertex(){ p = VERTEX; }
+void fragment(){
+	vec3 d = normalize(p);
+	float horizon = 1.0 - smoothstep(-0.08, 0.52, d.y);
+	vec3 col = mix(vec3(0.06, 0.04, 0.16), vec3(0.24, 0.12, 0.34), horizon);
+	float ribbon = d.y - 0.24 * d.x + 0.18 * sin(2.6 * d.z);
+	col += vec3(0.26, 0.10, 0.24) * exp(-9.0 * ribbon * ribbon);
+	col += vec3(0.08, 0.20, 0.28) * exp(-14.0 * (ribbon + 0.16) * (ribbon + 0.16));
+	float glow_low = exp(-12.0 * abs(d.y + 0.04));
+	col += vec3(0.22, 0.10, 0.18) * glow_low;
+	ALBEDO = col;
+}"""
+	var sky: MeshInstance3D = d.prim(Kit.sphere(52., 44), Vector3.ZERO, sky_mat, Vector3.ZERO, Vector3.ONE, self)
+	sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# Dense twinkling starfield + cross-sparkle bright stars
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 40491
+	var star_mesh := Kit.sphere(1., 6)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = star_mesh
+	mm.instance_count = 320
+	for i in 320:
+		var dir := Vector3(rng.randf_range(-1., 1.), rng.randf_range(-0.05, 0.92), rng.randf_range(-1., 1.)).normalized()
+		var r := rng.randf_range(0.045, 0.12)
+		var pos := dir * rng.randf_range(24.0, 38.0)
+		mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * r), pos))
+	var stars := MultiMeshInstance3D.new()
+	stars.multimesh = mm
+	stars.material_override = d.M("orange")
+	stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(stars)
+	# Cel-shaded cratered pastel butter-moon + glowing pastel rose ring + distant mint moonlet
+	var moon_mat := ShaderMaterial.new()
+	moon_mat.shader = Shader.new()
+	moon_mat.shader.code = """
+shader_type spatial;
+render_mode unshaded, fog_disabled;
+varying vec3 sp;
+void vertex(){ sp = normalize(VERTEX); }
+void fragment(){
+	vec3 n = normalize(NORMAL);
+	float ndl = dot(normalize(sp), normalize(vec3(0.45, 0.72, 0.52)));
+	vec3 base = mix(vec3(0.95, 0.72, 0.36), vec3(1.0, 0.91, 0.58), smoothstep(-0.12, 0.08, ndl));
+	float c1 = 1.0 - smoothstep(0.18, 0.24, length(sp - normalize(vec3(0.35, 0.22, 0.88))));
+	float c2 = 1.0 - smoothstep(0.11, 0.16, length(sp - normalize(vec3(-0.32, -0.18, 0.90))));
+	float c3 = 1.0 - smoothstep(0.09, 0.13, length(sp - normalize(vec3(0.08, -0.45, 0.86))));
+	float crater = clamp(c1 + c2 + c3, 0.0, 1.0);
+	base = mix(base, vec3(0.84, 0.56, 0.34), crater * 0.42);
+	float limb = 1.0 - smoothstep(0.05, 0.46, dot(n, VIEW));
+	ALBEDO = base + vec3(0.28, 0.18, 0.26) * limb;
+}"""
+	var moon := _group(Vector3(-8.5, 9.2, -26.0))
+	var moon_body: MeshInstance3D = d.prim(Kit.sphere(4.2, 64), Vector3.ZERO, moon_mat, Vector3.ZERO, Vector3.ONE, moon)
+	moon_body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_rim(moon, Vector3.ZERO, 6.0, 0.24, "rose", false, 96)
+	_rim(moon, Vector3.ZERO, 6.55, 0.09, "neon", false, 96)
+	moon.rotation_degrees = Vector3(16.0, 0.0, -18.0)
+	var moonlet: MeshInstance3D = d.prim(Kit.sphere(1.65, 36), Vector3(16.5, 7.6, -24.0), d.M("water"), Vector3.ZERO, Vector3.ONE, self)
+	moonlet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _contact_shadow(at: Vector3, radius: float) -> void:
+	var pad := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(radius * 2.0, radius * 2.0)
+	pad.mesh = plane
+	pad.position = Vector3(at.x, 0.016, at.z)
+	pad.layers = 16
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = Kit.sprite_tex("soft")
+	mat.albedo_color = Color(0.22, 0.09, 0.28, 0.48)
+	pad.material_override = mat
+	add_child(pad)
+
+
 func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Vector3.ONE, parent: Node3D = null) -> Node3D:
 	var inst: Node3D = VisualAssets.instantiate_glb(res_path)
 	if not inst:
@@ -181,6 +266,7 @@ func _hero_props() -> void:
 		[Vector3(8.45, 0.0, 8.35), Vector3(0, -55, 0), Vector3.ONE * 0.90],
 	]:
 		_place_glb("res://assets/models/encore_detergent_jug.glb", spec[0], spec[1], spec[2])
+		_contact_shadow(spec[0], 0.95)
 	_place_glb("res://assets/models/encore_detergent_jug.glb", Vector3(0, 0.26, 0), Vector3(0, 20, 0), Vector3.ONE * 0.56, _spin)
 	# Retro framed laundrette rules posters along north & south walls.
 	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_laundry_rules.png")

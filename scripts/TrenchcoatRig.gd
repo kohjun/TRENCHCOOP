@@ -18,6 +18,7 @@ const SIDESTEP_SPEED := 1.6
 const SPRINT_MULT: float = 1.42
 const TURN_SPEED: float = 2.35
 const Style = preload("res://scripts/CoatStyle.gd")
+const Alien = preload("res://scripts/AlienStyle.gd")
 
 var load_sway := 0.0
 const ComicPose = preload("res://scripts/ComicPose.gd")
@@ -31,6 +32,10 @@ var _felt: ShaderMaterial
 var _band: ShaderMaterial
 var _fabric: ShaderMaterial
 var _thread: ShaderMaterial
+var _foot_paint: ShaderMaterial
+var _eye_stalk_mat: ShaderMaterial
+var _eye_pupil_mat: ShaderMaterial
+var _ant_stalk_mat: ShaderMaterial
 
 var active: bool = false
 var input_blocked: bool = false
@@ -164,8 +169,23 @@ var _pupils: Array = []
 var _mouth: Node3D
 var _antennae: Array[Node3D] = []
 var _coat_buttons: Array[MeshInstance3D] = []
+var _fp_button: MeshInstance3D
+var _fp_btn_t := 0.0
+var _fp_btn_vel := Vector3.ZERO
 var breakdown_tier := 0
 var _sweat_cd := 0.0
+
+# 2P Duo Upper (cam_head) 1st-person gloved hands & carried item viewmodel
+var _duo_carry: Node3D
+var _duo_left_hand: Node3D
+var _duo_right_hand: Node3D
+var _duo_held_holder: Node3D
+var _duo_glove_paint: ShaderMaterial
+var _duo_palms: Array[MeshInstance3D] = []
+var _duo_shake_t := 0.0
+var _duo_temp_t := 0.0
+var _duo_temp_sign := 0.0
+var _duo_tuck_blend := 0.0
 
 # Visual nodes
 var _body_pivot: Node3D
@@ -208,6 +228,7 @@ func _ready() -> void:
 	load_look_options()
 	set_role_camera(0)
 	GameProfile.graphics_changed.connect(_apply_graphics)
+	NetworkManager.peers_changed.connect(refresh_alien_styles)
 	_touch.gesture.connect(_on_glove_gesture)
 	_apply_graphics()
 
@@ -247,6 +268,37 @@ func set_style(index: int) -> void:
 		paint.set_shader_parameter("cloth",Style.CLOTH[index])
 		paint.set_shader_parameter("lapel",Style.ACCENT[index])
 		paint.set_shader_parameter("trim",Style.HEM[index])
+	refresh_alien_styles()
+
+
+func refresh_alien_styles() -> void:
+	var crew := Alien.active_crew()
+	var skins: Array = crew.skins
+	var eyes: Array = crew.eyes
+	var head_s := Alien.clamp_skin(int(skins[0]))
+	var arms_s := Alien.clamp_skin(int(skins[1]))
+	var legs_s := Alien.clamp_skin(int(skins[2]))
+	var head_e := Alien.clamp_eye(int(eyes[0]))
+	var head_skin_col: Color = Alien.SKIN_COLORS[head_s]
+	var arms_skin_col: Color = Alien.SKIN_COLORS[arms_s]
+	var legs_skin_col: Color = Alien.SKIN_COLORS[legs_s]
+	var head_eye_col: Color = Alien.EYE_COLORS[head_e]
+
+	if _disguise != null:
+		Alien.dress_disguise(_disguise, skins)
+	if _ant_stalk_mat != null:
+		_ant_stalk_mat.set_shader_parameter("pigment", head_skin_col)
+	if _eye_stalk_mat != null:
+		_eye_stalk_mat.set_shader_parameter("albedo_color", head_skin_col)
+	if _eye_pupil_mat != null:
+		_eye_pupil_mat.set_shader_parameter("albedo_color", Color(0.08, 0.06, 0.14).lerp(head_eye_col, 0.42))
+	if _glove_paint != null:
+		_glove_paint.set_shader_parameter("pigment", Color.WHITE.lerp(arms_skin_col, 0.46))
+	if _duo_glove_paint != null:
+		_duo_glove_paint.set_shader_parameter("pigment", Color.WHITE.lerp(head_skin_col, 0.46))
+	if _foot_paint != null:
+		_foot_paint.set_shader_parameter("custom_shin", legs_s != 2)
+		_foot_paint.set_shader_parameter("shin_color", legs_skin_col)
 
 
 func set_reduce_motion(enabled: bool) -> void:
@@ -323,6 +375,7 @@ func _build_feet() -> void:
 	legs.scale = Vector3.ONE * .21
 	cam_legs.add_child(legs)
 	var paint := VisualAssets.cartoon_paint(Color.WHITE,true)
+	_foot_paint = paint
 	_wearables.append(paint)
 	var ink := StandardMaterial3D.new()
 	ink.cull_mode = BaseMaterial3D.CULL_FRONT
@@ -564,8 +617,10 @@ func _build_disguise() -> void:
 
 	# googly eye stalks (rest above the frame)
 	var white: Material = VisualAssets.toon(Color(0.99, 0.99, 0.96), 0.2, {"shadow": 0.85})
-	var pupil: Material = VisualAssets.toon(Color(0.12, 0.10, 0.12), 0.2)
-	var stalk: Material = VisualAssets.toon(Color(0.42, 0.86, 0.52), 0.45)
+	var pupil: ShaderMaterial = VisualAssets.toon(Color(0.12, 0.10, 0.12), 0.2)
+	var stalk: ShaderMaterial = VisualAssets.toon(Color(0.42, 0.86, 0.52), 0.45)
+	_eye_pupil_mat = pupil
+	_eye_stalk_mat = stalk
 	for sx3 in [-1.0, 1.0]:
 		var eye := Node3D.new()
 		eye.scale = Vector3.ONE * 0.62
@@ -586,6 +641,7 @@ func _build_disguise() -> void:
 
 	# nervous alien antennae peeking from under the fedora brim at high suspicion (50%+)
 	var ant_stalk := VisualAssets.cartoon_paint(Color("5fe1b0"))
+	_ant_stalk_mat = ant_stalk
 	var ant_bulb := VisualAssets.cartoon_paint(Color("ffcd39"))
 	for sx4 in [-1.0, 1.0]:
 		var ant := Node3D.new()
@@ -596,6 +652,63 @@ func _build_disguise() -> void:
 		_part(MeshKit.cyl(0.016, 0.20, 8), Vector3(0.0, -0.10, 0.0), ant_stalk, ant, 8)
 		_part(MeshKit.sphere(0.042, 10), Vector3(0.0, -0.21, 0.0), ant_bulb, ant, 8)
 		_antennae.append(ant)
+
+	# 1st-person popping brass coat button that arcs past HEAD when suspicion crosses 50% / 80%
+	var fp_brass := VisualAssets.cartoon_paint(Color("ffcd39"))
+	_fp_button = _part(MeshKit.cyl(0.032, 0.014, 14), Vector3(0.0, -0.45, -0.52), fp_brass, cam_head, 8, Vector3(90.0, 0.0, 0.0))
+	_fp_button.visible = false
+
+	_build_duo_hands()
+
+
+func _build_duo_hands() -> void:
+	# 2P Duo Upper (HEAD + Arms) 1st-person gloved hands & carried item on layer 8.
+	# Only shown in Duo mode while carrying an item, keeping 3P HEAD spotless.
+	_duo_carry = Node3D.new()
+	_duo_carry.name = "DuoCarryHands"
+	_duo_carry.scale = Vector3.ONE * 0.165
+	_duo_carry.position = Vector3(0.0, -0.04, -0.06)
+	_duo_carry.visible = false
+	cam_head.add_child(_duo_carry)
+
+	_duo_glove_paint = VisualAssets.cartoon_paint(Color.WHITE, true)
+	var duo_sleeve := VisualAssets.cartoon_paint(Color.WHITE, true)
+	_wearables.append(duo_sleeve)
+
+	for arm_idx in range(2):
+		var is_right: bool = (arm_idx == 1)
+		var hs: float = 1.0 if is_right else -1.0
+		var pivot := Node3D.new()
+		pivot.position = Vector3(hs * 0.28, -0.34, -0.66)
+		pivot.rotation = Vector3(0.24, hs * 0.18, hs * -0.73)
+		_duo_carry.add_child(pivot)
+		if is_right:
+			_duo_right_hand = pivot
+		else:
+			_duo_left_hand = pivot
+		var hand_glb: Node3D = VisualAssets.instantiate_glb("res://assets/models/picker_hand.glb")
+		if hand_glb != null:
+			hand_glb.scale.x = 1.0 if is_right else -1.0
+			pivot.add_child(hand_glb)
+			for part in hand_glb.find_children("*", "MeshInstance3D", true, false):
+				var mesh := part as MeshInstance3D
+				mesh.layers = 8
+				mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if mesh.name.begins_with("TrenchSleeve"):
+					mesh.material_override = duo_sleeve
+					mesh.set_instance_shader_parameter(&"cuff_side", 1.0 if is_right else -1.0)
+					mesh.extra_cull_margin = 0.56
+				else:
+					mesh.material_override = _duo_glove_paint
+				if mesh.find_blend_shape_by_name("Grip") == 0:
+					mesh.set_blend_shape_value(0, 0.78)
+					_duo_palms.append(mesh)
+		else:
+			_part(MeshKit.sphere(0.10, 12), Vector3(0.0, 0.0, -0.2), _duo_glove_paint, pivot, 8)
+
+	_duo_held_holder = Node3D.new()
+	_duo_held_holder.position = Vector3(0.0, -0.26, -0.84)
+	_duo_carry.add_child(_duo_held_holder)
 
 
 func set_role_camera(role_idx: int) -> void:
@@ -744,7 +857,7 @@ func _notification(what: int) -> void:
 		cancel_glove()
 
 
-func set_held_item_visual(spec: Dictionary) -> void:
+func set_held_item_visual(spec: Dictionary, world_item: Node3D = null) -> void:
 	_extension = 0.
 	_pickup_age = 1. if spec.is_empty() else 0.
 	_free_pointer()
@@ -754,18 +867,20 @@ func set_held_item_visual(spec: Dictionary) -> void:
 	# Keep the original grip for a continuous drag. A motionless hold gives no clue.
 	if _can_handle() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		_touch.button(MOUSE_BUTTON_LEFT,true)
-	if _held_item_holder == null:
-		return
-	for c in _held_item_holder.get_children():
-		_held_item_holder.remove_child(c)
-		c.queue_free()
+	if _held_item_holder != null:
+		for c in _held_item_holder.get_children():
+			_held_item_holder.remove_child(c)
+			c.queue_free()
 	_held_cloud = null
 	_lining.visible = spec.get("echo_id",-1) >= 0
 	if _lining.visible:
 		var style := Style.selected() if NetworkManager.is_solo else NetworkManager.coat_style
 		_lining.material_override.set_shader_parameter("dye",Style.CLOTH[style].darkened(.38))
 		_lining.material_override.set_shader_parameter("draw_in",1. if reduce_motion else 0.)
-	if spec.is_empty():
+
+	_update_duo_held_visual(spec, world_item)
+
+	if spec.is_empty() or _held_item_holder == null:
 		return
 	# All products share this silhouette. Size, shape and paint belong to HEAD.
 	var visual := Cloud.make_held()
@@ -782,6 +897,84 @@ func set_held_item_visual(spec: Dictionary) -> void:
 	tw.set_trans(Tween.TRANS_BACK)
 	tw.set_ease(Tween.EASE_OUT)
 	tw.tween_property(visual, "scale", final_sc, 0.24)
+
+
+func _update_duo_held_visual(spec: Dictionary, world_item: Node3D) -> void:
+	_duo_shake_t = 0.0
+	_duo_temp_t = 0.0
+	_duo_temp_sign = 0.0
+	if _duo_glove_paint != null:
+		_duo_glove_paint.set_shader_parameter(&"contact_heat", 0.0)
+	if _duo_carry == null or _duo_held_holder == null:
+		return
+	for c in _duo_held_holder.get_children():
+		_duo_held_holder.remove_child(c)
+		c.queue_free()
+	if spec.is_empty() or not NetworkManager.is_duo():
+		_duo_carry.visible = false
+		return
+	_duo_carry.visible = true
+	var visual: Node3D = null
+	var src_root: Variant = world_item.get("_mesh_root") if world_item != null else null
+	if src_root is Node3D and (src_root as Node3D).get_child_count() > 0:
+		var pack_copy := (src_root as Node3D).duplicate(Node.DUPLICATE_USE_INSTANTIATION) as Node3D
+		if pack_copy != null:
+			pack_copy.position = Vector3.ZERO
+			pack_copy.rotation = Vector3.ZERO
+			pack_copy.scale = Vector3.ONE
+			pack_copy.visible = true
+			var combined := AABB()
+			var has_box := false
+			for part in pack_copy.find_children("*", "GeometryInstance3D", true, false):
+				var gi := part as GeometryInstance3D
+				gi.layers = 8
+				gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if gi is MeshInstance3D:
+					var b := (gi as MeshInstance3D).get_aabb()
+					combined = b if not has_box else combined.merge(b)
+					has_box = true
+			var max_dim := maxf(0.16, maxf(combined.size.x, maxf(combined.size.y, combined.size.z))) if has_box else 0.36
+			var norm_sc := 0.34 / max_dim
+			var pivot := Node3D.new()
+			pivot.rotation = Vector3(0.08, 0.24, 0.0)
+			pack_copy.scale = Vector3.ONE * norm_sc
+			if has_box:
+				pack_copy.position = -combined.get_center() * norm_sc
+			pivot.add_child(pack_copy)
+			visual = pivot
+	if visual == null:
+		visual = Cloud.make_held()
+		for part in visual.find_children("*", "GeometryInstance3D", true, false):
+			var gi := part as GeometryInstance3D
+			gi.layers = 8
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_duo_held_holder.add_child(visual)
+	if active and active_role_view == 0:
+		GameProfile.rumble(0.18, 0.10, 0.06)
+	if not reduce_motion:
+		var final_sc := visual.scale
+		visual.scale = final_sc * 0.42
+		var tw := create_tween()
+		tw.set_trans(Tween.TRANS_BACK)
+		tw.set_ease(Tween.EASE_OUT)
+		tw.tween_property(visual, "scale", final_sc, 0.24)
+
+
+func trigger_duo_shake() -> void:
+	if not NetworkManager.is_duo() or held_item_spec.is_empty():
+		return
+	_duo_shake_t = 0.46
+	if active and active_role_view == 0:
+		GameProfile.rumble(0.22, 0.14, 0.08)
+
+
+func trigger_duo_temp(is_cold: bool) -> void:
+	if not NetworkManager.is_duo() or held_item_spec.is_empty():
+		return
+	_duo_temp_t = 2.6
+	_duo_temp_sign = -1.0 if is_cold else 1.0
+	if active and active_role_view == 0:
+		GameProfile.rumble(0.14, 0.08, 0.06)
 
 
 func set_nervous_and_staff_watch(suspicion_pct: float, watched_now: bool) -> void:
@@ -804,6 +997,12 @@ func set_nervous_and_staff_watch(suspicion_pct: float, watched_now: bool) -> voi
 		if active:
 			react_comic("bump" if breakdown_tier == 1 else "tumble")
 			trigger_shake(0.025 if breakdown_tier == 1 else 0.045)
+			if _fp_button != null and not reduce_motion:
+				_fp_button.visible = true
+				_fp_button.position = Vector3(0.04 if breakdown_tier == 1 else -0.04, -0.34, -0.52)
+				_fp_button.rotation_degrees = Vector3(90.0, 0.0, 0.0)
+				_fp_btn_t = 0.72
+				_fp_btn_vel = Vector3(0.45 if breakdown_tier == 1 else -0.52, 0.92, -0.36)
 		disguise_breakdown.emit(breakdown_tier, global_position + Vector3.UP * 1.45 - global_basis.z * 0.45)
 
 
@@ -860,6 +1059,15 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_nervous_level = 0.0
 	breakdown_tier = 0
 	_sweat_cd = 0.0
+	_fp_btn_t = 0.0
+	if _fp_button != null:
+		_fp_button.visible = false
+	_duo_shake_t = 0.0
+	_duo_temp_t = 0.0
+	_duo_temp_sign = 0.0
+	_duo_tuck_blend = 0.0
+	if _duo_carry != null:
+		_duo_carry.visible = false
 	for btn in _coat_buttons:
 		btn.visible = true
 	for ant in _antennae:
@@ -914,6 +1122,7 @@ func reset_rig(spawn_pos: Vector3) -> void:
 	_hand_pos = [HAND_REST * Vector3(-1.0, 1.0, 1.0), HAND_REST]
 	_hand_vel = [Vector3.ZERO, Vector3.ZERO]
 	_grip = 0.0
+	refresh_alien_styles()
 	set_held_item_visual({})
 	_animate_rig(0.0)
 
@@ -1531,6 +1740,41 @@ func _animate_rig(delta: float) -> void:
 	_mouth.position = Vector3(0.36 - og * 0.05, -0.58 + og * 0.24 + bob, -0.60)
 	_mouth.rotation = Vector3(sin(_time * 9.0) * 0.5 * og, 0.25 * og, -0.5 * og + sin(_time * 4.4) * 0.14 * og)
 
+	if _fp_button != null and _fp_btn_t > 0.0:
+		_fp_btn_t = maxf(0.0, _fp_btn_t - delta)
+		_fp_btn_vel.y -= 3.6 * delta
+		_fp_button.position += _fp_btn_vel * delta
+		_fp_button.rotation += Vector3(14.0, 9.0, 11.0) * delta
+		if _fp_btn_t <= 0.0:
+			_fp_button.visible = false
+
+	if _duo_carry != null and _duo_carry.visible:
+		_duo_tuck_blend = lerpf(_duo_tuck_blend, 1.0 if arms_tucked else 0.0, minf(1.0, delta * 14.0))
+		_duo_shake_t = maxf(0.0, _duo_shake_t - delta)
+		_duo_temp_t = maxf(0.0, _duo_temp_t - delta)
+		var temp_glow := _duo_temp_sign * clampf(_duo_temp_t / 0.65, 0.0, 1.0)
+		if _duo_glove_paint != null:
+			_duo_glove_paint.set_shader_parameter(&"contact_heat", temp_glow)
+		var shake_env := clampf(_duo_shake_t / 0.16, 0.0, 1.0) * motion
+		var duo_sx := sin(_duo_shake_t * 46.0) * 0.14 * shake_env
+		var duo_sr := cos(_duo_shake_t * 46.0) * 0.24 * shake_env
+		var duo_lean := clampf(load_sway, -1.0, 1.0) * (0.45 if reduce_motion else 1.0)
+		var duo_bob := -absf(sin(_walk_phase)) * 0.045 * walk_amp * motion + sin(_time * 2.5) * 0.012 * motion
+		var squeeze := absf(temp_glow) * 0.025
+		_duo_carry.position = Vector3(
+			-_yaw_lag * 0.008 + duo_lean * 0.018 + duo_sx * 0.16,
+			-0.04 + duo_bob * 0.16 - _duo_tuck_blend * 0.12,
+			-0.06 + _duo_tuck_blend * 0.04
+		)
+		_duo_carry.rotation = Vector3(_duo_tuck_blend * 0.44, 0.0, -duo_lean * 0.14 + duo_sr)
+		if _duo_left_hand != null:
+			_duo_left_hand.position.x = -0.28 + squeeze
+		if _duo_right_hand != null:
+			_duo_right_hand.position.x = 0.28 - squeeze
+		var duo_curl := 0.94 if (_duo_shake_t > 0.0 or _duo_temp_t > 0.0) else 0.78
+		for dp in _duo_palms:
+			dp.set_blend_shape_value(0, duo_curl)
+
 	# ------------------------------------------------ TORSO
 	var holding: bool = not held_item_spec.is_empty()
 	var handling := holding and _can_handle()
@@ -1794,6 +2038,8 @@ func _rpc_bump(id: int, pos: Vector3) -> void:
 		bump_vibration.emit(pos)
 		SoundFX.play_wobble()
 		GameProfile.rumble(0.32, 0.48, 0.12)
+		if get_parent() is Node3D:
+			VfxManager.spawn_comic_word(get_parent() as Node3D, pos + Vector3.UP * 0.45, "bonk", 0.92)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

@@ -51,6 +51,7 @@ func build(decor) -> void:
 	for key in SWATCHES:
 		d._mats[key] = VisualAssets.toon(Color(SWATCHES[key]),.56)
 	d._mats["floor_frost"] = VisualAssets.toon(Color.WHITE, .54, {"tex":"res://assets/textures/frost_floor.png", "uv":Vector2(.35,.35), "triplanar":true, "rim":0.0})
+	(d._mats["floor_frost"] as ShaderMaterial).set_shader_parameter("finish", 4)
 	d._mats["strip"] = VisualAssets.glow(Color("caffff"),1.5)
 	d._mats["guide"] = VisualAssets.glow(Color("ffae36"),1.33)
 	d._mats["rime"] = VisualAssets.glow(Color("93ecff"),1.24)
@@ -84,7 +85,65 @@ func _place_glb(res_path: String, at: Vector3, rot_deg := Vector3.ZERO, sc := Ve
 	return inst
 
 
+func _contact_shadow(at: Vector3, radius: float) -> void:
+	var pad := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(radius * 2.0, radius * 2.0)
+	pad.mesh = plane
+	pad.position = Vector3(at.x, 0.018, at.z)
+	pad.layers = 16
+	pad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var mat := StandardMaterial3D.new()
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = MeshKit.sprite_tex("soft")
+	mat.albedo_color = Color(0.08, 0.14, 0.28, 0.52)
+	pad.material_override = mat
+	add_child(pad)
+
+
+func _frost_window(at: Vector3, yaw: float) -> void:
+	var holder := _group(at, yaw)
+	var pane_mat := VisualAssets.glow(Color("b6f0ff"), 1.08)
+	d.box(Vector3.ZERO, Vector3(3.6, 1.48, 0.18), d.M("beam"), 0.05, Vector3.ZERO, holder)
+	var glass: MeshInstance3D = d.box(Vector3(0, 0, 0.06), Vector3(3.26, 1.18, 0.06), pane_mat, 0.02, Vector3.ZERO, holder)
+	glass.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for mx in [-0.82, 0.82]:
+		d.box(Vector3(mx, 0, 0.09), Vector3(0.11, 1.24, 0.09), d.M("beam"), 0.02, Vector3.ZERO, holder)
+	d.box(Vector3(0, 0, 0.09), Vector3(3.32, 0.10, 0.09), d.M("beam"), 0.02, Vector3.ZERO, holder)
+	_ice(holder.to_global(Vector3(0, -0.74, 0.18)), 3.2, absf(yaw) < 45.0)
+	var sh: Shader = VisualAssets.get_shader("res://shaders/sunbeam.gdshader")
+	if sh != null:
+		var bmat := ShaderMaterial.new()
+		bmat.shader = sh
+		bmat.set_shader_parameter("beam_color", Color(0.68, 0.92, 1.0))
+		bmat.set_shader_parameter("intensity", 0.065)
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.85
+		cm.bottom_radius = 1.45
+		cm.height = 5.4
+		cm.radial_segments = 16
+		cm.cap_top = false
+		cm.cap_bottom = false
+		var beam := MeshInstance3D.new()
+		beam.mesh = cm
+		beam.position = Vector3(0.0, -2.0, 1.9)
+		beam.rotation_degrees = Vector3(-38.0, 0.0, 0.0)
+		beam.layers = 16
+		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		beam.material_override = bmat
+		holder.add_child(beam)
+
+
 func _hero_props() -> void:
+	# High frosted arctic clerestory windows break up the cold-room walls with natural icy shafts.
+	for wspec in [
+		[Vector3(-12.96, 5.42, -5.4), 90.0],
+		[Vector3(-12.96, 5.42, 2.7), 90.0],
+		[Vector3(12.96, 5.42, -5.4), -90.0],
+		[Vector3(12.96, 5.42, 2.7), -90.0],
+	]:
+		_frost_window(wspec[0], float(wspec[1]))
 	# Wall-mounted cryo turbines high along the corridor walls (above player clearance).
 	for spec in [
 		[Vector3(-12.92, 4.35, -3.5), Vector3(0, 90, 0), Vector3.ONE * 0.92],
@@ -93,7 +152,7 @@ func _hero_props() -> void:
 		[Vector3(12.92, 4.35, 4.5), Vector3(0, -90, 0), Vector3.ONE * 0.92],
 	]:
 		_place_glb("res://assets/models/frost_turbine.glb", spec[0], spec[1], spec[2])
-	# Sculpted cryo-storage canisters in non-walkable corner equipment alcoves.
+	# Sculpted cryo-storage canisters in non-walkable corner equipment alcoves + grounding contact shadows.
 	for spec in [
 		[Vector3(-10.8, 0.0, -9.85), Vector3(0, 28, 0), Vector3.ONE * 0.95],
 		[Vector3(10.1, 0.0, -9.85), Vector3(0, -28, 0), Vector3.ONE * 0.95],
@@ -101,6 +160,7 @@ func _hero_props() -> void:
 		[Vector3(10.1, 0.0, 11.15), Vector3(0, -150, 0), Vector3.ONE * 0.92],
 	]:
 		_place_glb("res://assets/models/frost_cryo_pod.glb", spec[0], spec[1], spec[2])
+		_contact_shadow(spec[0], 0.95)
 	# Framed vector-ink safety signs along the cold-room walls & central spine.
 	var sign_mat: StandardMaterial3D = VisualAssets.make_poster_mat("res://assets/textures/poster_frost_warn.png")
 	for pspec in [

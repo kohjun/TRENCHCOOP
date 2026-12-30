@@ -11,6 +11,7 @@ const STACK_ORDER := [Role.LEGS, Role.ARMS, Role.HEAD]
 const EMPTY_PLAN := [0,0,0]
 const DUO_EMPTY_PLAN := [0,-1,0]
 const Style = preload("res://scripts/CoatStyle.gd")
+const Alien = preload("res://scripts/AlienStyle.gd")
 const Lan = preload("res://scripts/LanRooms.gd")
 const Internet = preload("res://scripts/InternetInvite.gd")
 const SteamBridge = preload("res://scripts/SteamRooms.gd")
@@ -45,6 +46,7 @@ var local_role: int = Role.HEAD
 var peer_roles: Dictionary = {}
 var peer_names: Dictionary = {}
 var peer_ready: Dictionary = {}
+var peer_aliens: Dictionary = {}
 var match_active := false
 var preparing := false
 # Proposals use the same bottom-to-top order as the physical tower. A zero
@@ -317,6 +319,7 @@ func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: 
 	peer_roles = {1: UNASSIGNED}
 	peer_names = {1: _clean_name(player_name)}
 	peer_ready = {1: false}
+	peer_aliens = {1: Vector2i(Alien.my_skin(), Alien.my_eye())}
 	if via_steam:
 		steam.host(room_code)
 		status_changed.emit(Internet.copy("steam_creating"))
@@ -418,6 +421,7 @@ func leave_session() -> void:
 	peer_roles.clear()
 	peer_names.clear()
 	peer_ready.clear()
+	peer_aliens.clear()
 	is_solo = true
 	duo_mode = false
 	bot_test = false
@@ -556,6 +560,8 @@ func _on_peer_connected(id: int) -> void:
 	peer_names[id] = _reserved[id]
 	_reserved.erase(id)
 	peer_roles[id] = UNASSIGNED
+	var default_slot := clampi(peer_roles.size() - 1, 0, 2)
+	peer_aliens[id] = Vector2i(default_slot, default_slot)
 	_reset_ready()
 	_sync()
 	status_changed.emit(tr("%s 입장 · %d/3명") % [peer_names[id], peer_roles.size()])
@@ -565,6 +571,7 @@ func _on_peer_disconnected(id: int) -> void:
 	if multiplayer.is_server() and peer_roles.has(id):
 		peer_roles.erase(id)
 		peer_names.erase(id)
+		peer_aliens.erase(id)
 		if match_active:
 			_interrupt_session("동료가 퇴장하여 작전을 종료했습니다.")
 			return
@@ -616,6 +623,50 @@ func request_role(role: int) -> void:
 		peers_changed.emit()
 
 
+func peer_alien(pid: int, fallback_role: int = 0) -> Vector2i:
+	var v: Variant = peer_aliens.get(pid)
+	if v is Vector2i:
+		return Vector2i(Alien.clamp_skin(v.x), Alien.clamp_eye(v.y))
+	var fb := clampi(fallback_role, 0, 2)
+	return Vector2i(fb, fb)
+
+
+func set_my_alien(skin_idx: int, eye_idx: int) -> void:
+	var s := Alien.clamp_skin(skin_idx)
+	var e := Alien.clamp_eye(eye_idx)
+	Alien.set_my_alien(s, e)
+	if not is_solo and multiplayer.multiplayer_peer != null:
+		_rpc_set_alien.rpc_id(1, s, e)
+	else:
+		peers_changed.emit()
+
+
+@rpc("any_peer", "call_local", "reliable")
+func _rpc_set_alien(skin_idx: int, eye_idx: int) -> void:
+	if is_solo or not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender == 0:
+		sender = 1
+	if not peer_roles.has(sender):
+		return
+	var look := Vector2i(Alien.clamp_skin(skin_idx), Alien.clamp_eye(eye_idx))
+	if peer_aliens.get(sender) == look:
+		return
+	peer_aliens[sender] = look
+	_rpc_sync_aliens.rpc(peer_aliens)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_sync_aliens(aliens: Dictionary) -> void:
+	if is_solo or (multiplayer.get_remote_sender_id() != 1 and multiplayer.get_remote_sender_id() != 0):
+		return
+	peer_aliens = aliens.duplicate()
+	if preparing:
+		preparation_changed.emit()
+	peers_changed.emit()
+
+
 func set_ready(value: bool) -> void:
 	if not is_solo and not match_active and not preparing and not peer_roles.is_empty():
 		_rpc_ready.rpc_id(1, value, _room_epoch)
@@ -633,11 +684,11 @@ func _rpc_ready(value: bool, epoch: int) -> void:
 
 
 func _sync() -> void:
-	_rpc_sync_roster.rpc(peer_roles, peer_names, peer_ready, difficulty, _room_epoch)
+	_rpc_sync_roster.rpc(peer_roles, peer_names, peer_ready, difficulty, _room_epoch, peer_aliens)
 
 
 @rpc("authority", "call_local", "reliable")
-func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionary, level: int, epoch: int) -> void:
+func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionary, level: int, epoch: int, aliens: Dictionary = {}) -> void:
 	if is_solo or multiplayer.get_remote_sender_id() != 1 or match_active or epoch < _room_epoch:
 		return
 	if preparing and not multiplayer.is_server() and epoch == _room_epoch:
@@ -649,6 +700,8 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 	peer_roles = roles.duplicate()
 	peer_names = names.duplicate()
 	peer_ready = readiness.duplicate()
+	if not aliens.is_empty():
+		peer_aliens = aliens.duplicate()
 	duo_mode = not is_solo and peer_roles.size() == 2
 	_clear_roles()
 	difficulty = level
@@ -656,6 +709,9 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 	if peer_roles.has(my_id):
 		_join_timeout = 0.0
 		local_role = peer_roles[my_id]
+		var desired := Vector2i(Alien.my_skin(), Alien.my_eye())
+		if not multiplayer.is_server() and peer_aliens.get(my_id) != desired:
+			_rpc_set_alien.rpc_id(1, desired.x, desired.y)
 	if leaving_stack:
 		if multiplayer.is_server():
 			if via_steam:
