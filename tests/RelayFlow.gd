@@ -93,17 +93,22 @@ func _run_host() -> void:
 	_mark("roster_ready")
 
 	net.set_ready(true)
+	print("RELAY host waiting can_start_match ready=", net.peer_ready, " roles=", net.peer_roles)
 	while not net.can_start_match():
 		await get_tree().process_frame
+	print("RELAY host starting prep")
 	net.start_multiplayer_match()
 	_check(net.preparing and not net.match_active, "entered preparation")
 
 	net.choose_role(NetworkManager.Role.HEAD)
+	print("RELAY host waiting role_plan=", net.role_plan)
 	while net.role_plan.count(0) > 0:
 		await get_tree().process_frame
+	print("RELAY host confirming role_plan=", net.role_plan)
 	net.confirm_roles()
 	while net.stack_ids.is_empty():
 		await get_tree().process_frame
+	print("RELAY host buckling stack_ids=", net.stack_ids)
 	net.buckle()
 	while not net.buckled:
 		await get_tree().process_frame
@@ -126,19 +131,23 @@ func _run_guest() -> void:
 	while net.peer_roles.size() < 2 or not net.peer_roles.has(multiplayer.get_unique_id()):
 		_check(not net.is_solo, "unexpected drop while joining")
 		await get_tree().process_frame
+	print("RELAY ", seat, " admitted id=", multiplayer.get_unique_id(), " names=", net.peer_names)
 	if seat == "guest1":
 		net.set_my_alien(4, 5)
 	await _wait("roster_ready")
 	var g1_id: int = net.peer_names.find_key("모아손님")
 	while net.peer_alien(g1_id) != Vector2i(4, 5):
 		await get_tree().process_frame
+	print("RELAY ", seat, " alien_synced sending ready")
 	net.set_ready(true)
 	while not net.preparing:
 		await get_tree().process_frame
 	var desired_role: int = NetworkManager.Role.LEGS if (expected_players == 2 or seat == "guest1") else NetworkManager.Role.ARMS
+	print("RELAY ", seat, " picking role=", desired_role, " rev=", net._stack_revision, " plan=", net.role_plan)
 	net.choose_role(desired_role)
 	while net.role_plan.count(0) > 0:
 		await get_tree().process_frame
+	print("RELAY ", seat, " confirming plan=", net.role_plan, " rev=", net._stack_revision)
 	net.confirm_roles()
 	while starts == 0:
 		await get_tree().process_frame

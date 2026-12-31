@@ -811,7 +811,6 @@ const MESSAGES := {
 	"찜하기 · 피드백 보내기": "Wishlist & Send Feedback",
 	"브라우저에서 데모 페이지를 열었어요!": "Opened the demo page in your browser!",
 	"코트": "Coat",
-	"외계인": "Alien",
 	"피부색": "Skin",
 	"눈동자": "Eyes",
 	"기본 외형": "Reset Look",
