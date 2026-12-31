@@ -125,7 +125,7 @@ func _build_3d_stage(frame: Control, coat_idx: int) -> void:
 	_viewport.size = Vector2i(440, 476)
 	_viewport.transparent_bg = true
 	_viewport.own_world_3d = true
-	_viewport.msaa_3d = Viewport.MSAA_4X if GameProfile.graphics_preset > 0 else Viewport.MSAA_DISABLED
+	_viewport.msaa_3d = Viewport.MSAA_4X if GameProfile.graphics_preset != "low" else Viewport.MSAA_DISABLED
 	_viewport.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
 	_photo_rect.add_child(_viewport)
 	_photo_rect.texture = _viewport.get_texture()
@@ -323,9 +323,9 @@ func _draw_photo_fx() -> void:
 				_photo_fx.draw_circle(pos, 3.0, col)
 	elif _busted:
 		# Comic blue sweat drops & red shock lines around upper corners
-		for side in [-1.0, 1.0]:
-			var bx := s.x * 0.5 + side * 96.0
-			var by := 82.0 + sin(_time * 10.0 + side) * 6.0 * motion
+		for side: float in [-1.0, 1.0]:
+			var bx: float = s.x * 0.5 + side * 96.0
+			var by: float = 82.0 + sin(_time * 10.0 + side) * 6.0 * motion
 			var drop := PackedVector2Array([
 				Vector2(bx, by - 14.0),
 				Vector2(bx + 8.0, by + 2.0),
@@ -336,7 +336,7 @@ func _draw_photo_fx() -> void:
 			drop.append(drop[0])
 			_photo_fx.draw_polyline(drop, UI.INK, 2.5, true)
 			# Alarm zig tick
-			var lx := s.x * 0.5 + side * 78.0
+			var lx: float = s.x * 0.5 + side * 78.0
 			_photo_fx.draw_line(Vector2(lx, 50.0), Vector2(lx + side * 16.0, 36.0), UI.CORAL, 4.5, true)
 			_photo_fx.draw_line(Vector2(lx + side * 4.0, 62.0), Vector2(lx + side * 22.0, 56.0), UI.CORAL, 4.0, true)
 
