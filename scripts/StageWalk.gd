@@ -143,14 +143,14 @@ func _set_up(style: int) -> void:
 	shadow.scale.z = .77
 
 	_model("dressing_room",Vector3(0,0,-8.6))
-	var floor_a := [Color("fff2da"), Color("d8f3ff"), Color("343764")][_index]
-	var floor_b := [Color("ffd9ba").lerp(trim, .15), Color("a7dbf5"), Color("26264d")][_index]
-	var ceiling_col := [Color("ffe8ca"), Color("bfe6f8"), Color("1c1a3a")][_index]
-	var wall_col := [trim.lightened(.54), Color("b8e2f6"), Color("2d2b57")][_index]
+	var floor_a: Color = [Color("fff2da"), Color("d8f3ff"), Color("343764")][_index]
+	var floor_b: Color = [Color("ffd9ba").lerp(trim, .15), Color("a7dbf5"), Color("26264d")][_index]
+	var ceiling_col: Color = [Color("ffe8ca"), Color("bfe6f8"), Color("1c1a3a")][_index]
+	var wall_col: Color = [trim.lightened(.54), Color("b8e2f6"), Color("2d2b57")][_index]
 	_box(_world,Vector3(0,-.11,5),Vector3(18,.20,30),floor_b)
 	for i in range(-2,13):
 		for j in range(-4,5):
-			var tile := floor_a if (i+j)%2 == 0 else floor_b
+			var tile: Color = floor_a if (i+j)%2 == 0 else floor_b
 			_box(_world,Vector3(j*1.44,-.05,i*1.44),Vector3(1.432,.10,1.432),tile,.01)
 	_box(_world,Vector3(0,6,4),Vector3(18,.18,32),ceiling_col)
 	_box(_world,Vector3(0,3,16),Vector3(18,6,.15),wall_col)
@@ -180,7 +180,7 @@ func _set_up(style: int) -> void:
 
 
 func _gate(side: int, trim: Color, accent: Color) -> void:
-	var wall_fill := [trim.lightened(.58), Color("bce4f7"), Color("2e2c58")][_index]
+	var wall_fill: Color = [trim.lightened(.58), Color("bce4f7"), Color("2e2c58")][_index]
 	_box(_world,Vector3(side*4.28,2.24,GATE),Vector3(3.7,4.48,.26),wall_fill)
 	_box(_world,Vector3(side*4.28,.71,GATE-.19),Vector3(3.7,1.42,.17),trim)
 	_box(_world,Vector3(side*4.28,1.40,GATE-.30),Vector3(3.7,.14,.22),accent)
@@ -189,7 +189,7 @@ func _gate(side: int, trim: Color, accent: Color) -> void:
 	# Keep 1:1 square frame so 512x512 stage posters never stretch vertically.
 	var poster := _box(_world,Vector3(side*3.72,2.87,GATE-.2),Vector3(1.86,1.86,.11),UI.INK)
 	var picture := _box(poster,Vector3(0,0,-.067),Vector3(1.72,1.72,.03),UI.PAPER,.005)
-	var poster_names := [
+	var poster_names: Array = [
 		["no_aliens", "sale"],
 		["frost_warn", "no_aliens"],
 		["orbit_dock", "no_aliens"],

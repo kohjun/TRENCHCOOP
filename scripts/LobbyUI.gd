@@ -443,7 +443,7 @@ func refresh_wardrobe() -> void:
 	for r in _alien_role_btns.size():
 		var rb := _alien_role_btns[r]
 		if is_instance_valid(rb):
-			var r_col := UI.COLORS[r] if _edit_alien_role == r else UI.PAPER
+			var r_col: Color = UI.COLORS[r] if _edit_alien_role == r else UI.PAPER
 			rb.add_theme_stylebox_override("normal", UI.box(r_col, 12, 2, 4, 2 if _edit_alien_role == r else 0))
 			rb.add_theme_stylebox_override("hover", UI.box(r_col.lightened(.2), 12, 2, 4, 2))
 	for sb in _lobby_skin_btns:
@@ -1494,8 +1494,8 @@ func _build_room_alien_picker(parent: Control) -> void:
 
 func _draw_peer_alien_badge(canvas: Control, skin_idx: int, eye_idx: int) -> void:
 	var c := canvas.size * 0.5
-	var sk := Alien.SKIN_COLORS[Alien.clamp_skin(skin_idx)]
-	var ey := Alien.EYE_COLORS[Alien.clamp_eye(eye_idx)]
+	var sk: Color = Alien.SKIN_COLORS[Alien.clamp_skin(skin_idx)]
+	var ey: Color = Alien.EYE_COLORS[Alien.clamp_eye(eye_idx)]
 	# Cute mini mochi alien head + dark starry eyes with synced iris color
 	canvas.draw_circle(c, 14.0, UI.INK)
 	canvas.draw_circle(c, 11.6, sk)

@@ -619,7 +619,7 @@ func update_role_hud(state: Dictionary) -> void:
 		_meter.value = state.suspicion
 		_danger.visible = state.suspicion > 0.
 		_repairs.visible = not state.face_clear
-		var show_tuck := duo and _hide_hands != null and state.holding and not state.near_checkout and not state.arms_tucked and (state.staff_watching or state.balance > .28)
+		var show_tuck: bool = duo and _hide_hands != null and bool(state.holding) and not bool(state.near_checkout) and not bool(state.arms_tucked) and (bool(state.staff_watching) or float(state.balance) > .28)
 		if _hide_hands != null:
 			_hide_hands.visible = show_tuck
 		_right.visible = _danger.visible or _repairs.visible or show_tuck
