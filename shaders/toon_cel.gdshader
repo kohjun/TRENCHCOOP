@@ -28,7 +28,7 @@ uniform vec3 band_color : source_color = vec3(0.99, 0.96, 0.88);
 uniform float grad_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float grad_height = 1.0;
 uniform float sway : hint_range(0.0, 0.3) = 0.0;
-uniform int finish : hint_enum("Plain", "Glazed tile", "Pegboard", "Enamel rail") = 0;
+uniform int finish : hint_enum("Plain", "Glazed tile", "Pegboard", "Enamel rail", "Frost deck", "Orbit deck", "Lunar tile") = 0;
 
 varying vec3 obj_pos;
 varying vec3 wpos;
@@ -78,6 +78,57 @@ vec3 glazed_tile(vec3 base, vec2 p, vec3 eye) {
 	return base + vec3(.23, .26, .27) * light * glaze;
 }
 
+vec3 frost_deck(vec3 base, vec2 p, vec3 eye) {
+	vec2 q = p * .70;
+	vec2 tile = fract(q);
+	vec2 inset = min(tile, 1. - tile);
+	float edge = min(inset.x, inset.y);
+	float aa = max(.0006, .5 * fwidth(edge));
+	float plate = smoothstep(.016-aa, .016+aa, edge);
+	float lip = plate * (1. - smoothstep(.030-aa, .030+aa, edge));
+	base *= mix(.84, 1.0, plate) + lip * .16;
+	// Soft crystalline ice sheen from cold overhead strips
+	vec2 refl = p + (p - eye.xz) * (5.2 / max(.15, eye.y));
+	float strip = 1. - smoothstep(.25, 1.45, abs(mod(refl.z + 2.7, 5.4) - 2.7));
+	float spark = pow(max(0., sin(p.x * 5.3 + p.y * 4.1) * cos(p.x * 3.7 - p.y * 6.2)), 6.);
+	float far_fade = 1. - smoothstep(.08, .30, length(fwidth(q)));
+	return base + vec3(.14, .24, .30) * strip * plate + vec3(.22, .32, .36) * spark * far_fade * plate;
+}
+
+vec3 orbit_deck(vec3 base, vec2 p, vec3 eye) {
+	vec2 q = p * .84;
+	vec2 tile = fract(q);
+	vec2 inset = min(tile, 1. - tile);
+	float edge = min(inset.x, inset.y);
+	float aa = max(.0008, .5 * fwidth(edge));
+	float plate = smoothstep(.022-aa, .022+aa, edge);
+	float bevel = plate * (1. - smoothstep(.042-aa, .042+aa, edge));
+	// Recessed corner bolts + metallic brushed sheen
+	vec2 corner = abs(tile - .5) - .40;
+	float bolt = 1. - smoothstep(.020, .032, length(corner));
+	float far_fade = 1. - smoothstep(.08, .28, length(fwidth(q)));
+	float sheen = .5 + .5 * sin((p.x + p.y) * 1.15 + length(p - eye.xz) * .25);
+	base *= mix(.74, 1.0, plate) + bevel * .14 - bolt * far_fade * .18;
+	return base + vec3(.07, .11, .18) * sheen * plate;
+}
+
+vec3 lunar_tile(vec3 base, vec2 p, vec3 eye) {
+	vec2 q = p * .90;
+	vec2 tile = fract(q);
+	vec2 inset = min(tile, 1. - tile);
+	float edge = min(inset.x, inset.y);
+	float aa = max(.0006, .5 * fwidth(edge));
+	float glaze = smoothstep(.016-aa, .016+aa, edge);
+	float lip = glaze * (1. - smoothstep(.028-aa, .028+aa, edge));
+	base *= mix(.88, 1.0, glaze) + lip * .18;
+	// Subtle pastel soap-film sheen across wet laundrette tiles
+	vec2 view_dir = normalize(p - eye.xz + vec2(.001));
+	float ripple = sin(p.x * 1.8 - p.y * 1.3 + view_dir.x * 2.2) * cos(p.y * 1.5 + view_dir.y * 2.0);
+	float puddle = smoothstep(.35, .85, ripple);
+	vec3 soap = mix(vec3(.12, .24, .26), vec3(.24, .14, .22), .5 + .5 * sin(p.x * .9 + p.y * .7));
+	return base + soap * puddle * .55 * glaze;
+}
+
 vec3 perforated_back(vec3 base, vec2 p) {
 	vec2 grid = p / .064;
 	vec2 hole = fract(grid+.5) - .5;
@@ -117,6 +168,12 @@ void fragment() {
 		base = perforated_back(base, obj_pos.zy);
 	} else if (finish == 3) {
 		base = enamel_rail(base, obj_pos.zy);
+	} else if (finish == 4 && wnrm.y > .8) {
+		base = frost_deck(base, wpos.xz, CAMERA_POSITION_WORLD);
+	} else if (finish == 5 && wnrm.y > .8) {
+		base = orbit_deck(base, wpos.xz, CAMERA_POSITION_WORLD);
+	} else if (finish == 6 && wnrm.y > .8) {
+		base = lunar_tile(base, wpos.xz, CAMERA_POSITION_WORLD);
 	}
 	if (band_hi > band_lo) {
 		// Small citrus cuts and painted caps for the background stock. The

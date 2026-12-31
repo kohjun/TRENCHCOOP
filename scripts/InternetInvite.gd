@@ -75,7 +75,7 @@ static func _map(internal: int, external: int, gateway, discover: Callable) -> D
 		return {"error":"address"}
 	# Call the device directly. UPNP.add_port_mapping may first delete a
 	# conflicting entry. Never fall back to an unlimited lease.
-	if device.add_port_mapping(external,internal,"Totally Earthling","UDP",SECONDS) != 0:
+	if device.add_port_mapping(external,internal,"TRENCHCOOP","UDP",SECONDS) != 0:
 		return {"error":"refused"}
 	return {"device":device, "ip":ip}
 

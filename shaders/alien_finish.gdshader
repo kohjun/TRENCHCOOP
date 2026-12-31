@@ -10,8 +10,61 @@ uniform sampler2D material_map : hint_default_white, filter_linear_mipmap, repea
 uniform sampler2D bump : hint_normal, filter_linear_mipmap, repeat_enable;
 uniform float relief = 1.0;
 uniform vec2 finish = vec2(1.);
+uniform int custom_mode = 0; // 0 = default, 1 = face complexion tex, 2 = iris tex, 3 = vertex skin
+uniform vec4 custom_from : source_color = vec4(1.);
+uniform vec4 custom_to : source_color = vec4(1.);
+
+vec3 rgb2hsv_s(vec3 c) {
+	vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+	vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+	vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+	float d = q.x - min(q.w, q.y);
+	float e = 1.0e-10;
+	return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + e)), d / (q.x + e), q.x);
+}
+
+vec3 hsv2rgb_s(vec3 c) {
+	vec4 K = vec4(1.0, 2.0 / 3.0, 1.0 / 3.0, 3.0);
+	vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+	return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+
+vec3 remap_alien_color(vec3 lin_src) {
+	if (custom_mode == 0) return lin_src;
+	vec3 sp = pow(max(lin_src, vec3(0.00005)), vec3(0.454545));
+	vec3 sf = pow(max(custom_from.rgb, vec3(0.00005)), vec3(0.454545));
+	vec3 st = pow(max(custom_to.rgb, vec3(0.00005)), vec3(0.454545));
+	vec3 hp = rgb2hsv_s(sp);
+	vec3 hf = rgb2hsv_s(sf);
+	vec3 ht = rgb2hsv_s(st);
+	if (custom_mode == 2) {
+		// Iris crescent rays: keep dark space-navy pupil dark, recolor glowing lower rays
+		float ray_mask = smoothstep(0.16, 0.38, hp.z);
+		vec3 iris_s = hsv2rgb_s(vec3(ht.x, clamp(ht.y * 1.06, 0.22, 1.0), clamp(hp.z * 1.16, 0.0, 1.0)));
+		return pow(mix(sp, iris_s, ray_mask), vec3(2.2));
+	}
+	float dh = abs(hp.x - hf.x);
+	dh = min(dh, 1.0 - dh);
+	float hue_match = 1.0 - smoothstep(0.13, 0.23, dh);
+	float sat_match = smoothstep(0.18, 0.30, hp.y);
+	// Keep cream/white freckles & forehead glyphs crisp white
+	float not_glyph = 1.0 - (1.0 - smoothstep(0.14, 0.26, hp.y)) * smoothstep(0.84, 0.94, hp.z);
+	float mask = hue_match * sat_match * not_glyph;
+	float new_h = fract(hp.x + (ht.x - hf.x) + 1.0);
+	float new_s = clamp(hp.y * (ht.y / max(0.18, hf.y)), 0.0, 1.0);
+	float new_v = clamp(hp.z * mix(1.0, ht.z / max(0.25, hf.z), 0.72), 0.0, 1.0);
+	vec3 shifted = hsv2rgb_s(vec3(new_h, new_s, new_v));
+	if (custom_mode == 1) {
+		// On pink-base Moa, preserve a warm coral cheek flush when shifting to cool hues
+		float moa_blush = step(0.85, hf.x) * smoothstep(0.56, 0.72, hp.y) * smoothstep(0.72, 0.92, hp.z);
+		shifted = mix(shifted, vec3(1.0, 0.44, 0.54), moa_blush * 0.65);
+	}
+	return pow(mix(sp, shifted, mask), vec3(2.2));
+}
+
 void fragment() {
-	vec3 base = pigment.rgb * texture(color_map,UV).rgb * (use_vertex ? COLOR.rgb : vec3(1.));
+	vec3 raw_col = texture(color_map,UV).rgb * (use_vertex ? COLOR.rgb : vec3(1.));
+	vec3 base = pigment.rgb * remap_alien_color(raw_col);
 	vec2 mr = clamp(texture(material_map,UV).gb * finish, vec2(.09,0.), vec2(1.));
 	vec2 xy = (texture(bump,UV).rg*2. - 1.) * relief;
 	vec3 n = normalize(NORMAL + TANGENT*xy.x + BINORMAL*xy.y);

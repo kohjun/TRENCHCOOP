@@ -16,6 +16,8 @@ varying vec3 hand_point;
 uniform vec4 cloth : source_color = vec4(1.);
 uniform vec4 lapel : source_color = vec4(1.);
 uniform vec4 trim : source_color = vec4(1.);
+uniform bool custom_shin = false;
+uniform vec4 shin_color : source_color = vec4(1.);
 
 // The joined sleeve and shoe meshes have baked linear vertex colours. Select
 // the warm cloth, orange trim and dark welts, preserving laces, skin and pins.
@@ -39,6 +41,12 @@ void vertex() {
 			if (c.g > .26) COLOR.rgb = lapel.rgb;
 			else if (c.r > .50) COLOR.rgb = cloth.rgb;
 			else COLOR.rgb = trim.rgb;
+		}
+	}
+	if (custom_shin) {
+		vec3 cs = COLOR.rgb;
+		if (cs.b > .45 && cs.r < .30) {
+			COLOR.rgb = shin_color.rgb;
 		}
 	}
 }

@@ -1,10 +1,12 @@
-TOTALLY EARTHLING!
+TRENCHCOOP
 Three aliens. One coat. Buy a gift, freeze the cargo and dock in orbit.
 
 GET STARTED
-  Extract the ZIP and launch Trenchcoop.exe. Keep Trenchcoop.pck beside it.
+  Launch the standalone TRENCHCOOP.exe (all assets are embedded — no separate PCK needed).
+  To play with 1–2 friends anywhere on the internet, open Play with friends → Create Room
+  and share the 6-character room code. No port forwarding or Steam required.
   Choose English or 한국어 at the top right of the title screen or in Settings. The game remembers each player’s choice.
-  The gear opens Settings. Pick a coat on the right. Click the eye to peek
+  The gear opens Settings. Pick a coat or customize alien skin/eyes on the right. Click the eye to peek
   inside and drag to rotate the crew.
 
   For a first try, choose Solo practice, then Practice in the dressing room.

@@ -139,6 +139,7 @@ func _draw() -> void:
 	if _sprint and load>.79:
 		color = UI.YELLOW
 	_heading_ring(center,k,color)
+	_stage_boot_fx(k,load)
 	for i in 2:
 		_sole(i,k,load,color)
 	if not _field:
@@ -155,6 +156,63 @@ func _draw() -> void:
 		draw_set_transform(pos,n.angle()+PI*.5,Vector2.ONE*k)
 		_burst(UI.CORAL,weight,0. if _quiet else _hit*80.)
 		draw_set_transform(Vector2.ZERO)
+
+
+func _stage_boot_fx(k: float, load: float) -> void:
+	# Purely decorative interior boot-level atmosphere per stage — zero navigation info.
+	var game = _rig.get_parent()
+	if game == null:
+		return
+	var stage: int = int(game.run_stage)
+	var motion := 0.0 if _quiet else 1.0
+	for i in 2:
+		var toe := _toe(i)
+		var step_age: float = _landed[i]
+		var step_pop := clampf(1.0 - step_age / 0.55, 0.0, 1.0)
+		if stage == 2:
+			# Frost Depot: delicate drifting icy crystals & cold frost puff on heel strike
+			for f in 5:
+				var ph := fposmod(_time * (0.45 + 0.12 * f) * motion + i * 1.9 + f * 0.73, 1.0)
+				var ang := float(f) * 1.28 + float(i) * 2.1 + sin(_time + f) * 0.25 * motion
+				var rad := (42.0 + ph * 86.0) * k
+				var pt := toe + Vector2(cos(ang) * rad, sin(ang) * rad * 0.52 - ph * 34.0 * k)
+				var alpha := sin(ph * PI) * (0.28 + 0.36 * load)
+				var r := (4.5 + (f % 2) * 2.5) * k
+				draw_line(pt - Vector2(r, 0), pt + Vector2(r, 0), Color("b8f4ff", alpha), 2.0 * k, true)
+				draw_line(pt - Vector2(0, r), pt + Vector2(0, r), Color("b8f4ff", alpha), 2.0 * k, true)
+			if step_pop > 0.02 and not _quiet:
+				draw_arc(toe, (58.0 + (1.0 - step_pop) * 44.0) * k, PI, TAU, 24, Color("c4f6ff", step_pop * 0.45), 3.0 * k, true)
+		elif stage == 3:
+			# Orbit Dock: electric magnetic-boot sole pulses & crackling gold-cyan sparks
+			var pulse_a := 0.22 + 0.18 * sin(_time * 4.5 + i * PI) * motion + 0.38 * step_pop
+			draw_set_transform(toe, 0.0, Vector2(k, k * 0.56))
+			draw_arc(Vector2.ZERO, 92.0 + step_pop * 12.0, 0.0, TAU, 6, Color("56fbfd", pulse_a), 2.5, true)
+			if step_pop > 0.05 and not _quiet:
+				for sp in 4:
+					var a := float(sp) * PI * 0.5 + 0.4 + float(i) * 0.7
+					var d0 := Vector2.from_angle(a) * (76.0 + (1.0 - step_pop) * 32.0)
+					var d1 := Vector2.from_angle(a) * (94.0 + (1.0 - step_pop) * 44.0)
+					draw_line(d0, d1, Color(UI.YELLOW, step_pop * 0.85), 3.2, true)
+			draw_set_transform(Vector2.ZERO)
+		elif stage == 4:
+			# Lunar Laundry: buoyant iridescent pastel soap bubbles drifting up from footsteps
+			for b in 6:
+				var ph := fposmod(_time * (0.36 + 0.09 * b) * motion + i * 0.5 + b * 0.41, 1.0)
+				var bx := sin(ph * TAU + b * 1.7 + i * 2.0) * 54.0 * k
+				var by := -ph * (115.0 + load * 45.0) * k
+				var pt := toe + Vector2(bx, by)
+				var rad := (5.0 + float(b % 3) * 3.5 + step_pop * 2.5) * k
+				var col := Color("8ff7ff") if b % 2 == 0 else Color("ffa6d6")
+				var a := sin(ph * PI) * (0.45 + 0.25 * load)
+				draw_circle(pt, rad, Color(col, a * 0.22), true, -1.0, true)
+				draw_arc(pt, rad, 0.0, TAU, 18, Color(col, a), 1.8 * k, true)
+				draw_circle(pt + Vector2(-rad * 0.34, -rad * 0.34), rad * 0.22, Color(UI.PAPER, a * 0.9), true, -1.0, true)
+		elif step_pop > 0.05 and not _quiet:
+			# Stage 1 Earth Mart: subtle warm sole dust puffs on footsteps
+			for d in 3:
+				var a := -PI * (0.25 + 0.25 * float(d)) + float(i) * 0.2
+				var pt := toe + Vector2(cos(a), sin(a) * 0.5) * (66.0 + (1.0 - step_pop) * 34.0) * k
+				draw_circle(pt, (4.0 + (1.0 - step_pop) * 4.5) * k, Color(UI.PAPER, step_pop * 0.24), true, -1.0, true)
 
 
 func _heading_ring(center: Vector2,k: float,tone: Color) -> void:

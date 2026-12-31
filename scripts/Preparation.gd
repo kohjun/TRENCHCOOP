@@ -4,6 +4,7 @@ extends Control
 ## cannot claim a place, seal the coat or start the round.
 const UI = preload("res://scripts/Sticker.gd")
 const Style = preload("res://scripts/CoatStyle.gd")
+const Alien = preload("res://scripts/AlienStyle.gd")
 const BODIES := ["ScoutBody","PickerBody","CaptainBody"]
 const FACES := ["Scout","Picker","Captain"]
 const FLOOR_X := [0.,-1.58,1.58]
@@ -25,6 +26,8 @@ var _reveal := 0.
 var _wrist: Node3D
 var _shadows: Array[Node3D] = []
 var _swatches: Array[Button] = []
+var _skin_btns: Array[Button] = []
+var _eye_btns: Array[Button] = []
 var _roles := preload("res://scripts/RoleBoard.gd").new()
 var _sequence: Tween
 var _target := -1
@@ -200,6 +203,42 @@ func _controls() -> void:
 
 	_page.add_child(_roles)
 
+	var alien_card := _card(1018, 310, 318, 128, Color("#fff8e5f2"))
+	var acol := UI.column(alien_card, 6)
+	UI.label(acol, "내 외계인 꾸미기", 17, UI.PURPLE, true)
+	var s_row := UI.row(acol, 4)
+	s_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.label(s_row, "피부", 14, UI.SOFT).custom_minimum_size.x = 32
+	for si in Alien.SKIN_COLORS.size():
+		var sb := Button.new()
+		sb.custom_minimum_size = Vector2(24, 24)
+		sb.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		sb.tooltip_text = tr(Alien.SKIN_NAMES[si])
+		sb.add_theme_stylebox_override("normal", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		sb.add_theme_stylebox_override("hover", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		sb.add_theme_stylebox_override("pressed", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		sb.add_theme_stylebox_override("focus", UI.box(Color.TRANSPARENT, 12, 2, 0))
+		sb.pressed.connect(_pick_my_skin.bind(si))
+		sb.draw.connect(_draw_skin_dot.bind(sb, si))
+		s_row.add_child(sb)
+		_skin_btns.append(sb)
+	var e_row := UI.row(acol, 4)
+	e_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	UI.label(e_row, "눈빛", 14, UI.SOFT).custom_minimum_size.x = 32
+	for ei in Alien.EYE_COLORS.size():
+		var eb := Button.new()
+		eb.custom_minimum_size = Vector2(24, 24)
+		eb.mouse_default_cursor_shape = CURSOR_POINTING_HAND
+		eb.tooltip_text = tr(Alien.EYE_NAMES[ei])
+		eb.add_theme_stylebox_override("normal", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		eb.add_theme_stylebox_override("hover", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		eb.add_theme_stylebox_override("pressed", UI.box(Color.TRANSPARENT, 12, 0, 0))
+		eb.add_theme_stylebox_override("focus", UI.box(Color.TRANSPARENT, 12, 2, 0))
+		eb.pressed.connect(_pick_my_eye.bind(ei))
+		eb.draw.connect(_draw_eye_dot.bind(eb, ei))
+		e_row.add_child(eb)
+		_eye_btns.append(eb)
+
 	var dock := UI.column(_page,12)
 	dock.position = Vector2(1018,452)
 	dock.size = Vector2(318,281)
@@ -255,6 +294,64 @@ func _controls() -> void:
 		_depart.hide()
 
 
+func _pick_my_skin(skin_idx: int) -> void:
+	SoundFX.play_click()
+	NetworkManager.set_my_alien(skin_idx, Alien.my_eye())
+
+
+func _pick_my_eye(eye_idx: int) -> void:
+	SoundFX.play_click()
+	NetworkManager.set_my_alien(Alien.my_skin(), eye_idx)
+
+
+func _draw_skin_dot(btn: Button, idx: int) -> void:
+	var c := btn.size * 0.5
+	var active := (Alien.my_skin() == idx)
+	if active:
+		btn.draw_circle(c, 12.0, UI.INK)
+		btn.draw_circle(c, 10.3, UI.YELLOW)
+	btn.draw_circle(c, 8.6 if active else 9.6, UI.INK)
+	btn.draw_circle(c, 6.6 if active else 7.5, Alien.SKIN_COLORS[idx])
+	btn.draw_circle(c + Vector2(-2.2, -2.2), 1.9, Color(1, 1, 1, 0.72))
+
+
+func _draw_eye_dot(btn: Button, idx: int) -> void:
+	var c := btn.size * 0.5
+	var active := (Alien.my_eye() == idx)
+	if active:
+		btn.draw_circle(c, 12.0, UI.INK)
+		btn.draw_circle(c, 10.3, UI.YELLOW)
+	btn.draw_circle(c, 8.6 if active else 9.6, Color("18102b"))
+	btn.draw_arc(c + Vector2(0, 0.9), 5.2, 0.15 * PI, 0.85 * PI, 14, Alien.EYE_COLORS[idx], 3.0, true)
+	btn.draw_circle(c + Vector2(-2.4, -2.4), 2.0, UI.PAPER)
+
+
+func _apply_room_aliens() -> void:
+	for b in _skin_btns:
+		b.queue_redraw()
+	for b in _eye_btns:
+		b.queue_redraw()
+	if _people.size() < 3:
+		return
+	# Map chosen role_plan peers first; assign any unseated peers to remaining open mannequins for live preview!
+	var unseated: Array = NetworkManager.peer_names.keys()
+	unseated.sort()
+	for pid in NetworkManager.role_plan:
+		if int(pid) > 0:
+			unseated.erase(int(pid))
+	var dis_skins := [0, 1, 2]
+	for slot in 3:
+		var role_idx: int = NetworkManager.STACK_ORDER[slot]
+		var pid := int(NetworkManager.role_plan[slot]) if slot < NetworkManager.role_plan.size() else 0
+		if pid == 0 and not unseated.is_empty():
+			pid = int(unseated.pop_front())
+		var look := NetworkManager.peer_alien(pid, role_idx) if pid > 0 else Vector2i(role_idx, role_idx)
+		Alien.dress_role_subtree(_people[slot], role_idx, look.x, look.y)
+		dis_skins[role_idx] = look.x
+	if _disguise != null:
+		Alien.dress_disguise(_disguise, dis_skins)
+
+
 func _action(caption: String,cb: Callable,color: Color) -> void:
 	var b := UI.btn(_actions,caption,cb,color,64,26)
 	if color != UI.YELLOW:
@@ -294,6 +391,7 @@ func _refresh() -> void:
 	_roles.refresh(_reduced)
 	if _disguise:
 		Style.dress_trio(_disguise,style)
+	_apply_room_aliens()
 	if _target != n or _sealed != closed:
 		_target = n
 		_animate_stack(n,closed)

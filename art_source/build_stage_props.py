@@ -92,6 +92,41 @@ class MeshBuilder:
         for a, b, c in tris:
             self.indices.extend([base + a, base + b, base + c])
 
+    @staticmethod
+    def _subdivide_profile(profile: List[Tuple[float, float]], steps: int = 3) -> List[Tuple[float, float]]:
+        """Catmull-Rom smooth profile subdivision preserving sharp pole/base endpoints."""
+        n = len(profile)
+        if n < 3 or steps <= 1:
+            return profile
+        out: List[Tuple[float, float]] = [profile[0]]
+        for i in range(n - 1):
+            p0 = profile[max(0, i - 1)]
+            p1 = profile[i]
+            p2 = profile[i + 1]
+            p3 = profile[min(n - 1, i + 2)]
+            # Preserve flat pole caps (r==0) without overshoot
+            if p1[0] < 1e-4 or p2[0] < 1e-4:
+                out.append(p2)
+                continue
+            for s in range(1, steps + 1):
+                t = s / steps
+                t2 = t * t
+                t3 = t2 * t
+                r = 0.5 * (
+                    (2.0 * p1[0])
+                    + (-p0[0] + p2[0]) * t
+                    + (2.0 * p0[0] - 5.0 * p1[0] + 4.0 * p2[0] - p3[0]) * t2
+                    + (-p0[0] + 3.0 * p1[0] - 3.0 * p2[0] + p3[0]) * t3
+                )
+                y = 0.5 * (
+                    (2.0 * p1[1])
+                    + (-p0[1] + p2[1]) * t
+                    + (2.0 * p0[1] - 5.0 * p1[1] + 4.0 * p2[1] - p3[1]) * t2
+                    + (-p0[1] + 3.0 * p1[1] - 3.0 * p2[1] + p3[1]) * t3
+                )
+                out.append((max(0.0, r), y))
+        return out
+
     def add_lathe(
         self,
         profile: List[Tuple[float, float]],
@@ -101,8 +136,12 @@ class MeshBuilder:
         rot=(0, 0, 0),
         scale=(1, 1, 1),
         smooth_profile: bool = True,
+        subdivide: int = 2,
     ):
-        """Revolve a 2D (radius, y) profile around Y axis with outward CCW winding."""
+        """Revolve a 2D (radius, y) profile around Y axis with smooth vinyl-toy normals."""
+        if smooth_profile and subdivide > 1 and len(profile) >= 4:
+            profile = self._subdivide_profile(profile, subdivide)
+        segments = max(segments, 36)
         n_prof = len(profile)
         # Compute 2D outward profile normals
         prof_n = []
@@ -111,7 +150,6 @@ class MeshBuilder:
             r1, y1 = profile[min(n_prof - 1, i + 1)]
             dr = r1 - r0
             dy = y1 - y0
-            # Outward normal for ascending y is (dy, -dr)
             ln = math.hypot(dr, dy)
             if ln < 1e-7:
                 prof_n.append((1.0, 0.0))
@@ -144,14 +182,12 @@ class MeshBuilder:
                 b = i * segments + s2
                 c = (i + 1) * segments + s2
                 d = (i + 1) * segments + s
-                # glTF CCW outward winding: (a, d, c) and (a, c, b) for standard (r*cos, y, r*sin)
                 if r_cur > 1e-5:
                     tris.append((a, c, b))
                 if r_nxt > 1e-5:
                     tris.append((a, d, c))
 
         if not smooth_profile:
-            # Flat-shaded per-triangle copy for crisp edges
             f_verts, f_norms, f_tris = [], [], []
             for a, b, c in tris:
                 va, vb, vc = verts[a], verts[b], verts[c]
@@ -164,16 +200,16 @@ class MeshBuilder:
 
         self._xform_append(verts, norms, tris, color_hex, pos, rot, scale)
 
-    def add_sphere(self, radius: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), segs=20, rings=12):
+    def add_sphere(self, radius: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), segs=36, rings=18):
         prof = []
         for i in range(rings + 1):
             t = -math.pi * 0.5 + math.pi * (i / rings)
             r = max(0.0, math.cos(t) * radius)
             y = math.sin(t) * radius
             prof.append((r, y))
-        self.add_lathe(prof, segs, color_hex, pos, rot, scale)
+        self.add_lathe(prof, segs, color_hex, pos, rot, scale, smooth_profile=True, subdivide=1)
 
-    def add_torus(self, major_r: float, minor_r: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), maj_s=28, min_s=12):
+    def add_torus(self, major_r: float, minor_r: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), scale=(1, 1, 1), maj_s=44, min_s=18):
         verts, norms, tris = [], [], []
         for i in range(maj_s):
             u = (i / maj_s) * math.tau
@@ -196,69 +232,83 @@ class MeshBuilder:
                 tris.append((a, d, c))
         self._xform_append(verts, norms, tris, color_hex, pos, rot, scale)
 
-    def add_rounded_box(self, size, bevel: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0)):
-        """Superellipsoid-like chunky rounded box matching Godot MeshKit.rounded_box."""
-        sx, sy, sz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
-        b = min(bevel, sx * 0.45, sy * 0.45, sz * 0.45)
-        ix, iy, iz = sx - b, sy - b, sz - b
-        # Build by deforming a subdivided unit cube's spherical shell onto box+bevel
-        n = 4
+    def add_rounded_box(self, size, bevel: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), seg: int = 4):
+        """Exact C1-smooth SDF-beveled rounded box matching MeshKit.rounded_box (zero facet kinks)."""
+        hx, hy, hz = size[0] * 0.5, size[1] * 0.5, size[2] * 0.5
+        r = max(0.002, min(bevel, hx - 0.001, hy - 0.001, hz - 0.001))
+        h = (hx, hy, hz)
+        inner_h = (hx - r, hy - r, hz - r)
+
+        axis_coords = []
+        for ax in range(3):
+            inn = inner_h[ax]
+            lst = []
+            for k in range(seg, -1, -1):
+                lst.append(-inn - r * math.tan((k / seg) * math.pi * 0.25))
+            for k in range(0, seg + 1):
+                lst.append(inn + r * math.tan((k / seg) * math.pi * 0.25))
+            axis_coords.append(lst)
+
         verts, norms, tris = [], [], []
+        faces = [(0, 2, 1), (1, 0, 2), (2, 0, 1)]
+        for w, u, v in faces:
+            cu = axis_coords[u]
+            cv = axis_coords[v]
+            eu = [0.0, 0.0, 0.0]
+            eu[u] = 1.0
+            ev = [0.0, 0.0, 0.0]
+            ev[v] = 1.0
+            cross_uv = v_cross(eu, ev)
+            for sgn in (-1.0, 1.0):
+                fn = [0.0, 0.0, 0.0]
+                fn[w] = sgn
+                dot_val = cross_uv[0] * fn[0] + cross_uv[1] * fn[1] + cross_uv[2] * fn[2]
+                ccw_same = dot_val > 0.0
+                base = len(verts)
+                nu, nv = len(cu), len(cv)
+                for j in range(nv):
+                    for i in range(nu):
+                        p = [0.0, 0.0, 0.0]
+                        p[w] = sgn * h[w]
+                        p[u] = cu[i]
+                        p[v] = cv[j]
+                        q = (
+                            max(-inner_h[0], min(inner_h[0], p[0])),
+                            max(-inner_h[1], min(inner_h[1], p[1])),
+                            max(-inner_h[2], min(inner_h[2], p[2])),
+                        )
+                        n = v_norm((p[0] - q[0], p[1] - q[1], p[2] - q[2]))
+                        verts.append((q[0] + n[0] * r, q[1] + n[1] * r, q[2] + n[2] * r))
+                        norms.append(n)
+                for j in range(nv - 1):
+                    for i in range(nu - 1):
+                        a = base + j * nu + i
+                        b0 = a + 1
+                        c = a + nu
+                        d0 = c + 1
+                        if ccw_same:
+                            tris.append((a, b0, c))
+                            tris.append((b0, d0, c))
+                        else:
+                            tris.append((a, c, b0))
+                            tris.append((b0, c, d0))
 
-        def emit_face(u_axis, v_axis, w_axis):
-            base = len(verts)
-            for j in range(n + 1):
-                vv = -1.0 + 2.0 * (j / n)
-                for i in range(n + 1):
-                    uu = -1.0 + 2.0 * (i / n)
-                    d = v_norm((
-                        u_axis[0] * uu + v_axis[0] * vv + w_axis[0],
-                        u_axis[1] * uu + v_axis[1] * vv + w_axis[1],
-                        u_axis[2] * uu + v_axis[2] * vv + w_axis[2],
-                    ))
-                    # Clamp core + add bevel sphere offset
-                    cx = max(-ix, min(ix, d[0] * sx * 1.35))
-                    cy = max(-iy, min(iy, d[1] * sy * 1.35))
-                    cz = max(-iz, min(iz, d[2] * sz * 1.35))
-                    # Blend outward normal smoothly
-                    px = (ix if d[0] > 0 else -ix) * min(1.0, abs(d[0]) * 1.8)
-                    py = (iy if d[1] > 0 else -iy) * min(1.0, abs(d[1]) * 1.8)
-                    pz = (iz if d[2] > 0 else -iz) * min(1.0, abs(d[2]) * 1.8)
-                    px = max(-ix, min(ix, cx))
-                    py = max(-iy, min(iy, cy))
-                    pz = max(-iz, min(iz, cz))
-                    verts.append((px + d[0] * b, py + d[1] * b, pz + d[2] * b))
-                    norms.append(d)
-            for j in range(n):
-                for i in range(n):
-                    a = base + j * (n + 1) + i
-                    b0 = a + 1
-                    c = a + (n + 1) + 1
-                    d0 = a + (n + 1)
-                    tris.append((a, b0, c))
-                    tris.append((a, c, d0))
-
-        # 6 faces with CCW outward winding (u x v = w)
-        emit_face((1, 0, 0), (0, 1, 0), (0, 0, 1))    # +Z
-        emit_face((-1, 0, 0), (0, 1, 0), (0, 0, -1))  # -Z
-        emit_face((0, 0, -1), (0, 1, 0), (1, 0, 0))   # +X
-        emit_face((0, 0, 1), (0, 1, 0), (-1, 0, 0))   # -X
-        emit_face((1, 0, 0), (0, 0, -1), (0, 1, 0))   # +Y
-        emit_face((1, 0, 0), (0, 0, 1), (0, -1, 0))   # -Y
         self._xform_append(verts, norms, tris, color_hex, pos, rot)
 
-    def add_cylinder(self, r_bot: float, r_top: float, height: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), segs=24, bevel=0.02):
+    def add_cylinder(self, r_bot: float, r_top: float, height: float, color_hex: str, pos=(0, 0, 0), rot=(0, 0, 0), segs=36, bevel=0.025):
         h2 = height * 0.5
-        b = min(bevel, height * 0.2, max(r_bot, r_top) * 0.25)
+        b = min(bevel, height * 0.22, max(r_bot, r_top) * 0.28)
         prof = [
             (0.0, -h2),
             (max(0.002, r_bot - b), -h2),
+            (max(0.002, r_bot - b * 0.3), -h2 + b * 0.3),
             (r_bot, -h2 + b),
             (r_top, h2 - b),
+            (max(0.002, r_top - b * 0.3), h2 - b * 0.3),
             (max(0.002, r_top - b), h2),
             (0.0, h2),
         ]
-        self.add_lathe(prof, segs, color_hex, pos, rot)
+        self.add_lathe(prof, segs, color_hex, pos, rot, smooth_profile=True, subdivide=1)
 
     def add_tube_curve(self, points: List[Tuple[float, float, float]], radius: float, color_hex: str, segs=12):
         """Sweep a circular cross-section along a 3D polyline (for curved handles & pipes)."""
@@ -582,16 +632,16 @@ def build_encore_detergent_jug() -> MeshBuilder:
         (0.54, 0.32, 0.0),
     ])
     m.add_tube_curve(handle_pts, 0.095, "f46952", segs=16)
-    # Cute glossy aqua soap bubble cluster resting at the base & shoulder
+    # Cute glossy aqua soap bubble cluster resting cleanly beside base & collar (zero sleeve clipping)
     bubbles = [
-        (-0.62, 0.22, 0.34, 0.23, "61cfc9"),
-        (-0.36, 0.15, 0.52, 0.16, "a0f6ff"),
-        (-0.74, 0.44, 0.16, 0.13, "fff3df"),
-        (0.34, 1.38, 0.30, 0.14, "61cfc9"),
-        (0.20, 1.52, 0.36, 0.09, "a0f6ff"),
+        (-0.76, 0.24, 0.26, 0.22, "61cfc9"),
+        (-0.52, 0.16, 0.56, 0.15, "a0f6ff"),
+        (-0.84, 0.48, 0.12, 0.12, "fff3df"),
+        (0.32, 1.44, 0.34, 0.13, "61cfc9"),
+        (0.18, 1.56, 0.40, 0.085, "a0f6ff"),
     ]
     for bx, by, bz, br, bcol in bubbles:
-        m.add_sphere(br, bcol, pos=(bx, by, bz), segs=18, rings=12)
+        m.add_sphere(br, bcol, pos=(bx, by, bz), segs=28, rings=14)
     return m
 
 
@@ -618,7 +668,7 @@ def validate_glb(path: str) -> None:
 
 
 def render_contact_sheet(builders: List[MeshBuilder], out_png: str) -> None:
-    """Software 3D cel-shaded preview contact sheet so we can visually inspect every GLB."""
+    """Software 3D smooth-normal cel-shaded preview sheet matching cartoon_paint.gdshader."""
     from PIL import Image, ImageDraw
 
     cell = 320
@@ -633,7 +683,6 @@ def render_contact_sheet(builders: List[MeshBuilder], out_png: str) -> None:
     light = v_norm((0.55, 0.72, 0.60))
     for idx, mb in enumerate(builders):
         ox = idx * cell
-        # Bounds & scale
         xs = [p[0] for p in mb.positions]
         ys = [p[1] for p in mb.positions]
         zs = [p[2] for p in mb.positions]
@@ -643,7 +692,6 @@ def render_contact_sheet(builders: List[MeshBuilder], out_png: str) -> None:
         span = max(max(xs) - min(xs), max(ys) - min(ys), max(zs) - min(zs), 0.1)
         scale = (cell * 0.68) / span
 
-        # Rotate slightly for 3/4 hero view
         yaw, pitch = -0.52, 0.28
         tris_draw = []
         for t in range(0, len(mb.indices), 3):
@@ -657,19 +705,25 @@ def render_contact_sheet(builders: List[MeshBuilder], out_png: str) -> None:
                 sy = cell * 0.52 - q[1] * scale
                 pts.append((sx, sy))
                 z_sum += q[2]
-            # Face normal in camera space
-            pa, pb, pc = mb.positions[ia], mb.positions[ib], mb.positions[ic]
-            fn = rot_xyz(v_norm(v_cross(v_sub(pb, pa), v_sub(pc, pa))), pitch, yaw, 0.0)
-            if fn[2] < -0.15:
+            # Evaluate actual exported smooth vertex normals averaged across the triangle
+            na, nb, nc = mb.normals[ia], mb.normals[ib], mb.normals[ic]
+            vn = rot_xyz(v_norm((na[0] + nb[0] + nc[0], na[1] + nb[1] + nc[1], na[2] + nb[2] + nc[2])), pitch, yaw, 0.0)
+            if vn[2] < -0.18:
                 continue
-            ndotl = max(0.0, fn[0] * light[0] + fn[1] * light[1] + fn[2] * light[2])
-            # 3-band cel shade matching cartoon_paint.gdshader
-            band = 1.08 if ndotl > 0.58 else (0.86 if ndotl > 0.22 else 0.58)
+            ndotl = max(0.0, vn[0] * light[0] + vn[1] * light[1] + vn[2] * light[2])
+            rim = max(0.0, 1.0 - max(0.0, vn[2])) ** 3.0 * 0.22
+            # Smooth-stepped cartoon_paint 3-band ramp + gentle sky rim
+            if ndotl > 0.55:
+                band = 1.06
+            elif ndotl > 0.20:
+                band = 0.87
+            else:
+                band = 0.62
             col = mb.colors[ia]
             rgb = (
-                min(255, int(lin_to_srgb(col[0]) * band)),
-                min(255, int(lin_to_srgb(col[1]) * band)),
-                min(255, int(lin_to_srgb(col[2]) * band)),
+                min(255, int(lin_to_srgb(col[0]) * band + rim * 255)),
+                min(255, int(lin_to_srgb(col[1]) * band + rim * 245)),
+                min(255, int(lin_to_srgb(col[2]) * band + rim * 220)),
             )
             tris_draw.append((z_sum / 3.0, pts, rgb))
         tris_draw.sort(key=lambda item: item[0])
@@ -698,8 +752,9 @@ def main():
         validate_glb(out)
         builders.append(mb)
 
-    preview_path = "/home/antigravity/.gemini/jetski/brain/v1/default/jetski_remote_agents_3p_devbox/c7101ed5-c213-4cd7-a4cb-f9c67f804a2d/scratch/stage_props_preview.png"
-    render_contact_sheet(builders, preview_path)
+    preview_path = os.environ.get("STAGE_PROPS_PREVIEW", "")
+    if preview_path:
+        render_contact_sheet(builders, preview_path)
 
 
 if __name__ == "__main__":
