@@ -8,7 +8,14 @@ func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
 	var stage := args[0]
 	var release := args[1]
-	if not ProjectSettings.load_resource_pack(release.path_join("Trenchcoop.pck")):
+	var pack := ""
+	for candidate in ["TRENCHCOOP.exe", "Trenchcoop.exe", "Trenchcoop.pck"]:
+		var full := release.path_join(candidate)
+		if FileAccess.file_exists(full):
+			pack = full
+			break
+	if pack.is_empty() or not ProjectSettings.load_resource_pack(pack):
+		push_error("Could not load exported resource pack from " + release)
 		quit(1)
 		return
 	if not ResourceLoader.exists("res://scenes/Main.tscn") or ResourceLoader.exists("res://scripts/DevCapture.gd"):
@@ -35,13 +42,15 @@ func _initialize() -> void:
 	for id in licenses:
 		notices.store_line("\n" + id + "\n\n" + licenses[id])
 	notices.close()
-	print("Verified %d assets and shaders from the packaged PCK." % checked)
+	print("Verified %d assets and shaders from %s." % [checked, pack.get_file()])
 	quit()
 
 
 func _verify_files(stage: String, folder: String) -> bool:
 	var source := stage.path_join(folder)
 	for dir in DirAccess.get_directories_at(source):
+		if folder == "assets" and dir == "store":
+			continue
 		if not _verify_files(stage, folder.path_join(dir)):
 			return false
 	for file in DirAccess.get_files_at(source):

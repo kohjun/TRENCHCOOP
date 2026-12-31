@@ -59,6 +59,8 @@ var _start_btn: Button
 var _log: RichTextLabel
 var _entry: LineEdit
 var _invite_ip := ""
+var _relay_pill: PanelContainer
+var _relay_pill_lbl: Label
 var _prep: Preparation
 var _voice_status: Label
 
@@ -1237,24 +1239,27 @@ func _room(joining := false) -> void:
 
 
 func _join_form() -> void:
-	var list := _panel("room","친구와 잠입   /   3인",670,"menu_crew")
+	var list := _panel("room","친구와 잠입   /   2~3인",704,"menu_crew")
 	var host := UI.row(list)
 	_name_field = UI.entry(host,"내 이름",GameProfile.setting("name",""),12)
-	_name_field.custom_minimum_size.x = 316
-	UI.btn(host,"방 만들기",_connect_room.bind(true),UI.MINT)
+	_name_field.custom_minimum_size.x = 248 if not NetworkManager.steam.available else 188
+	var host_btn := UI.btn(host,"방 만들기",_connect_room.bind(true,false,not NetworkManager._loopback),UI.MINT)
+	host_btn.tooltip_text = tr("인터넷 방을 열어요. 포트포워딩 없이 6자리 코드로 어디서나 참가할 수 있어요.")
+	var lan_btn := UI.btn(host,"LAN 방",_connect_room.bind(true,false,false),UI.PAPER,50,19)
+	lan_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	lan_btn.tooltip_text = tr("같은 공유기(Wi-Fi)나 한 PC에서 인터넷 없이 직접 연결해요.")
 	if NetworkManager.steam.available:
-		_name_field.custom_minimum_size.x = 210
-		UI.btn(host,Internet.copy("steam_host"),_connect_room.bind(true,true),UI.SKY,50,19)
-	UI.label(list,"초대받았다면",23)
+		UI.btn(host,Internet.copy("steam_host"),_connect_room.bind(true,true,false),UI.SKY,50,19)
+	UI.label(list,"방 코드로 바로 참가",23)
 	var direct := UI.row(list)
-	_address = UI.entry(direct,"초대 문구 전체 또는 방장 IP",_last_address,128)
-	_address.custom_minimum_size.x = 303
+	_code = UI.entry(direct,"코드 6자리",_last_code,6)
+	_code.custom_minimum_size.x = 166
+	_code.text_submitted.connect(func(_text: String): _connect_room(false))
+	_address = UI.entry(direct,"직접 IP 또는 초대 문구 (선택)",_last_address,128)
+	_address.custom_minimum_size.x = 292
 	_address.text_submitted.connect(func(_text: String): _connect_room(false))
 	UI.btn(direct,"붙여넣기",_paste_invite,UI.PAPER,48,19).size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	_code = UI.entry(direct,"코드 6자리",_last_code,6)
-	_code.custom_minimum_size.x = 140
-	_code.text_submitted.connect(func(_text: String): _connect_room(false))
-	UI.label(list,"같은 네트워크에서는 코드만, IP로 연결할 때는 코드도 입력해요.",18,UI.SOFT)
+	UI.label(list,"6자리 코드만 입력하면 다른 집·같은 공유기·한 PC 어디서나 바로 참가해요.",18,UI.SOFT)
 	var actions := UI.row(list)
 	UI.btn(actions,"주변 방 찾기",_search,UI.SKY,50,21)
 	if not NetworkManager.retry_invite.is_empty():
@@ -1269,7 +1274,7 @@ func _join_form() -> void:
 func _paste_invite() -> void:
 	var copied := DisplayServer.clipboard_get().strip_edges()
 	if NetworkManager._valid_code(copied.to_upper()):
-		_code.text = copied
+		_code.text = copied.to_upper()
 		_address.clear()
 	elif copied.begins_with("TC1|") or copied.get_slice(":",0).is_valid_ip_address():
 		_address.text = copied
@@ -1322,8 +1327,12 @@ func _pick_room(address: String, port: int) -> void:
 
 func _retry_room() -> void:
 	if not NetworkManager.retry_invite.is_empty():
-		_address.text = NetworkManager.retry_invite
-		_code.clear()
+		if NetworkManager._valid_code(NetworkManager.retry_invite.to_upper()):
+			_code.text = NetworkManager.retry_invite.to_upper()
+			_address.clear()
+		else:
+			_address.text = NetworkManager.retry_invite
+			_code.clear()
 		_connect_room(false)
 
 
@@ -1337,7 +1346,7 @@ func _steam_invite(id: int) -> void:
 	_status_changed(Internet.copy("steam_received"))
 
 
-func _connect_room(host: bool, use_steam := false) -> void:
+func _connect_room(host: bool, use_steam := false, use_relay := false) -> void:
 	var nickname := _name_field.text.strip_edges()
 	GameProfile.set_option("name",nickname)
 	_last_address = _address.text.strip_edges()
@@ -1348,7 +1357,7 @@ func _connect_room(host: bool, use_steam := false) -> void:
 	_notice.text = ""
 	var err: Error
 	if host:
-		err = NetworkManager.host_game(NetworkManager.DEFAULT_PORT,nickname,main.difficulty,use_steam)
+		err = NetworkManager.host_game(NetworkManager.DEFAULT_PORT,nickname,main.difficulty,use_steam,use_relay)
 	elif _last_address.begins_with("Steam/"):
 		var id := NetworkManager.steam.launch_lobby(PackedStringArray(["+connect_lobby",_last_address.trim_prefix("Steam/")]))
 		err = NetworkManager.join_steam(id,nickname)
@@ -1371,11 +1380,28 @@ func _cancel_join() -> void:
 func _waiting_room() -> void:
 	var host := multiplayer.is_server()
 	var list := _panel("room","잠입 대기실",974,"menu_crew")
+	_relay_pill = null
+	_relay_pill_lbl = null
 	UI.image(list.get_child(0),"check_done",31)
 	_count = UI.label(list.get_child(0),"",24,UI.PURPLE)
 	if host and NetworkManager.via_steam:
 		var action := UI.btn(list,Internet.copy("steam_send"),NetworkManager.steam.invite,UI.MINT,48,21)
 		action.disabled = NetworkManager.steam.lobby == 0
+	elif host and NetworkManager.via_relay:
+		var invite := UI.row(list)
+		UI.label(invite,"방 코드",20,UI.SOFT)
+		var code_lbl := UI.label(invite,NetworkManager.room_code,33,UI.PURPLE)
+		code_lbl.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+		code_lbl.custom_minimum_size.x = 160
+		_relay_pill = PanelContainer.new()
+		_relay_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		invite.add_child(_relay_pill)
+		_relay_pill_lbl = UI.label(_relay_pill,"",16,UI.INK,true)
+		_update_relay_pill()
+		UI.btn(invite,"코드 복사",_copy_invite,UI.MINT,48,21)
+		var to_lan := UI.btn(invite,"LAN 전환",_switch_to_lan,UI.PAPER,48,18)
+		to_lan.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		to_lan.tooltip_text = tr("인터넷 중계 대신 같은 네트워크(LAN) 직접 연결로 방을 다시 열어요.")
 	elif host:
 		var invite := UI.row(list)
 		UI.label(invite,"초대 코드",20,UI.SOFT)
@@ -1411,6 +1437,30 @@ func _waiting_room() -> void:
 	_update_roster()
 	if host and not _notice.text.is_empty():
 		_status.text = _notice.text
+
+
+func _update_relay_pill() -> void:
+	if not is_instance_valid(_relay_pill) or not is_instance_valid(_relay_pill_lbl):
+		return
+	if NetworkManager.relay_ready:
+		_relay_pill.add_theme_stylebox_override("panel", UI.box(UI.MINT, 14, 2, 7))
+		_relay_pill_lbl.text = tr("온라인 방 열림 · 어디서나 코드 접속")
+	elif not NetworkManager.relay_error.is_empty():
+		_relay_pill.add_theme_stylebox_override("panel", UI.box(UI.CORAL, 14, 2, 7))
+		_relay_pill_lbl.text = tr("중계 연결 실패 · LAN 전환 권장")
+	else:
+		_relay_pill.add_theme_stylebox_override("panel", UI.box(UI.YELLOW, 14, 2, 7))
+		_relay_pill_lbl.text = tr("온라인 방 여는 중…")
+
+
+func _switch_to_lan() -> void:
+	var nickname := str(NetworkManager.peer_names.get(1, GameProfile.setting("name", "")))
+	var level := NetworkManager.difficulty
+	_opening = true
+	var err := NetworkManager.host_game(NetworkManager.DEFAULT_PORT, nickname, level, false, false)
+	_opening = false
+	if err == OK:
+		_waiting_room()
 
 
 func _build_room_alien_picker(parent: Control) -> void:
@@ -1458,12 +1508,17 @@ func _draw_peer_alien_badge(canvas: Control, skin_idx: int, eye_idx: int) -> voi
 
 func _copy_invite() -> void:
 	DisplayServer.clipboard_set(NetworkManager.invite_string(_invite_ip))
-	_status.text = "초대 문구를 복사했어요. 친구 두 명에게 보내 주세요."
+	if NetworkManager.via_relay:
+		_status.text = tr("방 코드 %s를 복사했어요. 친구에게 보내 주세요.") % NetworkManager.room_code
+	else:
+		_status.text = "초대 문구를 복사했어요. 친구 두 명에게 보내 주세요."
 
 
 func _refresh_invite() -> void:
 	if _page == "internet":
 		_internet_panel()
+	elif _page == "room" and NetworkManager.via_relay and multiplayer.is_server():
+		_update_relay_pill()
 	elif _page == "room" and NetworkManager.via_steam and multiplayer.is_server():
 		_notice.text = ""
 		_waiting_room()

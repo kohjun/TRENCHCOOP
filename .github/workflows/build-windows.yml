@@ -1,0 +1,201 @@
+name: Build Windows Standalone EXE
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to publish/update"
+        default: "v0.9-demo"
+        required: true
+      publish_release:
+        description: "Publish TRENCHCOOP.exe to GitHub Releases"
+        type: boolean
+        default: true
+  push:
+    branches:
+      - feat/totally-earthling
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    env:
+      GODOT_VER: "4.7.2-stable"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify asset inventory
+        run: python tools/goal_inventory.py
+
+      - name: Cache Godot 4.7.2 editor and Windows release template
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: .godot-toolchain
+          key: godot-4.7.2-win64-v1
+
+      - name: Download Godot 4.7.2 editor and Windows export template
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $ProgressPreference = "SilentlyContinue"
+          $dir = New-Item -ItemType Directory -Path ".godot-toolchain" -Force
+          $ver = $env:GODOT_VER
+          $base = "https://github.com/godotengine/godot/releases/download/$ver"
+          $edZip = "$dir/godot_win64.zip"
+          $tpZip = "$dir/export_templates.tpz"
+
+          Write-Host "Downloading Godot $ver Windows editor..."
+          Invoke-WebRequest -Uri "$base/Godot_v${ver}_win64.exe.zip" -OutFile $edZip
+          Expand-Archive -Path $edZip -DestinationPath $dir -Force
+          Remove-Item $edZip -Force
+
+          Write-Host "Downloading Godot $ver export templates..."
+          Invoke-WebRequest -Uri "$base/Godot_v${ver}_export_templates.tpz" -OutFile $tpZip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $tpZip).Path)
+          try {
+            $entry = $zip.Entries | Where-Object { $_.FullName -like "*windows_release_x86_64.exe" } | Select-Object -First 1
+            if (!$entry) { throw "windows_release_x86_64.exe not found inside export templates archive." }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $dir.FullName "windows_release_x86_64.exe"), $true)
+          } finally {
+            $zip.Dispose()
+          }
+          Remove-Item $tpZip -Force
+          Get-ChildItem $dir
+
+      - name: Import project and run multiplayer verification tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $console = (Resolve-Path ".godot-toolchain/Godot_v4.7.2-stable_win64_console.exe").Path
+          New-Item -ItemType Directory -Path ".build/logs" -Force | Out-Null
+
+          Write-Host "Importing project for headless tests..."
+          & $console --headless --import --quit
+          if ($LASTEXITCODE -ne 0) { throw "Godot import failed ($LASTEXITCODE)" }
+
+          Write-Host "Running OnlineInvites regression test..."
+          & $console --headless res://tests/OnlineInvites.tscn
+          if ($LASTEXITCODE -ne 0) { throw "OnlineInvites failed ($LASTEXITCODE)" }
+
+          function Invoke-RelaySuite([string]$Label, [int]$Players, [string]$RelayUrl) {
+            Write-Host "=== $Label ($Players players) ==="
+            $markerDir = New-Item -ItemType Directory -Path ".build/relay-$Label-$([guid]::NewGuid())" -Force
+            if ($RelayUrl) { $env:TRENCHCOOP_RELAY = $RelayUrl } else { Remove-Item Env:TRENCHCOOP_RELAY -ErrorAction SilentlyContinue }
+            $seats = if ($Players -ge 3) { @("host", "guest1", "guest2") } else { @("host", "guest1") }
+            $procs = @()
+            foreach ($s in $seats) {
+              $outLog = ".build/logs/${Label}_${s}.out.log"
+              $errLog = ".build/logs/${Label}_${s}.err.log"
+              $p = Start-Process -FilePath $console -ArgumentList @("--headless", "res://tests/RelayFlow.tscn", "--", $s, $markerDir.FullName, "$Players") -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog -WindowStyle Hidden
+              $procs += [PSCustomObject]@{ Seat = $s; Proc = $p; Out = $outLog; Err = $errLog }
+            }
+            $failed = $false
+            foreach ($item in $procs) {
+              if (!$item.Proc.WaitForExit(45000)) {
+                $item.Proc.Kill()
+                Write-Host "TIMEOUT: $Label $($item.Seat)"
+                $failed = $true
+              } elseif ($item.Proc.ExitCode -ne 0) {
+                Write-Host "EXIT $($item.Proc.ExitCode): $Label $($item.Seat)"
+                $failed = $true
+              }
+              Write-Host "--- $Label $($item.Seat) stdout ---"
+              if (Test-Path $item.Out) { Get-Content $item.Out }
+              if ((Test-Path $item.Err) -and (Get-Item $item.Err).Length -gt 0) {
+                Write-Host "--- $Label $($item.Seat) stderr ---"
+                Get-Content $item.Err
+              }
+            }
+            Remove-Item Env:TRENCHCOOP_RELAY -ErrorAction SilentlyContinue
+            if ($failed) { throw "$Label failed!" }
+          }
+
+          $broker = Start-Process -FilePath "python" -ArgumentList @("tools/mock_mqtt_ws.py", "18884") -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 1
+          try {
+            Invoke-RelaySuite -Label "local-3p" -Players 3 -RelayUrl "ws://127.0.0.1:18884/mqtt"
+          } finally {
+            if ($broker -and !$broker.HasExited) { $broker.Kill() }
+          }
+
+          Invoke-RelaySuite -Label "live-public-2p" -Players 2 -RelayUrl ""
+
+      - name: Build and verify standalone TRENCHCOOP.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $console  = (Resolve-Path ".godot-toolchain/Godot_v4.7.2-stable_win64_console.exe").Path
+          $template = (Resolve-Path ".godot-toolchain/windows_release_x86_64.exe").Path
+          .\tools\build_windows.ps1 -Godot $console -Template $template
+          Get-ChildItem builds/TRENCHCOOP, builds/*.zip
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: TRENCHCOOP-Windows-x64
+          path: |
+            builds/TRENCHCOOP/TRENCHCOOP.exe
+            builds/TRENCHCOOP-Windows-x64.zip
+          retention-days: 30
+
+      - name: Publish standalone TRENCHCOOP.exe to GitHub Releases
+        if: github.event_name == 'push' || inputs.publish_release == true
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $inputTag = "${{ inputs.release_tag }}"
+          if ($inputTag -ne "") {
+            $tag = $inputTag
+          } elseif ($env:GITHUB_REF_TYPE -eq "tag") {
+            $tag = $env:GITHUB_REF_NAME
+          } else {
+            $tag = "v0.9-demo"
+          }
+          $exe = "builds/TRENCHCOOP/TRENCHCOOP.exe"
+          $zip = "builds/TRENCHCOOP-Windows-x64.zip"
+          $sizeMB = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          $notesLines = @(
+            "## TRENCHCOOP Windows Standalone Build ($tag)",
+            "",
+            "### 바로 실행하기 (단일 파일)",
+            "- **``TRENCHCOOP.exe``** (${sizeMB} MB) 파일 **1개만 내려받아 실행**하면 됩니다. (모든 에셋 내장 · 별도 ``.pck`` / 설치 불필요)",
+            "- 매뉴얼·라이선스 포함본이 필요하면 ``TRENCHCOOP-Windows-x64.zip``을 받으세요.",
+            "",
+            "### 친구와 함께 플레이 (포트포워딩·Steam 불필요)",
+            "1. 방장이 **친구와 잠입 → 방 만들기**를 눌러 **6자리 방 코드**를 생성하고 복사합니다.",
+            "2. 친구(1~2명)가 각자 ``TRENCHCOOP.exe``에서 **친구와 잠입 → 코드 6자리 입력 → 참가**를 누릅니다.",
+            "3. **다른 집(인터넷), 같은 Wi-Fi, 한 PC 여러 창** 어디서나 6자리 코드만으로 바로 함께 플레이할 수 있습니다. (인터넷 없이 같은 Wi-Fi에서만 하려면 **LAN 방** 사용)",
+            "",
+            "### 이번 빌드 주요 포함 사항",
+            "- 6자리 방 코드 기반 제로 설정 온라인 릴레이 멀티플레이 (자동 백업 서버 전환 + LAN 바로가기)",
+            "- ``TRENCHCOOP`` 공식 타이틀·로고 & 3인방(누리·모아·두리) 개별 피부/눈동자 커스터마이징",
+            "- 2인 듀오 / 3인 트리오 협동, F~S 랭크 보상 & 결과창 3D 폴라로이드"
+          )
+          $notesFile = ".build/release_notes.md"
+          [IO.File]::WriteAllText($notesFile, ($notesLines -join "`n"), [Text.UTF8Encoding]::new($false))
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $exe $zip --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+            gh release edit $tag --title "TRENCHCOOP $tag (Windows Standalone)" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
+          } else {
+            gh release create $tag $exe $zip --title "TRENCHCOOP $tag (Windows Standalone)" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
+          }

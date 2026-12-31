@@ -122,6 +122,9 @@ var _prev_phys_pos := Vector3.ZERO
 var _prev_phys_yaw := 0.0
 var _last_sim_pos := Vector3.ZERO
 var _last_sim_yaw := 0.0
+var _relay_sync_cd := 0.0
+var _relay_last_legs_sig := Vector4i(99, 99, 99, 99)
+var _relay_last_tucked := false
 
 const MeshKit = preload("res://scripts/MeshKit.gd")
 
@@ -1433,18 +1436,38 @@ func _physics_process(delta: float) -> void:
 			local_move = dev_force_move
 		_simulate_host(local_move, local_sprint, local_stance, local_tucked, delta, local_side)
 		if not NetworkManager.is_solo and multiplayer.multiplayer_peer != null:
-			_rpc_sync_state.rpc(
-				round_id, global_position, rotation.y, mustache_glitch, eye_glitch, mouth_glitch,
-				height_offset, _stance_target, arm_reach, arms_tucked, head_yaw_offset
-			)
+			var send_state := true
+			if NetworkManager.via_relay:
+				_relay_sync_cd -= delta
+				if _relay_sync_cd > 0.0:
+					send_state = false
+				else:
+					_relay_sync_cd = 0.04
+			if send_state:
+				_rpc_sync_state.rpc(
+					round_id, global_position, rotation.y, mustache_glitch, eye_glitch, mouth_glitch,
+					height_offset, _stance_target, arm_reach, arms_tucked, head_yaw_offset
+				)
 
 	else:
-		if owns_legs:
-			_rpc_send_legs_input.rpc_id(1, round_id, local_move, local_sprint, local_stance, local_side)
-		if owns_arms:
-			_rpc_send_arms_input.rpc_id(1, round_id, local_tucked)
-		if owns_head:
-			_rpc_send_head_yaw.rpc_id(1, round_id, head_yaw_offset)
+		var send_input := true
+		if NetworkManager.via_relay:
+			_relay_sync_cd -= delta
+			var legs_sig := Vector4i(signi(int(roundf(local_move.y * 10.0))), int(local_sprint), local_stance, local_side)
+			var changed := (owns_legs and legs_sig != _relay_last_legs_sig) or (owns_arms and local_tucked != _relay_last_tucked)
+			if _relay_sync_cd <= 0.0 or changed:
+				_relay_sync_cd = 0.04
+				_relay_last_legs_sig = legs_sig
+				_relay_last_tucked = local_tucked
+			else:
+				send_input = false
+		if send_input:
+			if owns_legs:
+				_rpc_send_legs_input.rpc_id(1, round_id, local_move, local_sprint, local_stance, local_side)
+			if owns_arms:
+				_rpc_send_arms_input.rpc_id(1, round_id, local_tucked)
+			if owns_head:
+				_rpc_send_head_yaw.rpc_id(1, round_id, head_yaw_offset)
 		_step_guest_snapshot(delta)
 		_client_side_cues()
 

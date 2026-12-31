@@ -15,6 +15,7 @@ const Alien = preload("res://scripts/AlienStyle.gd")
 const Lan = preload("res://scripts/LanRooms.gd")
 const Internet = preload("res://scripts/InternetInvite.gd")
 const SteamBridge = preload("res://scripts/SteamRooms.gd")
+const RelayPeer = preload("res://scripts/OnlineRelayPeer.gd")
 const CODE_ALPHABET := "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const ROLE_NAMES := {
 	Role.HEAD: "상단 · 머리 (눈 · 외형 단서 · 직원 앞 표정 고치기)",
@@ -68,6 +69,9 @@ var _lan: Lan
 var _port := DEFAULT_PORT
 var _pending_name := ""
 var _pending_code := ""
+var _lan_race := false
+var _lan_race_name := ""
+var _lan_race_code := ""
 var _reserved: Dictionary = {}
 var _join_timeout := 0.0
 var _loopback := false
@@ -76,6 +80,10 @@ var _stack_revision := 0
 var internet := Internet.new()
 var steam := SteamBridge.new()
 var via_steam := false
+var via_relay := false
+var relay_ready := false
+var relay_error := ""
+var _relay_peer: RelayPeer
 var retry_invite := ""
 var _active_invite := ""
 enum Entry { QUICK, REHEARSE, DEPART, LAUNDRY }
@@ -109,6 +117,8 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	if via_relay and multiplayer.multiplayer_peer != null:
+		multiplayer.multiplayer_peer.close()
 	steam.close()
 	internet.finish()
 
@@ -124,7 +134,7 @@ func _process(delta: float) -> void:
 			_on_connection_failed()
 	if searching:
 		_poll_rooms()
-	elif not is_solo and not via_steam and not match_active and not preparing and multiplayer.is_server():
+	elif not is_solo and not via_steam and not via_relay and not match_active and not preparing and multiplayer.is_server():
 		_lan.respond(_port, peer_names[1], peer_roles.size(), difficulty)
 
 
@@ -146,19 +156,21 @@ func local_addresses() -> PackedStringArray:
 func invite_string(address: String = "") -> String:
 	if is_solo or via_steam or not multiplayer.is_server() or room_code.is_empty():
 		return ""
+	if via_relay:
+		return room_code
 	if address.is_empty():
 		address = local_addresses()[0]
 	return "TC1|%s|%d|%s" % [address, _port, room_code]
 
 
 func open_internet() -> Error:
-	if _loopback or via_steam or is_solo or preparing or match_active or not multiplayer.is_server():
+	if _loopback or via_steam or via_relay or is_solo or preparing or match_active or not multiplayer.is_server():
 		return ERR_UNAVAILABLE
 	return internet.request(_port)
 
 
 func internet_invite() -> String:
-	if internet.state != Internet.State.READY or is_solo or via_steam or not multiplayer.is_server():
+	if internet.state != Internet.State.READY or is_solo or via_steam or via_relay or not multiplayer.is_server():
 		return ""
 	return "TC1|%s|%d|%s" % [internet.address,internet.port,room_code]
 
@@ -222,6 +234,7 @@ func _search(port: int, code: String, nickname: String) -> Error:
 		status_changed.emit("주변 방을 찾을 수 없습니다. 초대 문구로 참가하세요.")
 		return err
 	searching = true
+	_lan_race = false
 	_pending_code = code
 	_pending_name = nickname
 	status_changed.emit("같은 네트워크에서 방을 찾는 중…")
@@ -233,12 +246,26 @@ func stop_search() -> void:
 	if searching:
 		_lan.close()
 		searching = false
-		_pending_code = ""
+		if _lan_race:
+			_lan_race = false
+			_lan_race_code = ""
+			_lan_race_name = ""
+		else:
+			_pending_code = ""
 
 
 func _poll_rooms() -> void:
 	var changed := false
 	for entry in _lan.find_rooms():
+		if _lan_race:
+			if via_relay and peer_roles.is_empty():
+				var target_name := _lan_race_name
+				var target_code := _lan_race_code
+				stop_search()
+				join_game(entry.address, entry.port, target_name, target_code)
+			else:
+				stop_search()
+			return
 		if not _pending_code.is_empty():
 			join_game(entry.address, entry.port, _pending_name, _pending_code)
 			return
@@ -251,6 +278,9 @@ func _poll_rooms() -> void:
 			rooms[existing] = entry
 			changed = true
 	if _lan.expired():
+		if _lan_race:
+			stop_search()
+			return
 		var by_code := not _pending_code.is_empty()
 		stop_search()
 		if by_code:
@@ -287,10 +317,13 @@ func _start_local(start_role: int, route: Entry, with_bots: bool) -> void:
 	game_started.emit()
 
 
-func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: int = 0, use_steam := false) -> Error:
+func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: int = 0, use_steam := false, use_relay := false) -> Error:
 	if port < 1 or port > 65534:
 		return ERR_INVALID_PARAMETER
 	leave_session()
+	var code := ""
+	for byte in Crypto.new().generate_random_bytes(6):
+		code += CODE_ALPHABET[byte % CODE_ALPHABET.length()]
 	if use_steam:
 		var relay := steam.make_peer()
 		if not relay:
@@ -298,6 +331,19 @@ func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: 
 			return ERR_UNAVAILABLE
 		_net.multiplayer_peer = relay
 		via_steam = true
+	elif use_relay:
+		var rpeer := RelayPeer.new()
+		rpeer.relay_ready.connect(_on_relay_ready)
+		rpeer.relay_failed.connect(_on_relay_failed)
+		var err := rpeer.create_host(code)
+		if err != OK:
+			status_changed.emit("인터넷 중계 서버에 연결할 수 없어요. 'LAN 방'을 이용해 보세요.")
+			return err
+		_relay_peer = rpeer
+		via_relay = true
+		relay_ready = false
+		relay_error = ""
+		_net.multiplayer_peer = rpeer
 	else:
 		var peer := ENetMultiplayerPeer.new()
 		if _loopback:
@@ -312,8 +358,7 @@ func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: 
 	solo_strict_controls = true
 	difficulty = clampi(level, 0, 3)
 	_port = port
-	for byte in Crypto.new().generate_random_bytes(6):
-		room_code += CODE_ALPHABET[byte % CODE_ALPHABET.length()]
+	room_code = code
 	coat_style = Style.selected()
 	local_role = UNASSIGNED
 	peer_roles = {1: UNASSIGNED}
@@ -323,10 +368,66 @@ func host_game(port: int = DEFAULT_PORT, player_name: String = "방장", level: 
 	if via_steam:
 		steam.host(room_code)
 		status_changed.emit(Internet.copy("steam_creating"))
+	elif via_relay:
+		status_changed.emit("온라인 방 여는 중…")
 	elif _lan.listen(port, room_code) != OK:
 		status_changed.emit("주변 방 검색을 사용할 수 없어요. 초대 문구를 보내세요.")
 	else:
 		status_changed.emit("친구 두 명에게 초대 문구를 보내세요.")
+	peers_changed.emit()
+	return OK
+
+
+func _on_relay_ready(_endpoint: String) -> void:
+	if is_solo or not via_relay:
+		return
+	relay_ready = true
+	relay_error = ""
+	if multiplayer.is_server():
+		status_changed.emit(tr("온라인 방 열림! 친구에게 코드 %s를 알려주세요.") % room_code)
+		invitation_changed.emit()
+
+
+func _on_relay_failed(reason: String) -> void:
+	if is_solo or not via_relay:
+		return
+	relay_ready = false
+	relay_error = reason
+	if multiplayer.is_server():
+		invitation_changed.emit()
+
+
+func join_relay(code: String, player_name: String = "외계인", also_probe_lan := false, lan_port: int = DEFAULT_PORT) -> Error:
+	code = code.strip_edges().to_upper()
+	if not _valid_code(code):
+		status_changed.emit("방장이 알려준 여섯 자리 코드를 입력하세요.")
+		return ERR_INVALID_PARAMETER
+	leave_session()
+	var rpeer := RelayPeer.new()
+	rpeer.relay_ready.connect(_on_relay_ready)
+	rpeer.relay_failed.connect(_on_relay_failed)
+	var err := rpeer.create_client(code)
+	if err != OK:
+		status_changed.emit("인터넷 중계 서버에 연결할 수 없어요. 인터넷 연결을 확인하세요.")
+		return err
+	_relay_peer = rpeer
+	via_relay = true
+	relay_ready = false
+	relay_error = ""
+	_net.multiplayer_peer = rpeer
+	is_solo = false
+	solo_strict_controls = true
+	_pending_name = _clean_name(player_name)
+	_pending_code = code
+	_active_invite = code
+	_join_timeout = 13.0
+	if also_probe_lan and lan_port >= 1 and lan_port <= 65534:
+		if _lan.search(code, lan_port + 1) == OK:
+			searching = true
+			_lan_race = true
+			_lan_race_name = player_name
+			_lan_race_code = code
+	status_changed.emit("방 코드로 연결 중…")
 	peers_changed.emit()
 	return OK
 
@@ -343,6 +444,7 @@ func _valid_code(code: String) -> bool:
 func join_game(address: String = "", port: int = DEFAULT_PORT, player_name: String = "외계인", code: String = "") -> Error:
 	address = address.strip_edges()
 	code = code.strip_edges().to_upper()
+	var use_online_code := (not _loopback) or (not RelayPeer.configured_relays().is_empty())
 	if address.contains("|"):
 		var parts := address.split("|")
 		if parts.size() != 4 or parts[0] != "TC1" or not parts[2].is_valid_int():
@@ -352,8 +454,12 @@ func join_game(address: String = "", port: int = DEFAULT_PORT, player_name: Stri
 		port = parts[2].to_int()
 		code = parts[3].to_upper()
 	elif _valid_code(address.to_upper()):
+		if use_online_code:
+			return join_relay(address.to_upper(), player_name, not _loopback, port)
 		return _search(port, address.to_upper(), player_name)
 	elif address.is_empty() and _valid_code(code):
+		if use_online_code:
+			return join_relay(code, player_name, not _loopback, port)
 		return _search(port, code, player_name)
 	elif address.count(":") == 1:
 		var raw_port := address.get_slice(":", 1)
@@ -389,6 +495,15 @@ func leave_session() -> void:
 	internet.close()
 	steam.close()
 	via_steam = false
+	if _relay_peer != null:
+		if _relay_peer.relay_ready.is_connected(_on_relay_ready):
+			_relay_peer.relay_ready.disconnect(_on_relay_ready)
+		if _relay_peer.relay_failed.is_connected(_on_relay_failed):
+			_relay_peer.relay_failed.disconnect(_on_relay_failed)
+		_relay_peer = null
+	via_relay = false
+	relay_ready = false
+	relay_error = ""
 	_active_invite = ""
 	retry_invite = ""
 	var had_stack := preparing or not stack_ids.is_empty()
@@ -583,13 +698,27 @@ func _on_peer_disconnected(id: int) -> void:
 func _on_connection_failed() -> void:
 	if not is_solo:
 		var previous := _active_invite
+		var was_relay := via_relay
+		var err_kind := relay_error
 		leave_session()
 		retry_invite = previous
-		status_changed.emit("연결 시간이 초과됐어요. 같은 네트워크와 초대 문구를 확인하세요.")
+		if was_relay and err_kind == "no_room":
+			status_changed.emit("코드에 맞는 온라인 방을 찾지 못했어요. 방 코드를 다시 확인하세요.")
+		elif was_relay and err_kind == "rejected":
+			status_changed.emit("방이 가득 찼거나 이미 작전을 시작했어요.")
+		elif was_relay and not err_kind.is_empty():
+			status_changed.emit("인터넷 중계 서버에 연결할 수 없어요. 인터넷 연결을 확인하거나 LAN 방을 이용하세요.")
+		elif was_relay:
+			status_changed.emit("코드에 맞는 온라인 방을 찾지 못했어요. 방 코드를 다시 확인하세요.")
+		else:
+			status_changed.emit("연결 시간이 초과됐어요. 같은 네트워크와 초대 문구를 확인하세요.")
 
 
 func _on_server_disconnected() -> void:
-	_interrupt_session("방장과의 연결이 끊어졌습니다.")
+	if via_relay and multiplayer.is_server():
+		_interrupt_session("인터넷 중계 서버에 연결할 수 없어요. 'LAN 방'으로 같은 네트워크에서 플레이하세요.")
+	else:
+		_interrupt_session("방장과의 연결이 끊어졌습니다.")
 
 
 func _interrupt_session(reason: String) -> void:
@@ -708,6 +837,8 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 	var my_id := multiplayer.get_unique_id()
 	if peer_roles.has(my_id):
 		_join_timeout = 0.0
+		if _lan_race:
+			stop_search()
 		local_role = peer_roles[my_id]
 		var desired := Vector2i(Alien.my_skin(), Alien.my_eye())
 		if not multiplayer.is_server() and peer_aliens.get(my_id) != desired:
@@ -716,7 +847,7 @@ func _rpc_sync_roster(roles: Dictionary, names: Dictionary, readiness: Dictionar
 		if multiplayer.is_server():
 			if via_steam:
 				steam.set_joinable(true)
-			else:
+			elif not via_relay:
 				_lan.listen(_port, room_code)
 		preparation_changed.emit()
 		regrouped.emit()
