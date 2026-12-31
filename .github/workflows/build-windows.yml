@@ -82,13 +82,28 @@ jobs:
           $console = (Resolve-Path ".godot-toolchain/Godot_v4.7.2-stable_win64_console.exe").Path
           New-Item -ItemType Directory -Path ".build/logs" -Force | Out-Null
 
+          function Emit-Annotation([string]$Kind, [string]$Title, [string]$Text) {
+            $clean = ($Text -replace "`r", "") -replace "`n", "%0A"
+            if ($clean.Length -gt 3500) { $clean = $clean.Substring($clean.Length - 3500) }
+            Write-Host "::${Kind} title=${Title}::${clean}"
+          }
+
           Write-Host "Importing project for headless tests..."
-          & $console --headless --import --quit
-          if ($LASTEXITCODE -ne 0) { throw "Godot import failed ($LASTEXITCODE)" }
+          $impOut = & $console --headless --import 2>&1 | Out-String
+          Write-Host $impOut
+          if ($LASTEXITCODE -ne 0) {
+            Emit-Annotation "error" "GodotImportFailed" "exit=$LASTEXITCODE`n$impOut"
+            throw "Godot import failed ($LASTEXITCODE)"
+          }
 
           Write-Host "Running OnlineInvites regression test..."
-          & $console --headless res://tests/OnlineInvites.tscn
-          if ($LASTEXITCODE -ne 0) { throw "OnlineInvites failed ($LASTEXITCODE)" }
+          $invOut = & $console --headless res://tests/OnlineInvites.tscn 2>&1 | Out-String
+          Write-Host $invOut
+          if ($LASTEXITCODE -ne 0) {
+            Emit-Annotation "error" "OnlineInvitesFailed" "exit=$LASTEXITCODE`n$invOut"
+            throw "OnlineInvites failed ($LASTEXITCODE)"
+          }
+          Emit-Annotation "notice" "OnlineInvitesOK" $invOut
 
           function Invoke-RelaySuite([string]$Label, [int]$Players, [string]$RelayUrl) {
             Write-Host "=== $Label ($Players players) ==="
@@ -103,32 +118,45 @@ jobs:
               $procs += [PSCustomObject]@{ Seat = $s; Proc = $p; Out = $outLog; Err = $errLog }
             }
             $failed = $false
+            $summary = @()
             foreach ($item in $procs) {
+              $statusTag = "OK"
               if (!$item.Proc.WaitForExit(45000)) {
                 $item.Proc.Kill()
-                Write-Host "TIMEOUT: $Label $($item.Seat)"
+                $statusTag = "TIMEOUT"
                 $failed = $true
               } elseif ($item.Proc.ExitCode -ne 0) {
-                Write-Host "EXIT $($item.Proc.ExitCode): $Label $($item.Seat)"
+                $statusTag = "EXIT_$($item.Proc.ExitCode)"
                 $failed = $true
               }
-              Write-Host "--- $Label $($item.Seat) stdout ---"
-              if (Test-Path $item.Out) { Get-Content $item.Out }
-              if ((Test-Path $item.Err) -and (Get-Item $item.Err).Length -gt 0) {
-                Write-Host "--- $Label $($item.Seat) stderr ---"
-                Get-Content $item.Err
-              }
+              $oText = if (Test-Path $item.Out) { Get-Content $item.Out -Raw } else { "" }
+              $eText = if (Test-Path $item.Err) { Get-Content $item.Err -Raw } else { "" }
+              Write-Host "--- $Label $($item.Seat) [$statusTag] stdout ---`n$oText"
+              if ($eText) { Write-Host "--- $Label $($item.Seat) stderr ---`n$eText" }
+              $summary += "[$($item.Seat):$statusTag] OUT=$oText ERR=$eText"
             }
             Remove-Item Env:TRENCHCOOP_RELAY -ErrorAction SilentlyContinue
-            if ($failed) { throw "$Label failed!" }
+            $joined = $summary -join "`n"
+            if ($failed) {
+              Emit-Annotation "error" "RelaySuite_${Label}_Failed" $joined
+              throw "$Label failed!"
+            } else {
+              Emit-Annotation "notice" "RelaySuite_${Label}_OK" $joined
+            }
           }
 
-          $broker = Start-Process -FilePath "python" -ArgumentList @("tools/mock_mqtt_ws.py", "18884") -PassThru -WindowStyle Hidden
+          $bOut = ".build/logs/broker.out.log"
+          $bErr = ".build/logs/broker.err.log"
+          $broker = Start-Process -FilePath "python" -ArgumentList @("tools/mock_mqtt_ws.py", "18884") -PassThru -RedirectStandardOutput $bOut -RedirectStandardError $bErr -WindowStyle Hidden
           Start-Sleep -Seconds 1
           try {
             Invoke-RelaySuite -Label "local-3p" -Players 3 -RelayUrl "ws://127.0.0.1:18884/mqtt"
           } finally {
             if ($broker -and !$broker.HasExited) { $broker.Kill() }
+            if (Test-Path $bOut) { Write-Host "Broker out: $(Get-Content $bOut -Raw)" }
+            if ((Test-Path $bErr) -and (Get-Item $bErr).Length -gt 0) {
+              Emit-Annotation "warning" "BrokerErr" (Get-Content $bErr -Raw)
+            }
           }
 
           Invoke-RelaySuite -Label "live-public-2p" -Players 2 -RelayUrl ""
@@ -139,8 +167,21 @@ jobs:
           $ErrorActionPreference = "Stop"
           $console  = (Resolve-Path ".godot-toolchain/Godot_v4.7.2-stable_win64_console.exe").Path
           $template = (Resolve-Path ".godot-toolchain/windows_release_x86_64.exe").Path
-          .\tools\build_windows.ps1 -Godot $console -Template $template
-          Get-ChildItem builds/TRENCHCOOP, builds/*.zip
+          try {
+            .\tools\build_windows.ps1 -Godot $console -Template $template
+            Get-ChildItem builds/TRENCHCOOP, builds/*.zip
+          } catch {
+            $errMsg = $_.Exception.Message
+            $logs = Get-ChildItem ".build/*.log" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 2
+            $tail = ""
+            foreach ($lf in $logs) {
+              $tail += "=== $($lf.Name) ===`n" + ((Get-Content $lf.FullName | Select-Object -Last 30) -join "`n") + "`n"
+            }
+            $clean = (("$errMsg`n$tail") -replace "`r", "") -replace "`n", "%0A"
+            if ($clean.Length -gt 3500) { $clean = $clean.Substring($clean.Length - 3500) }
+            Write-Host "::error title=BuildWindowsFailed::$clean"
+            throw
+          }
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
