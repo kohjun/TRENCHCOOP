@@ -89,7 +89,7 @@ vec3 frost_deck(vec3 base, vec2 p, vec3 eye) {
 	base *= mix(.84, 1.0, plate) + lip * .16;
 	// Soft crystalline ice sheen from cold overhead strips
 	vec2 refl = p + (p - eye.xz) * (5.2 / max(.15, eye.y));
-	float strip = 1. - smoothstep(.25, 1.45, abs(mod(refl.z + 2.7, 5.4) - 2.7));
+	float strip = 1. - smoothstep(.25, 1.45, abs(mod(refl.y + 2.7, 5.4) - 2.7));
 	float spark = pow(max(0., sin(p.x * 5.3 + p.y * 4.1) * cos(p.x * 3.7 - p.y * 6.2)), 6.);
 	float far_fade = 1. - smoothstep(.08, .30, length(fwidth(q)));
 	return base + vec3(.14, .24, .30) * strip * plate + vec3(.22, .32, .36) * spark * far_fade * plate;
