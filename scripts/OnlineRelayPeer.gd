@@ -3,8 +3,9 @@ extends MultiplayerPeerExtension
 ## Zero-config online room-code transport implemented in pure GDScript over
 ## MQTT 3.1.1-over-TLS-WebSockets (RFC 6455 binary frames, subprotocol "mqtt").
 ## Works across different homes / NATs / firewalls without port forwarding,
-## Steam, or firewall exceptions. Supports automatic broker failover and
-## optional custom relay overrides via TRENCHCOOP_RELAY or relay.txt.
+## Steam, or firewall exceptions. Includes automatic broker failover and an
+## end-to-end sequence/ACK/retransmit layer for TRANSFER_MODE_RELIABLE packets
+## so clustered public MQTT brokers can never silently drop or reorder RPCs.
 
 signal relay_ready(endpoint: String)
 signal relay_failed(reason: String)
@@ -16,7 +17,7 @@ const DEFAULT_RELAYS := [
 
 const MAGIC_0 := 0x54 # 'T'
 const MAGIC_1 := 0x43 # 'C'
-const HEADER_SIZE := 12
+const HEADER_SIZE := 16
 
 const FT_HELLO := 1
 const FT_WELCOME := 2
@@ -25,6 +26,7 @@ const FT_PING := 4
 const FT_PONG := 5
 const FT_BYE := 6
 const FT_REJECT := 7
+const FT_ACK := 8
 
 const MAX_PACKET_SIZE := 65536
 const MAX_TRANSPORT_PEERS := 5
@@ -32,6 +34,7 @@ const MAX_OUTBOUND_BUFFER := 49152
 const BROKER_CONNECT_TIMEOUT_MS := 4500
 const GUEST_WELCOME_TIMEOUT_MS := 4500
 const HELLO_RETRY_MS := 600
+const RELIABLE_RETRY_MS := 350
 const KEEPALIVE_MQTT_MS := 15000
 const KEEPALIVE_PEER_MS := 2500
 const PEER_TIMEOUT_MS := 11000
@@ -68,7 +71,10 @@ var _last_hello_ms := 0
 var _last_peer_ping_ms := 0
 var _last_host_rx_ms := 0
 
-var _peers: Dictionary = {} # peer_id: int -> last_rx_ms: int
+# Host: peer_id -> last_rx_ms. Client: {1: last_rx_ms}
+var _peers: Dictionary = {}
+# Per-remote-peer reliable delivery state: peer_id -> {tx_seq, unacked, rx_next, rx_buf}
+var _rel: Dictionary = {}
 var _incoming: Array[Dictionary] = []
 
 
@@ -103,6 +109,17 @@ static func relay_candidates() -> PackedStringArray:
 
 static func _valid_ws_url(url: String) -> bool:
 	return url.begins_with("wss://") or url.begins_with("ws://")
+
+
+func _ensure_rel(pid: int) -> Dictionary:
+	if not _rel.has(pid):
+		_rel[pid] = {
+			"tx_seq": 0,
+			"unacked": {},
+			"rx_next": 1,
+			"rx_buf": {},
+		}
+	return _rel[pid]
 
 
 func create_host(code: String) -> Error:
@@ -215,15 +232,16 @@ func _close_internal(send_bye: bool) -> void:
 	if send_bye and _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN and _mqtt_ready:
 		if _is_host:
 			for pid in _peers.keys():
-				_send_frame(_peer_topic(int(pid)), FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+				_send_frame(_peer_topic(int(pid)), FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 		elif _status == MultiplayerPeer.CONNECTION_CONNECTED:
-			_send_frame(_host_topic, FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+			_send_frame(_host_topic, FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 		# MQTT DISCONNECT
 		_ws.put_packet(PackedByteArray([0xE0, 0x00]))
 		_ws.poll()
 	_drop_socket()
 	relay_connected = false
 	_peers.clear()
+	_rel.clear()
 	_incoming.clear()
 	_session_token = 0
 	_status = MultiplayerPeer.CONNECTION_DISCONNECTED
@@ -236,6 +254,22 @@ func _get_packet_script() -> PackedByteArray:
 		return PackedByteArray()
 	var item: Dictionary = _incoming.pop_front()
 	return item["data"]
+
+
+func _send_data_to(dest_peer: int, topic: String, buffer: PackedByteArray) -> Error:
+	if _transfer_mode == MultiplayerPeer.TRANSFER_MODE_RELIABLE:
+		var st := _ensure_rel(dest_peer)
+		var seq: int = int(st["tx_seq"]) + 1
+		st["tx_seq"] = seq
+		var unacked: Dictionary = st["unacked"]
+		unacked[seq] = {
+			"topic": topic,
+			"channel": _transfer_channel,
+			"data": buffer.duplicate(),
+			"next_retry_ms": Time.get_ticks_msec() + RELIABLE_RETRY_MS,
+		}
+		return _send_frame(topic, FT_DATA, _transfer_channel, _transfer_mode, seq, buffer)
+	return _send_frame(topic, FT_DATA, _transfer_channel, _transfer_mode, 0, buffer)
 
 
 func _put_packet_script(buffer: PackedByteArray) -> Error:
@@ -253,19 +287,19 @@ func _put_packet_script(buffer: PackedByteArray) -> Error:
 		if _target_peer > 0:
 			if not _peers.has(_target_peer):
 				return ERR_DOES_NOT_EXIST
-			return _send_frame(_peer_topic(_target_peer), FT_DATA, _transfer_channel, _transfer_mode, buffer)
+			return _send_data_to(_target_peer, _peer_topic(_target_peer), buffer)
 		var exclude := -_target_peer if _target_peer < 0 else 0
 		var err := OK
 		for pid in _peers.keys():
 			var id := int(pid)
 			if exclude != 0 and id == exclude:
 				continue
-			var send_err := _send_frame(_peer_topic(id), FT_DATA, _transfer_channel, _transfer_mode, buffer)
+			var send_err := _send_data_to(id, _peer_topic(id), buffer)
 			if send_err != OK:
 				err = send_err
 		return err
 	else:
-		return _send_frame(_host_topic, FT_DATA, _transfer_channel, _transfer_mode, buffer)
+		return _send_data_to(1, _host_topic, buffer)
 
 
 func _get_available_packet_count() -> int:
@@ -342,8 +376,9 @@ func _disconnect_peer(peer: int, _force: bool) -> void:
 	if not _is_host or not _peers.has(peer):
 		return
 	if _ws != null and _ws.get_ready_state() == WebSocketPeer.STATE_OPEN and _mqtt_ready:
-		_send_frame(_peer_topic(peer), FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+		_send_frame(_peer_topic(peer), FT_BYE, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 	_peers.erase(peer)
+	_rel.erase(peer)
 
 
 func _poll() -> void:
@@ -391,10 +426,28 @@ func _poll() -> void:
 	if now - _last_mqtt_tx_ms >= KEEPALIVE_MQTT_MS:
 		_ws_put(PackedByteArray([0xC0, 0x00]))
 
+	# Retransmit any unacknowledged RELIABLE packets.
+	_poll_retransmits(now)
+
 	if _is_host:
 		_poll_host_timeouts(now)
 	else:
 		_poll_guest(now)
+
+
+func _poll_retransmits(now: int) -> void:
+	for pid in _rel.keys():
+		var st: Dictionary = _rel[pid]
+		var unacked: Dictionary = st["unacked"]
+		if unacked.is_empty():
+			continue
+		var seqs: Array = unacked.keys()
+		seqs.sort()
+		for s in seqs:
+			var entry: Dictionary = unacked[s]
+			if now >= int(entry["next_retry_ms"]):
+				entry["next_retry_ms"] = now + RELIABLE_RETRY_MS
+				_send_frame(str(entry["topic"]), FT_DATA, int(entry["channel"]), MultiplayerPeer.TRANSFER_MODE_RELIABLE, int(s), entry["data"])
 
 
 func _poll_host_timeouts(now: int) -> void:
@@ -404,6 +457,7 @@ func _poll_host_timeouts(now: int) -> void:
 			stale.append(int(pid))
 	for pid in stale:
 		_peers.erase(pid)
+		_rel.erase(pid)
 		peer_disconnected.emit(pid)
 
 
@@ -411,7 +465,7 @@ func _poll_guest(now: int) -> void:
 	if _status == MultiplayerPeer.CONNECTION_CONNECTING:
 		if _last_hello_ms == 0 or now - _last_hello_ms >= HELLO_RETRY_MS:
 			_last_hello_ms = now
-			_send_frame(_host_topic, FT_HELLO, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+			_send_frame(_host_topic, FT_HELLO, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 		if now - _attempt_start_ms >= GUEST_WELCOME_TIMEOUT_MS:
 			if _relay_idx + 1 < _relays.size():
 				_advance_broker("no_host")
@@ -420,14 +474,14 @@ func _poll_guest(now: int) -> void:
 	elif _status == MultiplayerPeer.CONNECTION_CONNECTED:
 		if now - _last_peer_ping_ms >= KEEPALIVE_PEER_MS:
 			_last_peer_ping_ms = now
-			_send_frame(_host_topic, FT_PING, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, PackedByteArray())
+			_send_frame(_host_topic, FT_PING, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, 0, PackedByteArray())
 		if _last_host_rx_ms > 0 and now - _last_host_rx_ms > PEER_TIMEOUT_MS:
 			_fail_relay("host_timeout")
 
 
 # --- Application framing ---
 
-func _send_frame(topic: String, ftype: int, channel: int, mode: MultiplayerPeer.TransferMode, payload: PackedByteArray) -> Error:
+func _send_frame(topic: String, ftype: int, channel: int, mode: MultiplayerPeer.TransferMode, seq: int, payload: PackedByteArray) -> Error:
 	if _ws == null or _ws.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return ERR_UNCONFIGURED
 	var frame := PackedByteArray()
@@ -439,9 +493,42 @@ func _send_frame(topic: String, ftype: int, channel: int, mode: MultiplayerPeer.
 	frame[3] = mode_bits | ((channel & 0x3F) << 2)
 	frame.encode_u32(4, _unique_id)
 	frame.encode_u32(8, _session_token)
+	frame.encode_u32(12, seq)
 	if not payload.is_empty():
 		frame.append_array(payload)
 	return _send_mqtt_publish(topic, frame)
+
+
+func _deliver_data(sender_id: int, ack_topic: String, channel: int, mode: MultiplayerPeer.TransferMode, seq: int, payload: PackedByteArray) -> void:
+	if payload.is_empty():
+		return
+	if mode == MultiplayerPeer.TRANSFER_MODE_RELIABLE and seq > 0:
+		# Acknowledge immediately even if duplicate so sender stops retrying.
+		_send_frame(ack_topic, FT_ACK, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, seq, PackedByteArray())
+		var st := _ensure_rel(sender_id)
+		var expected: int = int(st["rx_next"])
+		if seq < expected:
+			return
+		var rx_buf: Dictionary = st["rx_buf"]
+		if not rx_buf.has(seq):
+			rx_buf[seq] = {
+				"peer": sender_id,
+				"channel": channel,
+				"mode": mode,
+				"data": payload,
+			}
+		while rx_buf.has(expected):
+			_incoming.append(rx_buf[expected])
+			rx_buf.erase(expected)
+			expected += 1
+		st["rx_next"] = expected
+	else:
+		_incoming.append({
+			"peer": sender_id,
+			"channel": channel,
+			"mode": mode,
+			"data": payload,
+		})
 
 
 func _handle_publish_payload(data: PackedByteArray, now: int) -> void:
@@ -453,6 +540,7 @@ func _handle_publish_payload(data: PackedByteArray, now: int) -> void:
 	var channel := (flags >> 2) & 0x3F
 	var sender_id := int(data.decode_u32(4))
 	var token := int(data.decode_u32(8))
+	var seq := int(data.decode_u32(12))
 	if sender_id == _unique_id or sender_id <= 0:
 		return
 
@@ -463,32 +551,33 @@ func _handle_publish_payload(data: PackedByteArray, now: int) -> void:
 			FT_HELLO:
 				if _peers.has(sender_id):
 					_peers[sender_id] = now
-					_send_frame(_peer_topic(sender_id), FT_WELCOME, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+					_send_frame(_peer_topic(sender_id), FT_WELCOME, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 				elif _refuse_new or _peers.size() >= MAX_TRANSPORT_PEERS:
-					_send_frame(_peer_topic(sender_id), FT_REJECT, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+					_send_frame(_peer_topic(sender_id), FT_REJECT, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 				else:
 					_peers[sender_id] = now
-					_send_frame(_peer_topic(sender_id), FT_WELCOME, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+					_rel.erase(sender_id)
+					_ensure_rel(sender_id)
+					_send_frame(_peer_topic(sender_id), FT_WELCOME, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 					peer_connected.emit(sender_id)
 			FT_DATA:
 				if not _peers.has(sender_id) or token != _session_token:
 					return
 				_peers[sender_id] = now
-				var payload := data.slice(HEADER_SIZE)
-				if not payload.is_empty():
-					_incoming.append({
-						"peer": sender_id,
-						"channel": channel,
-						"mode": _decode_mode(mode_val),
-						"data": payload,
-					})
+				_deliver_data(sender_id, _peer_topic(sender_id), channel, _decode_mode(mode_val), seq, data.slice(HEADER_SIZE))
+			FT_ACK:
+				if _peers.has(sender_id) and token == _session_token and _rel.has(sender_id):
+					_peers[sender_id] = now
+					var unacked: Dictionary = _rel[sender_id]["unacked"]
+					unacked.erase(seq)
 			FT_PING:
 				if _peers.has(sender_id) and token == _session_token:
 					_peers[sender_id] = now
-					_send_frame(_peer_topic(sender_id), FT_PONG, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, PackedByteArray())
+					_send_frame(_peer_topic(sender_id), FT_PONG, 0, MultiplayerPeer.TRANSFER_MODE_UNRELIABLE, 0, PackedByteArray())
 			FT_BYE:
 				if _peers.has(sender_id) and (token == _session_token or token == 0):
 					_peers.erase(sender_id)
+					_rel.erase(sender_id)
 					peer_disconnected.emit(sender_id)
 	else:
 		if sender_id != 1:
@@ -499,6 +588,8 @@ func _handle_publish_payload(data: PackedByteArray, now: int) -> void:
 					_session_token = token
 					_last_host_rx_ms = now
 					_last_peer_ping_ms = now
+					_rel.erase(1)
+					_ensure_rel(1)
 					# Mark CONNECTED before emitting peer_connected(1) so SceneMultiplayer's
 					# peer_authenticating callback can immediately call send_auth().
 					_status = MultiplayerPeer.CONNECTION_CONNECTED
@@ -511,14 +602,12 @@ func _handle_publish_payload(data: PackedByteArray, now: int) -> void:
 				if _status != MultiplayerPeer.CONNECTION_CONNECTED or token != _session_token:
 					return
 				_last_host_rx_ms = now
-				var payload := data.slice(HEADER_SIZE)
-				if not payload.is_empty():
-					_incoming.append({
-						"peer": 1,
-						"channel": channel,
-						"mode": _decode_mode(mode_val),
-						"data": payload,
-					})
+				_deliver_data(1, _host_topic, channel, _decode_mode(mode_val), seq, data.slice(HEADER_SIZE))
+			FT_ACK:
+				if _status == MultiplayerPeer.CONNECTION_CONNECTED and token == _session_token and _rel.has(1):
+					_last_host_rx_ms = now
+					var unacked: Dictionary = _rel[1]["unacked"]
+					unacked.erase(seq)
 			FT_PONG:
 				if _status == MultiplayerPeer.CONNECTION_CONNECTED and token == _session_token:
 					_last_host_rx_ms = now
@@ -659,7 +748,7 @@ func _drain_mqtt_buffer(now: int) -> void:
 						relay_ready.emit(current_endpoint)
 					else:
 						_last_hello_ms = now
-						_send_frame(_host_topic, FT_HELLO, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, PackedByteArray())
+						_send_frame(_host_topic, FT_HELLO, 0, MultiplayerPeer.TRANSFER_MODE_RELIABLE, 0, PackedByteArray())
 				else:
 					_advance_broker("suback_refused")
 					return
